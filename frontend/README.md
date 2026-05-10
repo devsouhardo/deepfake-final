@@ -1,6 +1,6 @@
 # DeepCheck AI Frontend
 
-DeepCheck AI is a frontend prototype for a deepfake video verification website. The user pastes a YouTube video link, starts the analysis, watches a short animated scanning flow, and receives one clear verdict:
+DeepCheck AI is a frontend prototype for a deepfake video verification website. The user pastes a YouTube video link, starts the analysis, watches a short animated scanning flow and receives one clear verdict:
 
 - Real
 - Deepfake
