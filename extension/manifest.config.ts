@@ -25,12 +25,14 @@ export default defineManifest({
   permissions: ['storage', 'activeTab', 'scripting'],
   host_permissions: [
     'http://localhost:3000/*',
-     'http://localhost:8000/*',
-     'https://x.com/*',
-     'https://twitter.com/*',
-     'https://www.youtube.com/*',
-     'https://youtube.com/*',
-     'https://m.youtube.com/*'
+    'http://localhost:8000/*',
+    'http://localhost:8002/*',
+    'http://127.0.0.1:8002/*',
+    'https://x.com/*',
+    'https://twitter.com/*',
+    'https://www.youtube.com/*',
+    'https://youtube.com/*',
+    'https://m.youtube.com/*'
   ],
   background: {
     service_worker: 'src/background/service-worker.ts',
@@ -39,11 +41,11 @@ export default defineManifest({
   content_scripts: [
     {
       matches: [
-         'https://x.com/*',
-         'https://twitter.com/*',
-         'https://www.youtube.com/*',
-         'https://youtube.com/*',
-         'https://m.youtube.com/*'
+        'https://x.com/*',
+        'https://twitter.com/*',
+        'https://www.youtube.com/*',
+        'https://youtube.com/*',
+        'https://m.youtube.com/*'
       ],
       js: ['src/content/main.ts'],
       run_at: 'document_idle'

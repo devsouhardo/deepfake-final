@@ -3,15 +3,44 @@ import type {
   RuntimeMessage,
   VerifyMediaMessage,
   VerifyResult,
+  VideoFramesBatchPayload,
   VideoMetadataPayload
 } from '../shared/types';
 
 const ORCHESTRATOR_BASE =
   import.meta.env.VITE_ORCHESTRATOR_BASE ?? 'http://localhost:3000';
+const AGENT_BASE = import.meta.env.VITE_AGENT_BASE ?? 'http://127.0.0.1:8002';
+const FORWARD_METADATA_TO_ORCHESTRATOR =
+  import.meta.env.VITE_FORWARD_METADATA_TO_ORCHESTRATOR === 'true';
+const USE_ORCHESTRATOR_VERIFY = import.meta.env.VITE_USE_ORCHESTRATOR_VERIFY === 'true';
 const RESULT_TTL_MS = 30000;
 const BACKEND_VERIFY_TIMEOUT_MS = 125000;
+const AGENT_BATCH_TIMEOUT_MS = 130000;
 const DEEPFAKE_CACHE_STORAGE_KEY = 'veri-deepfake-cache';
 const DEEPFAKE_CACHE_MAX_ITEMS = 5;
+
+type AgentBatchAnalysisResponse = {
+  request_id: string;
+  uid: string;
+  batch_index: number;
+  batch_verdict: string;
+  confidence: number;
+  suspicious_frame_numbers: number[];
+  status: string;
+  model_version?: string;
+  notes?: string;
+};
+
+type VideoAgentAnalysisState = {
+  uid: string;
+  videoId: string;
+  seenBatches: Set<number>;
+  finalBatchSeen: boolean;
+  deepfakeFound: boolean;
+  maxConfidence: number;
+  suspiciousFrames: Set<number>;
+  lastUpdatedAt: number;
+};
 
 const recentResults = new Map<
   string,
@@ -97,6 +126,7 @@ const deepfakeCache = new DeepfakeCache();
 
 type IconTrust = 'green' | 'yellow' | 'red' | 'gray' | 'unknown';
 const tabTrust = new Map<number, IconTrust>();
+const videoAgentAnalysisState = new Map<string, VideoAgentAnalysisState>();
 
 chrome.runtime.onInstalled.addListener(async () => {
   const { veriRealEnabled } = await chrome.storage.sync.get('veriRealEnabled');
@@ -116,7 +146,9 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
           timestamp: new Date().toISOString(),
           ...message.payload
         });
-        await forwardMetadataToBackend(message.payload);
+        if (FORWARD_METADATA_TO_ORCHESTRATOR) {
+          await forwardMetadataToBackend(message.payload);
+        }
         sendResponse({ ok: true });
       } catch (err) {
         console.error('[VERI-Real] Metadata forwarding failed:', err);
@@ -131,19 +163,21 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
   }
 
   if (message.type === 'VIDEO_FRAMES_BATCH') {
-    const frameSizes = message.payload.frames.map((frame) => frame.size_bytes);
-    console.log('[VERI-Real] Frame batch payload:', {
-      timestamp: new Date().toISOString(),
-      url: message.payload.url,
-      video_id: message.payload.video_id,
-      page_url: message.payload.page_url,
-      frame_count: message.payload.frames.length,
-      frame_sizes: frameSizes,
-      first_frame_timestamp: message.payload.frames[0]?.timestamp_seconds,
-      last_frame_timestamp:
-        message.payload.frames[message.payload.frames.length - 1]?.timestamp_seconds
-    });
-    sendResponse({ ok: true, received: message.payload.frames.length });
+    void (async () => {
+      try {
+        const result = await handleVideoFramesBatch(message.payload, sender.tab?.id);
+        sendResponse(result);
+      } catch (err) {
+        console.error('[VERI-Real] Agent frame batch forwarding failed:', err);
+        if (sender.tab?.id) {
+          await setTabIconTrust(sender.tab.id, 'gray').catch(() => {});
+        }
+        sendResponse({
+          ok: false,
+          error: err instanceof Error ? err.message : String(err)
+        });
+      }
+    })();
     return true;
   }
   
@@ -155,8 +189,10 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
   (async () => {
     try {
       // 1. Attempt the backend verification
-      const result = await verifyWithBackend(message.payload);
-      console.log('[VERI-Real] Backend verification result:', result);
+      const result = USE_ORCHESTRATOR_VERIFY
+        ? await verifyWithBackend(message.payload)
+        : buildAgentOnlyVerifyResult(message.payload);
+      console.log('[VERI-Real] Verification result:', result);
       
       // 2. Update the UI icon
       if (sender.tab?.id) {
@@ -182,6 +218,303 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
   // B. This must remain at the bottom to tell Chrome we will respond asynchronously
   return true; 
 });
+
+function buildAgentOnlyVerifyResult(payload: VerifyMediaMessage['payload']): VerifyResult {
+  if (payload.mediaType === 'video') {
+    return {
+      trustLevel: 'yellow',
+      label: 'Checking',
+      reason: 'Agent frame analysis is running. The extension badge will update as frame batches complete.',
+      source: 'agent',
+      isDeepfake: undefined
+    };
+  }
+
+  return {
+    trustLevel: 'gray',
+    label: 'Neutral (Unverified)',
+    reason: 'Direct agent mode currently analyzes video frame batches only.',
+    source: 'agent',
+    isDeepfake: undefined
+  };
+}
+
+async function handleVideoFramesBatch(
+  payload: VideoFramesBatchPayload,
+  tabId: number | undefined
+): Promise<{
+  ok: true;
+  received: number;
+  agent: AgentBatchAnalysisResponse;
+  aggregate: VerifyResult;
+}> {
+  const frameSizes = payload.frames.map((frame) => frame.size_bytes);
+  console.log('[VERI-Real] Frame batch payload:', {
+    timestamp: new Date().toISOString(),
+    url: payload.url,
+    video_id: payload.video_id,
+    page_url: payload.page_url,
+    frame_count: payload.frames.length,
+    frame_sizes: frameSizes,
+    first_frame_timestamp: payload.frames[0]?.timestamp_seconds,
+    last_frame_timestamp: payload.frames[payload.frames.length - 1]?.timestamp_seconds
+  });
+
+  const agentResponse = await postFrameBatchToAgent(payload);
+  const aggregate = updateVideoAgentAnalysisState(payload, agentResponse);
+
+  if (tabId) {
+    await setTabIconTrust(tabId, aggregate.trustLevel).catch(() => {});
+  }
+
+  console.log('[VERI-Real] Agent frame batch result:', {
+    video_id: payload.video_id,
+    batch_index: agentResponse.batch_index,
+    batch_verdict: agentResponse.batch_verdict,
+    confidence: agentResponse.confidence,
+    suspicious_frame_numbers: agentResponse.suspicious_frame_numbers,
+    aggregate
+  });
+
+  return {
+    ok: true,
+    received: payload.frames.length,
+    agent: agentResponse,
+    aggregate
+  };
+}
+
+async function postFrameBatchToAgent(
+  payload: VideoFramesBatchPayload
+): Promise<AgentBatchAnalysisResponse> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), AGENT_BATCH_TIMEOUT_MS);
+
+  try {
+    const response = await fetch(`${AGENT_BASE}/v1/analyze/batch`, {
+      method: 'POST',
+      body: buildAgentBatchFormData(payload),
+      signal: controller.signal
+    });
+
+    const text = await response.text();
+    if (!response.ok) {
+      throw new Error(`Agent batch endpoint status ${response.status}: ${text}`);
+    }
+
+    let raw: unknown;
+    try {
+      raw = JSON.parse(text);
+    } catch (err) {
+      throw new Error(`Agent returned invalid JSON: ${err instanceof Error ? err.message : String(err)}`);
+    }
+
+    return normalizeAgentBatchResponse(raw);
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('Agent frame batch request timed out.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+function buildAgentBatchFormData(payload: VideoFramesBatchPayload): FormData {
+  const form = new FormData();
+  const metadata = {
+    request_id: `${payload.video_id}:batch:${payload.batch_index}:${Date.now()}`,
+    uid: `youtube:${payload.video_id}`,
+    video_total_seconds: payload.video_total_seconds,
+    batch_index: payload.batch_index,
+    batch_start_frame: payload.batch_start_frame,
+    batch_end_frame: payload.batch_end_frame,
+    is_final_batch: payload.is_final_batch,
+    frame_count: payload.frame_count,
+    frames: payload.frames.map((frame) => ({
+      frame_number: frame.sequence_id,
+      timestamp_ms: Math.round(frame.timestamp_seconds * 1000),
+      field_name: `frame_${frame.sequence_id}`,
+      content_type: frame.mime_type || 'image/jpeg'
+    })),
+    vector_match: null
+  };
+
+  form.append(
+    'metadata',
+    new Blob([JSON.stringify(metadata)], { type: 'application/json' }),
+    'metadata.json'
+  );
+
+  for (const frame of payload.frames) {
+    const contentType = frame.mime_type || 'image/jpeg';
+    form.append(
+      `frame_${frame.sequence_id}`,
+      dataUrlToBlob(frame.data_url, contentType),
+      `frame_${frame.sequence_id}.${extensionForMimeType(contentType)}`
+    );
+  }
+
+  return form;
+}
+
+function dataUrlToBlob(dataUrl: string, fallbackMimeType: string): Blob {
+  const commaIndex = dataUrl.indexOf(',');
+  if (commaIndex === -1) {
+    throw new Error('Captured frame data URL is malformed.');
+  }
+
+  const header = dataUrl.slice(0, commaIndex);
+  const payload = dataUrl.slice(commaIndex + 1);
+  const mimeMatch = /^data:([^;,]+)/.exec(header);
+  const mimeType = mimeMatch?.[1] ?? fallbackMimeType;
+
+  if (!header.includes(';base64')) {
+    return new Blob([decodeURIComponent(payload)], { type: mimeType });
+  }
+
+  const binary = atob(payload);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+
+  return new Blob([bytes], { type: mimeType });
+}
+
+function extensionForMimeType(mimeType: string): string {
+  if (mimeType === 'image/png') {
+    return 'png';
+  }
+  if (mimeType === 'image/webp') {
+    return 'webp';
+  }
+  return 'jpg';
+}
+
+function normalizeAgentBatchResponse(raw: unknown): AgentBatchAnalysisResponse {
+  if (!raw || typeof raw !== 'object') {
+    throw new Error('Agent response must be an object.');
+  }
+
+  const data = raw as Partial<AgentBatchAnalysisResponse>;
+  if (data.status !== 'ok') {
+    throw new Error(`Agent returned non-ok status: ${String(data.status)}`);
+  }
+  if (typeof data.request_id !== 'string') {
+    throw new Error('Agent response missing request_id.');
+  }
+  if (typeof data.uid !== 'string') {
+    throw new Error('Agent response missing uid.');
+  }
+  if (typeof data.batch_index !== 'number') {
+    throw new Error('Agent response missing batch_index.');
+  }
+  if (typeof data.batch_verdict !== 'string') {
+    throw new Error('Agent response missing batch_verdict.');
+  }
+  if (typeof data.confidence !== 'number') {
+    throw new Error('Agent response missing confidence.');
+  }
+  if (!Array.isArray(data.suspicious_frame_numbers)) {
+    throw new Error('Agent response missing suspicious_frame_numbers.');
+  }
+
+  return {
+    request_id: data.request_id,
+    uid: data.uid,
+    batch_index: data.batch_index,
+    batch_verdict: data.batch_verdict,
+    confidence: data.confidence,
+    suspicious_frame_numbers: data.suspicious_frame_numbers.filter(
+      (value): value is number => typeof value === 'number'
+    ),
+    status: data.status,
+    model_version: data.model_version,
+    notes: data.notes
+  };
+}
+
+function updateVideoAgentAnalysisState(
+  payload: VideoFramesBatchPayload,
+  response: AgentBatchAnalysisResponse
+): VerifyResult {
+  const key = `youtube:${payload.video_id}`;
+  const state =
+    payload.batch_index === 1
+      ? {
+          uid: response.uid,
+          videoId: payload.video_id,
+          seenBatches: new Set<number>(),
+          finalBatchSeen: false,
+          deepfakeFound: false,
+          maxConfidence: 0,
+          suspiciousFrames: new Set<number>(),
+          lastUpdatedAt: Date.now()
+        }
+      : videoAgentAnalysisState.get(key) ??
+    {
+      uid: response.uid,
+      videoId: payload.video_id,
+      seenBatches: new Set<number>(),
+      finalBatchSeen: false,
+      deepfakeFound: false,
+      maxConfidence: 0,
+      suspiciousFrames: new Set<number>(),
+      lastUpdatedAt: Date.now()
+    };
+
+  state.seenBatches.add(response.batch_index);
+  state.finalBatchSeen = state.finalBatchSeen || payload.is_final_batch;
+  state.maxConfidence = Math.max(state.maxConfidence, response.confidence);
+  state.lastUpdatedAt = Date.now();
+
+  if (response.batch_verdict === 'deepfake') {
+    state.deepfakeFound = true;
+    for (const frameNumber of response.suspicious_frame_numbers) {
+      state.suspiciousFrames.add(frameNumber);
+    }
+  }
+
+  videoAgentAnalysisState.set(key, state);
+  return videoAgentStateToVerifyResult(state);
+}
+
+function videoAgentStateToVerifyResult(state: VideoAgentAnalysisState): VerifyResult {
+  const suspiciousFrames = Array.from(state.suspiciousFrames).sort((a, b) => a - b);
+
+  if (state.deepfakeFound) {
+    return {
+      trustLevel: 'red',
+      label: 'Deepfake: True',
+      reason: `At least one frame batch was deepfake. The video verdict is now deepfake by default.`,
+      confidence: state.maxConfidence,
+      manipulationPoints: suspiciousFrames.map((frameNumber) => `Frame ${frameNumber}`),
+      source: 'agent',
+      isDeepfake: true
+    };
+  }
+
+  if (state.finalBatchSeen) {
+    return {
+      trustLevel: 'green',
+      label: 'Authentic',
+      reason: `Agent completed visual analysis across ${state.seenBatches.size} batches.`,
+      confidence: state.maxConfidence,
+      source: 'agent',
+      isDeepfake: false
+    };
+  }
+
+  return {
+    trustLevel: 'yellow',
+    label: 'Deepfake: Unknown',
+    reason: `No deepfake batch found yet. Agent analyzed ${state.seenBatches.size} frame batches so far.`,
+    confidence: state.maxConfidence || undefined,
+    source: 'agent',
+    isDeepfake: undefined
+  };
+}
 
 async function forwardMetadataToBackend(payload: VideoMetadataPayload): Promise<void> {
   const controller = new AbortController();
@@ -509,6 +842,15 @@ async function updateTabIcon(tabId: number | undefined, trust: IconTrust): Promi
 
   const prev = tabTrust.get(tabId) ?? 'unknown';
   const next = mergeTrust(prev, trust);
+  await setTabIconTrust(tabId, next);
+}
+
+async function setTabIconTrust(tabId: number | undefined, trust: IconTrust): Promise<void> {
+  if (typeof tabId !== 'number') {
+    return;
+  }
+
+  const next = trust;
   tabTrust.set(tabId, next);
 
   try {

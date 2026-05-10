@@ -36,7 +36,7 @@ export interface CapturedFrame {
   captured_at: string;
   mime_type: string;
   size_bytes: number;
-  blob: Blob;
+  data_url: string;
 }
 
 export interface VideoFramesBatchPayload {

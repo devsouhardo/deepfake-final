@@ -20,6 +20,12 @@ type VerificationIdentityState = {
   lastMediaRef: MediaElement | null;
 };
 
+type VideoFramesBatchRuntimeResponse = {
+  ok?: boolean;
+  aggregate?: VerifyResult;
+  error?: string;
+};
+
 const OVERLAY_ID = 'veri-real-overlay-root';
 const CLASS_BADGE = 'veri-real-badge';
 const CLASS_CHECK_BUTTON = 'veri-real-check-button';
@@ -598,7 +604,7 @@ async function verifyMedia(
 
   const normalized = normalizeCardResult(result);
   upsertIdentityState(contentIdentity, {
-    status: normalized.label.toLowerCase().includes('checking') ? 'checking' : 'done',
+    status: normalized.isDeepfake === undefined ? 'checking' : 'done',
     result: normalized,
     startedAt: current.startedAt,
     requestId,
@@ -976,15 +982,19 @@ function extractYouTubeMetadata(media: HTMLVideoElement): VideoMetadataPayload |
   };
 }
 
-async function sendRuntimeMessage(message: RuntimeMessage): Promise<void> {
+async function sendRuntimeMessage(message: RuntimeMessage): Promise<unknown> {
   if (!hasChromeRuntimeApi()) {
-    return;
+    return { ok: false, error: 'Chrome runtime API is unavailable.' };
   }
 
   try {
-    await chrome.runtime.sendMessage(message);
+    return await chrome.runtime.sendMessage(message);
   } catch (err) {
     console.warn('[VERI-Real] Failed to send runtime message:', err);
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err)
+    };
   }
 }
 
@@ -1063,6 +1073,21 @@ async function captureVideoFrameBlob(media: HTMLVideoElement): Promise<Blob | nu
   }
 }
 
+async function blobToDataUrl(blob: Blob): Promise<string> {
+  return await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+        return;
+      }
+      reject(new Error('Frame blob could not be converted to a data URL.'));
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('Frame blob read failed.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
 function clearFrameCaptureTimers(session: FrameCaptureSession): void {
   if (session.captureTimerId !== null) {
     window.clearTimeout(session.captureTimerId);
@@ -1117,7 +1142,10 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
     });
 
     session.batchIndex += 1;
-    await sendRuntimeMessage(message);
+    applyFrameBatchRuntimeResponse(session, await sendRuntimeMessage(message));
+    if (session.stopped) {
+      return;
+    }
   }
 
   if (!options?.final || session.pendingFrames.length === 0) {
@@ -1152,7 +1180,54 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
   });
 
   session.batchIndex += 1;
-  await sendRuntimeMessage(message);
+  applyFrameBatchRuntimeResponse(session, await sendRuntimeMessage(message));
+}
+
+function applyFrameBatchRuntimeResponse(session: FrameCaptureSession, response: unknown): void {
+  if (!response || typeof response !== 'object') {
+    return;
+  }
+
+  const batchResponse = response as VideoFramesBatchRuntimeResponse;
+  const contentIdentity = getMediaContentIdentity(session.media);
+  const current = verificationByIdentity.get(contentIdentity);
+
+  if (batchResponse.aggregate) {
+    const normalized = normalizeCardResult(batchResponse.aggregate);
+    upsertIdentityState(contentIdentity, {
+      status: normalized.isDeepfake === undefined ? 'checking' : 'done',
+      result: normalized,
+      startedAt: current?.startedAt ?? Date.now(),
+      requestId: current?.requestId ?? nextVerificationRequestId++,
+      lastMediaRef: session.media
+    });
+    syncActiveStateFromVisibleMedia(contentIdentity);
+    updateAllButtonDisabledStates();
+    scheduleReposition();
+    if (normalized.isDeepfake === true) {
+      stopFrameCaptureSession('deepfake-detected');
+    }
+    return;
+  }
+
+  if (batchResponse.ok === false) {
+    upsertIdentityState(contentIdentity, {
+      status: 'error',
+      result: {
+        trustLevel: 'gray',
+        label: 'Error',
+        reason: batchResponse.error ?? 'Agent frame analysis failed.',
+        source: 'agent',
+        isDeepfake: undefined
+      },
+      startedAt: current?.startedAt ?? Date.now(),
+      requestId: current?.requestId ?? nextVerificationRequestId++,
+      lastMediaRef: session.media
+    });
+    syncActiveStateFromVisibleMedia(contentIdentity);
+    updateAllButtonDisabledStates();
+    scheduleReposition();
+  }
 }
 
 function stopFrameCaptureSession(reason: string): void {
@@ -1228,13 +1303,14 @@ async function captureFrameTick(session: FrameCaptureSession): Promise<void> {
 
       const finalBlob = await captureVideoFrameBlob(media);
       if (finalBlob) {
+        const finalDataUrl = await blobToDataUrl(finalBlob);
         const finalFrame: CapturedFrame = {
           sequence_id: ++session.sequence,
           timestamp_seconds: Number(media.currentTime.toFixed(3)),
           captured_at: new Date().toISOString(),
           mime_type: finalBlob.type || 'image/jpeg',
           size_bytes: finalBlob.size,
-          blob: finalBlob
+          data_url: finalDataUrl
         };
 
         session.capturedFrames.push(finalFrame);
@@ -1259,13 +1335,14 @@ async function captureFrameTick(session: FrameCaptureSession): Promise<void> {
       return;
     }
 
+    const dataUrl = await blobToDataUrl(blob);
     const frame: CapturedFrame = {
       sequence_id: ++session.sequence,
       timestamp_seconds: Number(media.currentTime.toFixed(3)),
       captured_at: new Date().toISOString(),
       mime_type: blob.type || 'image/jpeg',
       size_bytes: blob.size,
-      blob
+      data_url: dataUrl
     };
 
     session.capturedFrames.push(frame);
@@ -1822,7 +1899,7 @@ function renderBadge(
   }
 
   const normalized = normalizeCardResult(result);
-  const isChecking = normalized.label.toLowerCase().includes('checking');
+  const isChecking = normalized.isDeepfake === undefined;
   statusDotEl.dataset.trustLevel = normalized.trustLevel;
   statusDotEl.title = isChecking ? 'Checking in progress' : 'Hover for result details';
 
@@ -1849,8 +1926,8 @@ function normalizeCardResult(result: VerifyResult): VerifyResult {
     return {
       ...result,
       trustLevel: 'red',
-      label: 'Deepfake',
-      reason: result.reason || 'Deepfake detected'
+      label: 'Deepfake: True',
+      reason: result.reason || 'At least one frame batch was deepfake.'
     };
   }
 
@@ -1863,12 +1940,12 @@ function normalizeCardResult(result: VerifyResult): VerifyResult {
     };
   }
 
-  if (result.label.toLowerCase().includes('checking')) {
+  if (result.isDeepfake === undefined && result.trustLevel === 'yellow') {
     return {
       ...result,
       trustLevel: 'yellow',
-      label: 'Checking',
-      reason: 'Verification in progress...'
+      label: 'Deepfake: Unknown',
+      reason: 'No deepfake batch found yet. Verification is still in progress.'
     };
   }
 
