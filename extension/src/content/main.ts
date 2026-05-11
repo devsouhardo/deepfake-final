@@ -50,12 +50,13 @@ const FRAME_CAPTURE_FIRST_PHASE_FPS = 4;
 const FRAME_CAPTURE_FIRST_PHASE_DURATION_SECONDS = 5;
 const FRAME_CAPTURE_FIRST_PHASE_INTERVAL_MS = 1000 / FRAME_CAPTURE_FIRST_PHASE_FPS;
 const FRAME_CAPTURE_SECOND_PHASE_INTERVAL_MS = 1000;
-const FRAME_CAPTURE_SIZE = 224;
+const FRAME_CAPTURE_WIDTH = 270;
+const FRAME_CAPTURE_HEIGHT = 480;
 const FRAME_CAPTURE_JPEG_QUALITY = 0.82;
-const AUTO_CAPTURE_ON_PLAY_STORAGE_KEY = 'veriRealAutoCaptureOnPlay';
+const SHORTS_SCROLL_SCAN_DEBOUNCE_MS = 450;
+const SHORTS_RESTART_THRESHOLD_SECONDS = 2;
 
 let extensionEnabled = true;
-let autoCaptureOnPlayEnabled = true;
 let nextId = 1;
 let inFlightVerifications = 0;
 let hoveredMedia: MediaElement | null = null;
@@ -85,7 +86,9 @@ const verificationState = new WeakMap<
 >();
 
 type FrameCaptureSession = {
+  scanId: string;
   sessionKey: string;
+  contentIdentity: string;
   media: HTMLVideoElement;
   metadata: VideoMetadataPayload;
   startedAtMs: number;
@@ -96,10 +99,31 @@ type FrameCaptureSession = {
   captureTimerId: number | null;
   flushTimerId: number | null;
   inFlight: boolean;
+  sendAuthorized: boolean;
+  captureComplete: boolean;
   stopped: boolean;
 };
 
+type ShortsScanSession = {
+  active: boolean;
+  startedByUser: boolean;
+  currentVideoId: string | null;
+  currentScanId: string | null;
+  scrollTimerId: number | null;
+  restarting: boolean;
+  sendAuthorized: boolean;
+};
+
 let activeFrameCaptureSession: FrameCaptureSession | null = null;
+const shortsScanSession: ShortsScanSession = {
+  active: false,
+  startedByUser: false,
+  currentVideoId: null,
+  currentScanId: null,
+  scrollTimerId: null,
+  restarting: false,
+  sendAuthorized: false
+};
 const completedFrameCaptureKeys = new Map<
   string,
   {
@@ -135,7 +159,7 @@ function getCaptureDelayMs(session: FrameCaptureSession): number {
 }
 
 function scheduleNextCapture(session: FrameCaptureSession): void {
-  if (activeFrameCaptureSession !== session || session.stopped) {
+  if (activeFrameCaptureSession !== session || session.stopped || session.captureComplete) {
     return;
   }
 
@@ -255,7 +279,9 @@ async function bootstrap(): Promise<void> {
     'scroll',
     () => {
       const currentScrollY = window.scrollY;
-      if (currentScrollY > lastScrollY && activeFrameCaptureSession && !activeFrameCaptureSession.stopped) {
+      if (shortsScanSession.active) {
+        scheduleShortsScrollRestart();
+      } else if (currentScrollY > lastScrollY && activeFrameCaptureSession && !activeFrameCaptureSession.stopped) {
         void flushCapturedFrames(activeFrameCaptureSession, { final: true }).finally(() => {
           stopFrameCaptureSession('scroll-down');
         });
@@ -285,37 +311,12 @@ async function bootstrap(): Promise<void> {
 
   setInterval(() => {
     if (extensionEnabled) {
+      reconcileShortsScanSession();
+      void ensureShortsBufferingForVisibleVideo();
       updateUiVisibility();
       scheduleReposition();
     }
   }, 2500);
-
-  document.addEventListener(
-    'play',
-    (event) => {
-      if (!(event.target instanceof HTMLVideoElement)) {
-        return;
-      }
-
-      if (!extensionEnabled || !autoCaptureOnPlayEnabled) {
-        return;
-      }
-
-      void maybeAutoStartCaptureForVideo(event.target);
-    },
-    true
-  );
-
-  const activeVideo = document.querySelector('video');
-  if (
-    activeVideo instanceof HTMLVideoElement &&
-    !activeVideo.paused &&
-    !activeVideo.ended &&
-    extensionEnabled &&
-    autoCaptureOnPlayEnabled
-  ) {
-    void maybeAutoStartCaptureForVideo(activeVideo);
-  }
 
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area !== 'sync') {
@@ -326,37 +327,27 @@ async function bootstrap(): Promise<void> {
       extensionEnabled = Boolean(changes.veriRealEnabled.newValue);
     }
 
-    if (changes[AUTO_CAPTURE_ON_PLAY_STORAGE_KEY]) {
-      autoCaptureOnPlayEnabled =
-        changes[AUTO_CAPTURE_ON_PLAY_STORAGE_KEY].newValue !== false;
-    }
-
     if (extensionEnabled) {
       updateUiVisibility();
     } else {
-      stopFrameCaptureSession('extension-disabled');
+      stopShortsScanSession('extension-disabled');
       clearAllBadges();
     }
   });
 
   window.addEventListener('beforeunload', () => {
-    stopFrameCaptureSession('page-unload');
+    stopShortsScanSession('page-unload');
   });
 }
 
 async function hydrateEnabledState(): Promise<void> {
   if (!hasChromeStorageApi()) {
     extensionEnabled = true;
-    autoCaptureOnPlayEnabled = true;
     return;
   }
 
-  const state = await chrome.storage.sync.get([
-    'veriRealEnabled',
-    AUTO_CAPTURE_ON_PLAY_STORAGE_KEY
-  ]);
+  const state = await chrome.storage.sync.get('veriRealEnabled');
   extensionEnabled = state.veriRealEnabled !== false;
-  autoCaptureOnPlayEnabled = state[AUTO_CAPTURE_ON_PLAY_STORAGE_KEY] !== false;
 }
 
 function updateUiVisibility(): void {
@@ -365,6 +356,8 @@ function updateUiVisibility(): void {
     hideStatusDot();
     return;
   }
+
+  void ensureShortsBufferingForVisibleVideo();
 
   // Check if hoveredMedia is still valid (connected and on screen)
   if (hoveredMedia && (!hoveredMedia.isConnected || !isCandidate(hoveredMedia) || !isOnScreen(hoveredMedia))) {
@@ -440,6 +433,18 @@ function getMediaContentIdentity(media: MediaElement): string {
   return `${media.tagName.toLowerCase()}|${mediaUrl}|${extracted}|${pageUrl}`;
 }
 
+function isYouTubeShortsPage(): boolean {
+  return window.location.hostname.includes('youtube.com') && window.location.pathname.startsWith('/shorts/');
+}
+
+function isYouTubeShortsVideo(media: MediaElement): media is HTMLVideoElement {
+  return (
+    media instanceof HTMLVideoElement &&
+    isYouTubeShortsPage() &&
+    extractContentData(media)?.platform === 'youtube'
+  );
+}
+
 function hasAnyCheckingVerification(): boolean {
   for (const state of verificationByIdentity.values()) {
     if (state.status === 'checking') {
@@ -450,6 +455,10 @@ function hasAnyCheckingVerification(): boolean {
 }
 
 function getCheckingIdentity(): string | null {
+  if (shortsScanSession.active && shortsScanSession.sendAuthorized) {
+    return activeFrameCaptureSession?.contentIdentity ?? null;
+  }
+
   for (const [identity, state] of verificationByIdentity.entries()) {
     if (state.status === 'checking') {
       return identity;
@@ -636,6 +645,15 @@ async function maybeVerifyMedia(media: MediaElement, force = false): Promise<voi
   const extracted = extractContentData(media);
   const contentIdentity = getMediaContentIdentity(media);
 
+  if (isYouTubeShortsVideo(media)) {
+    await startShortsScanForMedia(media, {
+      userInitiated: true,
+      authorizeSending: true,
+      reason: 'button-click'
+    });
+    return;
+  }
+
   if (media instanceof HTMLVideoElement && extracted?.platform === 'youtube') {
     const metadata = extractYouTubeMetadata(media);
     if (metadata) {
@@ -679,7 +697,7 @@ async function maybeVerifyMedia(media: MediaElement, force = false): Promise<voi
   const existingCheckingIdentity = Array.from(verificationByIdentity.entries()).find(
     ([, value]) => value.status === 'checking'
   )?.[0];
-  if (existingCheckingIdentity && existingCheckingIdentity !== contentIdentity) {
+  if (existingCheckingIdentity && existingCheckingIdentity !== contentIdentity && !shortsScanSession.active) {
     return;
   }
 
@@ -908,6 +926,191 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function waitForVideoSeek(media: HTMLVideoElement, timeoutMs = 1500): Promise<void> {
+  return new Promise((resolve) => {
+    let settled = false;
+    const settle = () => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      media.removeEventListener('seeked', settle);
+      window.clearTimeout(timeoutId);
+      resolve();
+    };
+    const timeoutId = window.setTimeout(settle, timeoutMs);
+    media.addEventListener('seeked', settle, { once: true });
+  });
+}
+
+async function restartShortsVideoFromBeginning(media: HTMLVideoElement): Promise<void> {
+  const wasPaused = media.paused;
+  try {
+    media.currentTime = 0;
+    await waitForVideoSeek(media);
+    if (!wasPaused) {
+      await media.play().catch(() => {});
+    }
+  } catch (err) {
+    console.warn('[VERI-Real] Failed to restart Short before scanning:', err);
+  }
+}
+
+async function prepareShortsVideoForScan(media: HTMLVideoElement): Promise<boolean> {
+  if (!Number.isFinite(media.currentTime)) {
+    return true;
+  }
+
+  if (media.currentTime > SHORTS_RESTART_THRESHOLD_SECONDS) {
+    const shouldSkipElapsedPart = window.confirm(
+      `This Short is already at ${media.currentTime.toFixed(1)}s. Click OK to skip the earlier part and scan from here, or Cancel to restart from the beginning.`
+    );
+    if (shouldSkipElapsedPart) {
+      return true;
+    }
+  } else if (media.currentTime <= 0.1) {
+    return true;
+  }
+
+  await restartShortsVideoFromBeginning(media);
+  return true;
+}
+
+async function authorizeShortsFrameSending(
+  session: FrameCaptureSession,
+  media: HTMLVideoElement
+): Promise<void> {
+  session.sendAuthorized = true;
+  shortsScanSession.active = true;
+  shortsScanSession.startedByUser = true;
+  shortsScanSession.currentVideoId = session.metadata.video_id;
+  shortsScanSession.currentScanId = session.scanId;
+  shortsScanSession.sendAuthorized = true;
+
+  const contentIdentity = session.contentIdentity;
+  const current = verificationByIdentity.get(contentIdentity);
+  const requestId = current?.requestId ?? nextVerificationRequestId++;
+  const pending = normalizeCardResult({
+    trustLevel: 'yellow',
+    label: 'Checking',
+    reason: 'Sending buffered Short frames to the agent for analysis.',
+    source: 'extension',
+    isDeepfake: undefined
+  });
+
+  hoveredMedia = media;
+  upsertIdentityState(contentIdentity, {
+    status: 'checking',
+    result: pending,
+    startedAt: current?.startedAt ?? Date.now(),
+    requestId,
+    lastMediaRef: media
+  });
+  syncActiveStateFromVisibleMedia(contentIdentity);
+  updateAllButtonDisabledStates();
+  scheduleReposition();
+
+  void sendVideoMetadataMessage(session.metadata);
+  await flushCapturedFrames(session, { final: session.captureComplete });
+}
+
+async function startShortsScanForMedia(
+  media: HTMLVideoElement,
+  options: { userInitiated: boolean; authorizeSending: boolean; reason: string }
+): Promise<boolean> {
+  if (!isYouTubeShortsVideo(media)) {
+    return false;
+  }
+
+  const metadata = extractYouTubeMetadata(media);
+  if (!metadata) {
+    return false;
+  }
+
+  if (options.userInitiated) {
+    shortsScanSession.active = true;
+    shortsScanSession.startedByUser = true;
+  } else if (!shortsScanSession.active) {
+    shortsScanSession.active = true;
+    shortsScanSession.startedByUser = false;
+  } else if (shortsScanSession.currentVideoId === metadata.video_id && !activeFrameCaptureSession) {
+    return false;
+  }
+
+  if (
+    activeFrameCaptureSession?.metadata.video_id === metadata.video_id &&
+    !activeFrameCaptureSession.stopped
+  ) {
+    if (options.authorizeSending && !activeFrameCaptureSession.sendAuthorized) {
+      await authorizeShortsFrameSending(activeFrameCaptureSession, media);
+    }
+    return true;
+  }
+
+  if (
+    activeFrameCaptureSession &&
+    activeFrameCaptureSession.metadata.video_id !== metadata.video_id
+  ) {
+    await flushAndStopActiveFrameCapture(`${options.reason}-restart`);
+  }
+
+  if (!options.userInitiated && media.currentTime > SHORTS_RESTART_THRESHOLD_SECONDS) {
+    return false;
+  }
+
+  const canScan = options.userInitiated ? await prepareShortsVideoForScan(media) : true;
+  if (!canScan) {
+    shortsScanSession.currentVideoId = metadata.video_id;
+    shortsScanSession.currentScanId = null;
+    console.log('[VERI-Real] User skipped Short restart for scan:', {
+      video_id: metadata.video_id,
+      reason: options.reason
+    });
+    return false;
+  }
+
+  if (
+    !options.userInitiated &&
+    Number.isFinite(media.currentTime) &&
+    media.currentTime > 0.1 &&
+    media.currentTime <= SHORTS_RESTART_THRESHOLD_SECONDS
+  ) {
+    await restartShortsVideoFromBeginning(media);
+  }
+
+  const contentIdentity = getMediaContentIdentity(media);
+  hoveredMedia = media;
+
+  const session = startFrameCaptureSession(media, metadata, {
+    sendAuthorized: options.authorizeSending
+  });
+  if (!session) {
+    return false;
+  }
+
+  shortsScanSession.currentVideoId = metadata.video_id;
+  shortsScanSession.currentScanId = session.scanId;
+  shortsScanSession.sendAuthorized = options.authorizeSending;
+
+  if (options.authorizeSending) {
+    await authorizeShortsFrameSending(session, media);
+  } else {
+    updateAllButtonDisabledStates();
+    scheduleReposition();
+  }
+
+  console.log('[VERI-Real] Shorts scan started:', {
+    video_id: metadata.video_id,
+    scan_id: session.scanId,
+    reason: options.reason,
+    user_initiated: options.userInitiated,
+    send_authorized: options.authorizeSending,
+    buffered_frames: session.pendingFrames.length
+  });
+
+  return true;
+}
+
 function parseYouTubeVideoId(rawUrl: string): string | null {
   try {
     const parsed = new URL(rawUrl, window.location.origin);
@@ -989,6 +1192,44 @@ function extractYouTubeMetadata(media: HTMLVideoElement): VideoMetadataPayload |
   };
 }
 
+function viewportIntersectionArea(media: HTMLVideoElement): number {
+  const rect = media.getBoundingClientRect();
+  const left = Math.max(rect.left, 0);
+  const top = Math.max(rect.top, 0);
+  const right = Math.min(rect.right, window.innerWidth);
+  const bottom = Math.min(rect.bottom, window.innerHeight);
+  return Math.max(0, right - left) * Math.max(0, bottom - top);
+}
+
+function findVisibleShortsVideo(): HTMLVideoElement | null {
+  let bestVideo: HTMLVideoElement | null = null;
+  let bestArea = 0;
+
+  for (const node of document.querySelectorAll('video')) {
+    if (!(node instanceof HTMLVideoElement)) {
+      continue;
+    }
+    if (!isYouTubeShortsVideo(node) || !isCandidate(node) || !isOnScreen(node) || isHoverPreviewMedia(node)) {
+      continue;
+    }
+
+    const shortsContainer = node.closest(
+      'ytd-reel-video-renderer, ytd-reel-item-renderer, ytd-shorts, ytd-watch-flexy'
+    );
+    if (!shortsContainer) {
+      continue;
+    }
+
+    const area = viewportIntersectionArea(node);
+    if (area > bestArea) {
+      bestArea = area;
+      bestVideo = node;
+    }
+  }
+
+  return bestVideo;
+}
+
 async function sendRuntimeMessage(message: RuntimeMessage): Promise<unknown> {
   if (!hasChromeRuntimeApi()) {
     return { ok: false, error: 'Chrome runtime API is unavailable.' };
@@ -1015,37 +1256,6 @@ async function sendVideoMetadataMessage(payload: VideoMetadataPayload): Promise<
   await sendRuntimeMessage(message);
 }
 
-async function maybeAutoStartCaptureForVideo(media: HTMLVideoElement): Promise<void> {
-  if (!extensionEnabled || !autoCaptureOnPlayEnabled) {
-    return;
-  }
-
-  if (!media.isConnected || media.ended || media.readyState < 1) {
-    return;
-  }
-
-  const extracted = extractContentData(media);
-  if (extracted?.platform !== 'youtube') {
-    return;
-  }
-
-  const metadata = extractYouTubeMetadata(media);
-  if (!metadata) {
-    return;
-  }
-
-  if (isFrameCaptureAlreadyCompleted(metadata)) {
-    console.log('[VERI-Real] Skipping already completed video:', {
-      video_id: metadata.video_id,
-      duration_seconds: metadata.duration_seconds
-    });
-    return;
-  }
-
-  await sendVideoMetadataMessage(metadata);
-  await startFrameCaptureSession(media, metadata);
-}
-
 async function captureVideoFrameBlob(media: HTMLVideoElement): Promise<Blob | null> {
   try {
     const width = media.videoWidth;
@@ -1055,8 +1265,8 @@ async function captureVideoFrameBlob(media: HTMLVideoElement): Promise<Blob | nu
     }
 
     const canvas = document.createElement('canvas');
-    canvas.width = FRAME_CAPTURE_SIZE;
-    canvas.height = FRAME_CAPTURE_SIZE;
+    canvas.width = FRAME_CAPTURE_WIDTH;
+    canvas.height = FRAME_CAPTURE_HEIGHT;
 
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) {
@@ -1065,7 +1275,15 @@ async function captureVideoFrameBlob(media: HTMLVideoElement): Promise<Blob | nu
 
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(media, 0, 0, FRAME_CAPTURE_SIZE, FRAME_CAPTURE_SIZE);
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const scale = Math.min(canvas.width / width, canvas.height / height);
+    const drawWidth = Math.round(width * scale);
+    const drawHeight = Math.round(height * scale);
+    const left = Math.round((canvas.width - drawWidth) / 2);
+    const top = Math.round((canvas.height - drawHeight) / 2);
+    ctx.drawImage(media, left, top, drawWidth, drawHeight);
 
     return await new Promise<Blob | null>((resolve) => {
       canvas.toBlob(
@@ -1106,12 +1324,186 @@ function clearFrameCaptureTimers(session: FrameCaptureSession): void {
   }
 }
 
+function clearShortsScrollTimer(): void {
+  if (shortsScanSession.scrollTimerId !== null) {
+    window.clearTimeout(shortsScanSession.scrollTimerId);
+    shortsScanSession.scrollTimerId = null;
+  }
+}
+
+function stopShortsScanSession(reason: string): void {
+  clearShortsScrollTimer();
+  shortsScanSession.active = false;
+  shortsScanSession.startedByUser = false;
+  shortsScanSession.currentVideoId = null;
+  shortsScanSession.currentScanId = null;
+  shortsScanSession.restarting = false;
+  shortsScanSession.sendAuthorized = false;
+  stopFrameCaptureSession(reason);
+}
+
+async function flushAndStopActiveFrameCapture(reason: string): Promise<void> {
+  const session = activeFrameCaptureSession;
+  if (!session || session.stopped) {
+    return;
+  }
+
+  await flushCapturedFrames(session, { final: true });
+  if (activeFrameCaptureSession === session) {
+    stopFrameCaptureSession(reason);
+  }
+}
+
+function scheduleShortsScrollRestart(): void {
+  if (!shortsScanSession.active || shortsScanSession.restarting) {
+    return;
+  }
+
+  clearShortsScrollTimer();
+  shortsScanSession.scrollTimerId = window.setTimeout(() => {
+    shortsScanSession.scrollTimerId = null;
+    void restartShortsScanForVisibleVideo();
+  }, SHORTS_SCROLL_SCAN_DEBOUNCE_MS);
+}
+
+function reconcileShortsScanSession(): void {
+  if (!shortsScanSession.active) {
+    return;
+  }
+
+  if (!isYouTubeShortsPage()) {
+    stopShortsScanSession('left-shorts');
+    return;
+  }
+
+  if (!findVisibleShortsVideo()) {
+    stopShortsScanSession('no-visible-short');
+  }
+}
+
+async function ensureShortsBufferingForVisibleVideo(): Promise<void> {
+  if (!extensionEnabled || !isYouTubeShortsPage() || shortsScanSession.restarting) {
+    return;
+  }
+
+  const media = findVisibleShortsVideo();
+  if (!media || media.readyState < 1) {
+    return;
+  }
+
+  const metadata = extractYouTubeMetadata(media);
+  if (!metadata) {
+    return;
+  }
+
+  if (
+    activeFrameCaptureSession?.metadata.video_id === metadata.video_id &&
+    !activeFrameCaptureSession.stopped
+  ) {
+    return;
+  }
+
+  shortsScanSession.restarting = true;
+  try {
+    if (activeFrameCaptureSession) {
+      if (activeFrameCaptureSession.sendAuthorized) {
+        await flushAndStopActiveFrameCapture('shorts-buffer-switch');
+      } else {
+        stopFrameCaptureSession('shorts-buffer-switch');
+      }
+    }
+    await startShortsScanForMedia(media, {
+      userInitiated: false,
+      authorizeSending: false,
+      reason: 'shorts-visible-buffer'
+    });
+  } finally {
+    shortsScanSession.restarting = false;
+  }
+}
+
+async function restartShortsScanForVisibleVideo(): Promise<void> {
+  if (!shortsScanSession.active || shortsScanSession.restarting) {
+    return;
+  }
+
+  if (!isYouTubeShortsPage()) {
+    stopShortsScanSession('left-shorts');
+    return;
+  }
+
+  const media = findVisibleShortsVideo();
+  if (!media) {
+    stopShortsScanSession('no-visible-short');
+    return;
+  }
+
+  const metadata = extractYouTubeMetadata(media);
+  if (!metadata) {
+    stopShortsScanSession('missing-shorts-metadata');
+    return;
+  }
+
+  if (
+    shortsScanSession.currentVideoId === metadata.video_id &&
+    activeFrameCaptureSession?.metadata.video_id === metadata.video_id &&
+    !activeFrameCaptureSession.stopped
+  ) {
+    return;
+  }
+
+  if (shortsScanSession.currentVideoId === metadata.video_id && !activeFrameCaptureSession) {
+    return;
+  }
+
+  shortsScanSession.restarting = true;
+  try {
+    if (activeFrameCaptureSession?.sendAuthorized) {
+      await flushAndStopActiveFrameCapture('shorts-scroll-restart');
+    } else {
+      stopFrameCaptureSession('shorts-scroll-restart');
+    }
+    await startShortsScanForMedia(media, {
+      userInitiated: false,
+      authorizeSending: shortsScanSession.sendAuthorized,
+      reason: 'shorts-scroll'
+    });
+  } finally {
+    shortsScanSession.restarting = false;
+  }
+}
+
+function createFrameCaptureScanId(metadata: VideoMetadataPayload): string {
+  const randomPart =
+    typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : Math.random().toString(36).slice(2);
+  return `${metadata.video_id}:${Date.now()}:${randomPart}`;
+}
+
+function sendFrameBatch(session: FrameCaptureSession, message: VideoFramesBatchMessage): void {
+  void sendRuntimeMessage(message)
+    .then((response) => {
+      applyFrameBatchRuntimeResponse(session, response);
+    })
+    .catch((err) => {
+      applyFrameBatchRuntimeResponse(session, {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err)
+      });
+    });
+}
+
 async function flushCapturedFrames(session: FrameCaptureSession, options?: { final?: boolean }): Promise<void> {
   if (activeFrameCaptureSession !== session || session.stopped) {
     return;
   }
 
   if (session.pendingFrames.length === 0) {
+    return;
+  }
+
+  if (!session.sendAuthorized) {
     return;
   }
 
@@ -1125,6 +1517,7 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
     const message: VideoFramesBatchMessage = {
       type: 'VIDEO_FRAMES_BATCH',
       payload: {
+        scan_id: session.scanId,
         url: session.metadata.url,
         video_id: session.metadata.video_id,
         video_total_seconds: getVideoTotalSeconds(session.metadata.duration_seconds),
@@ -1149,10 +1542,7 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
     });
 
     session.batchIndex += 1;
-    applyFrameBatchRuntimeResponse(session, await sendRuntimeMessage(message));
-    if (session.stopped) {
-      return;
-    }
+    sendFrameBatch(session, message);
   }
 
   if (!options?.final || session.pendingFrames.length === 0) {
@@ -1163,6 +1553,7 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
   const message: VideoFramesBatchMessage = {
     type: 'VIDEO_FRAMES_BATCH',
     payload: {
+      scan_id: session.scanId,
       url: session.metadata.url,
       video_id: session.metadata.video_id,
       video_total_seconds: getVideoTotalSeconds(session.metadata.duration_seconds),
@@ -1187,7 +1578,7 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
   });
 
   session.batchIndex += 1;
-  applyFrameBatchRuntimeResponse(session, await sendRuntimeMessage(message));
+  sendFrameBatch(session, message);
 }
 
 function applyFrameBatchRuntimeResponse(session: FrameCaptureSession, response: unknown): void {
@@ -1195,7 +1586,16 @@ function applyFrameBatchRuntimeResponse(session: FrameCaptureSession, response: 
     return;
   }
 
+  if (
+    activeFrameCaptureSession &&
+    activeFrameCaptureSession.contentIdentity === session.contentIdentity &&
+    activeFrameCaptureSession.scanId !== session.scanId
+  ) {
+    return;
+  }
+
   const batchResponse = response as VideoFramesBatchRuntimeResponse;
+  const isCurrentCaptureSession = activeFrameCaptureSession?.scanId === session.scanId;
 
   if (batchResponse.frameMarkers && batchResponse.frameMarkers.length > 0) {
     const durationHint = Math.max(
@@ -1205,7 +1605,7 @@ function applyFrameBatchRuntimeResponse(session: FrameCaptureSession, response: 
     mergeSeekbarMarkers(session.metadata.video_id, batchResponse.frameMarkers, durationHint);
   }
 
-  const contentIdentity = getMediaContentIdentity(session.media);
+  const contentIdentity = session.contentIdentity;
   const current = verificationByIdentity.get(contentIdentity);
 
   if (batchResponse.aggregate) {
@@ -1217,10 +1617,12 @@ function applyFrameBatchRuntimeResponse(session: FrameCaptureSession, response: 
       requestId: current?.requestId ?? nextVerificationRequestId++,
       lastMediaRef: session.media
     });
-    syncActiveStateFromVisibleMedia(contentIdentity);
-    updateAllButtonDisabledStates();
-    scheduleReposition();
-    if (normalized.isDeepfake === true) {
+    if (isCurrentCaptureSession) {
+      syncActiveStateFromVisibleMedia(contentIdentity);
+      updateAllButtonDisabledStates();
+      scheduleReposition();
+    }
+    if (normalized.isDeepfake === true && activeFrameCaptureSession?.scanId === session.scanId) {
       stopFrameCaptureSession('deepfake-detected');
     }
     return;
@@ -1240,9 +1642,11 @@ function applyFrameBatchRuntimeResponse(session: FrameCaptureSession, response: 
       requestId: current?.requestId ?? nextVerificationRequestId++,
       lastMediaRef: session.media
     });
-    syncActiveStateFromVisibleMedia(contentIdentity);
-    updateAllButtonDisabledStates();
-    scheduleReposition();
+    if (isCurrentCaptureSession) {
+      syncActiveStateFromVisibleMedia(contentIdentity);
+      updateAllButtonDisabledStates();
+      scheduleReposition();
+    }
   }
 }
 
@@ -1284,11 +1688,19 @@ async function captureFrameTick(session: FrameCaptureSession): Promise<void> {
 
     const currentVideoId = parseYouTubeVideoId(window.location.href);
     if (currentVideoId && currentVideoId !== session.metadata.video_id) {
+      if (!session.sendAuthorized) {
+        session.captureComplete = true;
+        return;
+      }
       await finalizeFrameCaptureSession(session, 'video-changed');
       return;
     }
 
     if (media.ended) {
+      if (!session.sendAuthorized) {
+        session.captureComplete = true;
+        return;
+      }
       await finalizeFrameCaptureSession(session, 'video-ended');
       return;
     }
@@ -1342,6 +1754,11 @@ async function captureFrameTick(session: FrameCaptureSession): Promise<void> {
         await flushCapturedFrames(session);
       }
 
+      if (!session.sendAuthorized) {
+        session.captureComplete = true;
+        return;
+      }
+
       await finalizeFrameCaptureSession(session, 'video-ended');
       return;
     }
@@ -1381,24 +1798,31 @@ async function captureFrameTick(session: FrameCaptureSession): Promise<void> {
   }
 }
 
-async function startFrameCaptureSession(media: HTMLVideoElement, metadata: VideoMetadataPayload): Promise<void> {
+function startFrameCaptureSession(
+  media: HTMLVideoElement,
+  metadata: VideoMetadataPayload,
+  options?: { sendAuthorized?: boolean }
+): FrameCaptureSession | null {
   if (isFrameCaptureAlreadyCompleted(metadata)) {
     console.log('[VERI-Real] Not starting capture for completed video:', {
       video_id: metadata.video_id,
       duration_seconds: metadata.duration_seconds
     });
-    return;
+    return null;
   }
 
-  const sessionKey = `${metadata.video_id}|${window.location.href}`;
+  const contentIdentity = getMediaContentIdentity(media);
+  const sessionKey = `${metadata.video_id}|${contentIdentity}`;
   if (activeFrameCaptureSession?.sessionKey === sessionKey && !activeFrameCaptureSession.stopped) {
-    return;
+    return activeFrameCaptureSession;
   }
 
   stopFrameCaptureSession('start-new-session');
 
   const session: FrameCaptureSession = {
+    scanId: createFrameCaptureScanId(metadata),
     sessionKey,
+    contentIdentity,
     media,
     metadata,
     startedAtMs: performance.now(),
@@ -1409,20 +1833,26 @@ async function startFrameCaptureSession(media: HTMLVideoElement, metadata: Video
     captureTimerId: null,
     flushTimerId: null,
     inFlight: false,
+    sendAuthorized: options?.sendAuthorized ?? true,
+    captureComplete: false,
     stopped: false
   };
 
   activeFrameCaptureSession = session;
-  scheduleNextCapture(session);
+  void captureFrameTick(session);
 
   console.log('[VERI-Real] Started frame capture session:', {
+    scan_id: session.scanId,
     video_id: metadata.video_id,
     url: metadata.url,
+    frame_size: `${FRAME_CAPTURE_WIDTH}x${FRAME_CAPTURE_HEIGHT}`,
     first_phase_fps: FRAME_CAPTURE_FIRST_PHASE_FPS,
     first_phase_duration_seconds: FRAME_CAPTURE_FIRST_PHASE_DURATION_SECONDS,
     second_phase_fps: 1,
     batch_size: FRAME_BATCH_SIZE
   });
+
+  return session;
 }
 
 function normalizeUrl(raw: string): string {
@@ -1700,12 +2130,17 @@ function ensureCheckButton(media: MediaElement): HTMLButtonElement {
   btn.style.display = 'none';
   btn.addEventListener('click', () => {
     const checkingIdentity = getCheckingIdentity();
-    if (!extensionEnabled || !media.isConnected || checkingIdentity !== null) {
+    const mediaIdentity = getMediaContentIdentity(media);
+    if (
+      !extensionEnabled ||
+      !media.isConnected ||
+      (checkingIdentity !== null && checkingIdentity !== mediaIdentity)
+    ) {
       return;
     }
 
     hoveredMedia = media;
-    syncActiveStateFromVisibleMedia(getMediaContentIdentity(media));
+    syncActiveStateFromVisibleMedia(mediaIdentity);
     updateAllButtonDisabledStates();
     scheduleReposition();
     void maybeVerifyMedia(media, true).finally(() => {
@@ -2021,7 +2456,7 @@ function positionStatusTooltip(media: MediaElement, tooltip: HTMLDivElement): vo
 }
 
 function clearAllBadges(): void {
-  stopFrameCaptureSession('clear-ui');
+  stopShortsScanSession('clear-ui');
   clearAllSeekbarMarkers();
 
   const root = document.getElementById(OVERLAY_ID);

@@ -50,6 +50,7 @@ const recentResults = new Map<
     at: number;
   }
 >();
+const latestVideoScanByTab = new Map<number, string>();
 
 /**
  * Manages persistent Chrome storage cache for the last N deepfake verification results
@@ -251,8 +252,13 @@ async function handleVideoFramesBatch(
   frameMarkers: FrameMarker[];
 }> {
   const frameSizes = payload.frames.map((frame) => frame.size_bytes);
+  if (tabId) {
+    latestVideoScanByTab.set(tabId, payload.scan_id);
+  }
+
   console.log('[VERI-Real] Frame batch payload:', {
     timestamp: new Date().toISOString(),
+    scan_id: payload.scan_id,
     url: payload.url,
     video_id: payload.video_id,
     page_url: payload.page_url,
@@ -266,7 +272,7 @@ async function handleVideoFramesBatch(
   const aggregate = updateVideoAgentAnalysisState(payload, agentResponse);
   const frameMarkers = computeFrameMarkers(payload, agentResponse);
 
-  if (tabId) {
+  if (tabId && latestVideoScanByTab.get(tabId) === payload.scan_id) {
     await setTabIconTrust(tabId, aggregate.trustLevel).catch(() => {});
   }
 
@@ -327,7 +333,7 @@ async function postFrameBatchToAgent(
 function buildAgentBatchFormData(payload: VideoFramesBatchPayload): FormData {
   const form = new FormData();
   const metadata = {
-    request_id: `${payload.video_id}:batch:${payload.batch_index}:${Date.now()}`,
+    request_id: `${payload.scan_id}:batch:${payload.batch_index}`,
     uid: `youtube:${payload.video_id}`,
     video_total_seconds: payload.video_total_seconds,
     batch_index: payload.batch_index,
@@ -478,20 +484,9 @@ function updateVideoAgentAnalysisState(
   payload: VideoFramesBatchPayload,
   response: AgentBatchAnalysisResponse
 ): VerifyResult {
-  const key = `youtube:${payload.video_id}`;
+  const key = payload.scan_id || `youtube:${payload.video_id}`;
   const state =
-    payload.batch_index === 1
-      ? {
-          uid: response.uid,
-          videoId: payload.video_id,
-          seenBatches: new Set<number>(),
-          finalBatchSeen: false,
-          deepfakeFound: false,
-          maxConfidence: 0,
-          suspiciousFrames: new Set<number>(),
-          lastUpdatedAt: Date.now()
-        }
-      : videoAgentAnalysisState.get(key) ??
+    videoAgentAnalysisState.get(key) ??
     {
       uid: response.uid,
       videoId: payload.video_id,

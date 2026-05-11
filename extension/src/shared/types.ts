@@ -40,6 +40,7 @@ export interface CapturedFrame {
 }
 
 export interface VideoFramesBatchPayload {
+  scan_id: string;
   url: string;
   video_id: string;
   video_total_seconds: number;
