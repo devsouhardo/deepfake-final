@@ -1,5 +1,6 @@
 import type {
   DeepfakeCacheEntry,
+  FrameMarker,
   RuntimeMessage,
   VerifyMediaMessage,
   VerifyResult,
@@ -247,6 +248,7 @@ async function handleVideoFramesBatch(
   received: number;
   agent: AgentBatchAnalysisResponse;
   aggregate: VerifyResult;
+  frameMarkers: FrameMarker[];
 }> {
   const frameSizes = payload.frames.map((frame) => frame.size_bytes);
   console.log('[VERI-Real] Frame batch payload:', {
@@ -262,6 +264,7 @@ async function handleVideoFramesBatch(
 
   const agentResponse = await postFrameBatchToAgent(payload);
   const aggregate = updateVideoAgentAnalysisState(payload, agentResponse);
+  const frameMarkers = computeFrameMarkers(payload, agentResponse);
 
   if (tabId) {
     await setTabIconTrust(tabId, aggregate.trustLevel).catch(() => {});
@@ -280,7 +283,8 @@ async function handleVideoFramesBatch(
     ok: true,
     received: payload.frames.length,
     agent: agentResponse,
-    aggregate
+    aggregate,
+    frameMarkers
   };
 }
 
@@ -390,6 +394,41 @@ function extensionForMimeType(mimeType: string): string {
     return 'webp';
   }
   return 'jpg';
+}
+
+function computeFrameMarkers(
+  payload: VideoFramesBatchPayload,
+  agent: AgentBatchAnalysisResponse
+): FrameMarker[] {
+  const markers: FrameMarker[] = [];
+  const suspicious = new Set(agent.suspicious_frame_numbers);
+
+  if (agent.batch_verdict === 'authentic') {
+    for (const frame of payload.frames) {
+      markers.push({ timestamp_seconds: frame.timestamp_seconds, kind: 'authentic' });
+    }
+    return markers;
+  }
+
+  if (payload.frames.length === 0) {
+    return markers;
+  }
+
+  if (suspicious.size === 0) {
+    for (const frame of payload.frames) {
+      markers.push({ timestamp_seconds: frame.timestamp_seconds, kind: 'deepfake' });
+    }
+    return markers;
+  }
+
+  for (const frame of payload.frames) {
+    if (suspicious.has(frame.sequence_id)) {
+      markers.push({ timestamp_seconds: frame.timestamp_seconds, kind: 'deepfake' });
+    } else {
+      markers.push({ timestamp_seconds: frame.timestamp_seconds, kind: 'authentic' });
+    }
+  }
+  return markers;
 }
 
 function normalizeAgentBatchResponse(raw: unknown): AgentBatchAnalysisResponse {

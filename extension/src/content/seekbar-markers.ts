@@ -1,0 +1,328 @@
+import type { FrameMarker, FrameMarkerKind } from '../shared/types';
+
+const OVERLAY_ID = 'veri-real-seekbar-overlay';
+const STYLE_ID = 'veri-real-seekbar-style';
+
+/** Merge markers into one bar when gaps are at most this (seconds); ties ~1 Hz runs and 4 fps bursts into continuous segments. */
+const MAX_MERGE_GAP_SECONDS = 1.85;
+
+const markersByVideoId = new Map<string, FrameMarker[]>();
+const durationByVideoId = new Map<string, number>();
+
+type SeekbarSegment = {
+  kind: FrameMarkerKind;
+  start_seconds: number;
+  end_seconds: number;
+};
+
+function clusterIntoRuns(sortedSameKind: FrameMarker[], maxGapSeconds: number): SeekbarSegment[] {
+  if (sortedSameKind.length === 0) {
+    return [];
+  }
+
+  const kind = sortedSameKind[0].kind;
+  const out: SeekbarSegment[] = [];
+  let segStart = sortedSameKind[0].timestamp_seconds;
+  let segEnd = sortedSameKind[0].timestamp_seconds;
+
+  for (let i = 1; i < sortedSameKind.length; i++) {
+    const t = sortedSameKind[i].timestamp_seconds;
+    if (t - segEnd <= maxGapSeconds) {
+      segEnd = t;
+    } else {
+      out.push({ kind, start_seconds: segStart, end_seconds: segEnd });
+      segStart = t;
+      segEnd = t;
+    }
+  }
+  out.push({ kind, start_seconds: segStart, end_seconds: segEnd });
+  return out;
+}
+
+function buildMergedSegments(markers: FrameMarker[]): SeekbarSegment[] {
+  const authentic = markers.filter((m) => m.kind === 'authentic').sort((a, b) => a.timestamp_seconds - b.timestamp_seconds);
+  const deepfake = markers.filter((m) => m.kind === 'deepfake').sort((a, b) => a.timestamp_seconds - b.timestamp_seconds);
+
+  const segments: SeekbarSegment[] = [
+    ...clusterIntoRuns(authentic, MAX_MERGE_GAP_SECONDS),
+    ...clusterIntoRuns(deepfake, MAX_MERGE_GAP_SECONDS)
+  ];
+
+  segments.sort((a, b) => a.start_seconds - b.start_seconds || a.end_seconds - b.end_seconds);
+  return segments;
+}
+
+function layoutSegmentBar(
+  seg: SeekbarSegment,
+  duration: number,
+  parentWidth: number
+): { leftPct: number; widthPct: number } {
+  const minWidthPct = Math.max(0.5, (8 / Math.max(parentWidth, 1)) * 100);
+  const start = Math.max(0, Math.min(duration, seg.start_seconds));
+  const end = Math.max(start, Math.min(duration, seg.end_seconds));
+  let spanPct = ((end - start) / duration) * 100;
+
+  if (spanPct < minWidthPct) {
+    const midPct = ((start + end) / 2 / duration) * 100;
+    let leftPct = midPct - minWidthPct / 2;
+    leftPct = Math.max(0, Math.min(leftPct, 100 - minWidthPct));
+    return { leftPct, widthPct: minWidthPct };
+  }
+
+  const leftPct = (start / duration) * 100;
+  return {
+    leftPct: Math.max(0, Math.min(leftPct, 100)),
+    widthPct: Math.min(spanPct, 100 - Math.max(0, leftPct))
+  };
+}
+
+function injectSeekbarStyles(): void {
+  if (document.getElementById(STYLE_ID)) {
+    return;
+  }
+
+  const style = document.createElement('style');
+  style.id = STYLE_ID;
+  style.textContent = `
+    #veri-real-seekbar-overlay {
+      overflow: visible;
+      padding: 0;
+      margin: 0;
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      transform: scaleY(0.92) translateY(-18%) translateY(1.5px);
+      z-index: 42;
+      transition: transform 0.1s cubic-bezier(0, 0, 0.2, 1);
+      list-style: none;
+      box-sizing: border-box;
+    }
+
+    .YtPlayerProgressBarProgressBar #veri-real-seekbar-overlay {
+      transform: none;
+    }
+
+    .ytp-big-mode #veri-real-seekbar-overlay {
+      transform: scaleY(0.88) translateY(-18%) translateY(1.5px);
+    }
+
+    .progress-bar-line > #veri-real-seekbar-overlay {
+      height: 3px;
+    }
+
+    .ytp-progress-bar:hover #veri-real-seekbar-overlay,
+    .ytp-progress-bar-container:hover #veri-real-seekbar-overlay {
+      transform: scaleY(1) translateY(0);
+    }
+
+    #veri-real-seekbar-overlay.veri-real-seekbar-overlay--tint::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 0;
+      bottom: 0;
+      background: rgba(234, 88, 12, 0.16);
+      pointer-events: none;
+      z-index: 0;
+    }
+
+    .veri-real-seekbar-segment {
+      position: absolute;
+      top: 50%;
+      height: 14px;
+      min-height: 14px;
+      border-radius: 3px;
+      transform: translateY(-50%);
+      pointer-events: none;
+      box-sizing: border-box;
+      box-shadow: 0 0 1px rgba(0, 0, 0, 0.35);
+    }
+
+    .veri-real-seekbar-segment--authentic {
+      background: #16a34a;
+      opacity: 0.9;
+      z-index: 1;
+    }
+
+    .veri-real-seekbar-segment--deepfake {
+      background: #ea580c;
+      opacity: 0.95;
+      z-index: 2;
+    }
+  `;
+  document.documentElement.appendChild(style);
+}
+
+function isElementVisible(el: HTMLElement): boolean {
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && r.height > 0;
+}
+
+function pickElement(selector: string, visibleOnly: boolean): HTMLElement | null {
+  const all = document.querySelectorAll(selector) as NodeListOf<HTMLElement>;
+  if (visibleOnly) {
+    for (let i = 0; i < all.length; i++) {
+      const el = all[i];
+      if (isElementVisible(el)) {
+        return el;
+      }
+    }
+    return null;
+  }
+  return all[0] ?? null;
+}
+
+export function getSeekbarAttachElement(): HTMLElement | null {
+  const options: { selector: string; visibleOnly: boolean }[] = [
+    {
+      selector:
+        '.ytChapteredProgressBarHost, .ytProgressBarLineHost, .YtProgressBarLineHost, .YtChapteredProgressBarHost',
+      visibleOnly: true
+    },
+    { selector: '.YtmProgressBarProgressBarLine', visibleOnly: true },
+    {
+      selector: '#video-preview .ytp-progress-bar, #video-preview .YtProgressBarLineHost',
+      visibleOnly: true
+    },
+    { selector: '.ytp-progress-bar', visibleOnly: true },
+    { selector: '.no-model.cue-range-marker', visibleOnly: true },
+    { selector: '.vjs-progress-holder', visibleOnly: false },
+    {
+      selector: '#progress-bar>#sliderContainer>div>#sliderBar>#progressContainer',
+      visibleOnly: false
+    },
+    { selector: '.shaka-ad-markers', visibleOnly: false },
+    {
+      selector: '.ytp-progress-bar-container > .html5-progress-bar > .ytp-progress-list',
+      visibleOnly: false
+    },
+    { selector: '.yssi-slider > div.ytu-ss-timeline-container', visibleOnly: false }
+  ];
+
+  for (const opt of options) {
+    const el = pickElement(opt.selector, opt.visibleOnly);
+    if (el) {
+      return el;
+    }
+  }
+  return null;
+}
+
+function getLargestVideoDurationSeconds(): number {
+  const videos = document.querySelectorAll('video');
+  let best: HTMLVideoElement | null = null;
+  let bestArea = 0;
+  for (let i = 0; i < videos.length; i++) {
+    const v = videos[i];
+    const r = v.getBoundingClientRect();
+    const area = r.width * r.height;
+    if (area > bestArea && Number.isFinite(v.duration) && v.duration > 0) {
+      bestArea = area;
+      best = v;
+    }
+  }
+  return best?.duration ?? 0;
+}
+
+export function mergeSeekbarMarkers(
+  videoId: string,
+  newMarkers: FrameMarker[],
+  durationHintSeconds: number
+): void {
+  if (newMarkers.length === 0) {
+    return;
+  }
+
+  injectSeekbarStyles();
+  const existing = markersByVideoId.get(videoId) ?? [];
+  const merged = new Map<string, FrameMarker>();
+  for (const m of existing) {
+    merged.set(`${m.kind}:${m.timestamp_seconds.toFixed(3)}`, m);
+  }
+  for (const m of newMarkers) {
+    merged.set(`${m.kind}:${m.timestamp_seconds.toFixed(3)}`, m);
+  }
+  markersByVideoId.set(videoId, Array.from(merged.values()));
+
+  const live = getLargestVideoDurationSeconds();
+  const hint = Math.max(
+    durationHintSeconds > 0 ? durationHintSeconds : 0,
+    live > 0 ? live : 0,
+    durationByVideoId.get(videoId) ?? 0,
+    1
+  );
+  durationByVideoId.set(videoId, hint);
+}
+
+export function clearAllSeekbarMarkers(): void {
+  markersByVideoId.clear();
+  durationByVideoId.clear();
+  document.getElementById(OVERLAY_ID)?.remove();
+}
+
+export function updateSeekbarOverlay(
+  currentVideoId: string | null,
+  extensionEnabled: boolean
+): void {
+  if (!extensionEnabled) {
+    document.getElementById(OVERLAY_ID)?.remove();
+    return;
+  }
+
+  if (!currentVideoId) {
+    document.getElementById(OVERLAY_ID)?.remove();
+    return;
+  }
+
+  const markers = markersByVideoId.get(currentVideoId);
+  if (!markers || markers.length === 0) {
+    document.getElementById(OVERLAY_ID)?.remove();
+    return;
+  }
+
+  injectSeekbarStyles();
+
+  let duration = durationByVideoId.get(currentVideoId) ?? 0;
+  const live = getLargestVideoDurationSeconds();
+  duration = Math.max(duration, live, 1);
+  if (!Number.isFinite(duration) || duration <= 0) {
+    duration = 1;
+  }
+
+  const parent = getSeekbarAttachElement();
+  if (!parent) {
+    return;
+  }
+
+  let ul = document.getElementById(OVERLAY_ID) as HTMLUListElement | null;
+  if (!ul || ul.parentElement !== parent) {
+    document.getElementById(OVERLAY_ID)?.remove();
+    ul = document.createElement('ul');
+    ul.id = OVERLAY_ID;
+    parent.prepend(ul);
+  }
+
+  const hasDeepfake = markers.some((m) => m.kind === 'deepfake');
+  ul.classList.toggle('veri-real-seekbar-overlay--tint', hasDeepfake);
+
+  ul.replaceChildren();
+
+  const parentWidth = Math.max(parent.clientWidth, 1);
+  const segments = buildMergedSegments(markers);
+
+  for (const seg of segments) {
+    const li = document.createElement('li');
+    li.className =
+      seg.kind === 'deepfake'
+        ? 'veri-real-seekbar-segment veri-real-seekbar-segment--deepfake'
+        : 'veri-real-seekbar-segment veri-real-seekbar-segment--authentic';
+    const { leftPct, widthPct } = layoutSegmentBar(seg, duration, parentWidth);
+    li.style.left = `${leftPct}%`;
+    li.style.width = `${widthPct}%`;
+    ul.appendChild(li);
+  }
+}

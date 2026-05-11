@@ -81,3 +81,10 @@ export interface DeepfakeCacheEntry {
   confidence?: number;
   timestamp: number;
 }
+
+export type FrameMarkerKind = 'deepfake' | 'authentic';
+
+export interface FrameMarker {
+  timestamp_seconds: number;
+  kind: FrameMarkerKind;
+}

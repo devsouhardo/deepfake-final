@@ -1,5 +1,6 @@
 import type {
   CapturedFrame,
+  FrameMarker,
   RuntimeMessage,
   VerifyMediaMessage,
   VerifyResult,
@@ -7,6 +8,11 @@ import type {
   VideoMetadataMessage,
   VideoMetadataPayload
 } from '../shared/types';
+import {
+  clearAllSeekbarMarkers,
+  mergeSeekbarMarkers,
+  updateSeekbarOverlay
+} from './seekbar-markers';
 
 type MediaElement = HTMLImageElement | HTMLVideoElement;
 type VerificationStatus = 'checking' | 'done' | 'error';
@@ -24,6 +30,7 @@ type VideoFramesBatchRuntimeResponse = {
   ok?: boolean;
   aggregate?: VerifyResult;
   error?: string;
+  frameMarkers?: FrameMarker[];
 };
 
 const OVERLAY_ID = 'veri-real-overlay-root';
@@ -1189,6 +1196,15 @@ function applyFrameBatchRuntimeResponse(session: FrameCaptureSession, response: 
   }
 
   const batchResponse = response as VideoFramesBatchRuntimeResponse;
+
+  if (batchResponse.frameMarkers && batchResponse.frameMarkers.length > 0) {
+    const durationHint = Math.max(
+      session.metadata.duration_seconds > 0 ? session.metadata.duration_seconds : 0,
+      Number.isFinite(session.media.duration) && session.media.duration > 0 ? session.media.duration : 0
+    );
+    mergeSeekbarMarkers(session.metadata.video_id, batchResponse.frameMarkers, durationHint);
+  }
+
   const contentIdentity = getMediaContentIdentity(session.media);
   const current = verificationByIdentity.get(contentIdentity);
 
@@ -2006,6 +2022,7 @@ function positionStatusTooltip(media: MediaElement, tooltip: HTMLDivElement): vo
 
 function clearAllBadges(): void {
   stopFrameCaptureSession('clear-ui');
+  clearAllSeekbarMarkers();
 
   const root = document.getElementById(OVERLAY_ID);
   if (root) {
@@ -2051,6 +2068,9 @@ function scheduleReposition(): void {
     if (extensionEnabled) {
       updateUiVisibility();
     }
+
+    const pageVideoId = parseYouTubeVideoId(window.location.href);
+    updateSeekbarOverlay(pageVideoId, extensionEnabled);
   });
 }
 
