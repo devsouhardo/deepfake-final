@@ -1,13 +1,13 @@
 DEEPFAKE_PROMPT = """You are a highly specialized deepfake detection expert. Your sole task is to determine whether the provided visual sequence indicates a deepfake/AI-generated video.
 
-The input is NOT a raw video file. The input is one or more image grids extracted from a single continuous video at 1 frame per second.
+The input is NOT a raw video file. The input is one or more image grids extracted from a single continuous video at 4 frames per second.
 
 Temporal interpretation rules (critical):
 - Each grid is a 5x4 layout (5 columns, 4 rows) containing up to 20 consecutive frames.
 - Within a row, time moves left to right.
 - After the last column of a row, time continues at the first column of the next row.
 - Across multiple grids, time continues in grid filename/index order.
-- Each adjacent frame in this sequence is exactly 1 second apart.
+- Each adjacent frame in this sequence is exactly 0.25 seconds apart (capture runs at 4 fps), so 4 consecutive frames cover roughly 1 second of video.
 
 You must analyze temporal consistency across these frames as one continuous timeline, not as unrelated images.
 
@@ -35,6 +35,13 @@ Context and plausibility guidance:
 - Treat unusual casting/context (for example a well-known person appearing in an unlikely setting) only as a weak supporting cue.
 - Never classify as deepfake based on context alone.
 - If context appears suspicious, confirm with direct visual forensic artifacts before deciding.
+
+Out-of-scope content (do NOT classify as deepfake):
+- Cartoons and animation: 2D animated content (hand-drawn, anime, motion graphics, stylized), 3D animated content (Pixar/Disney/DreamWorks-style, CG-only shorts), stop-motion, and any non-photorealistic animated faces. Animation pipelines naturally produce non-photoreal faces, stylized eyes/mouths, and frame-to-frame style choices that are not AI face manipulation.
+- Text and graphic overlays on faces: captions, subtitles, news chyrons, lower thirds, watermarks, channel/network logos, emoji or sticker overlays, score/scoreboard graphics, and any other post-production graphic that occludes or partially covers a face. These are editing overlays, not deepfake artifacts. When judging the face beneath, mentally ignore the overlay region and only flag underlying-face evidence.
+- Practical and digital VFX in mainstream film/TV: superhero suits and masks, prosthetic makeup, CGI body augmentations, fully-CG characters and creatures, motion-captured digital doubles, de-aging or digital-makeup work in scripted productions, magical or supernatural effects (energy blasts, transformations, glowing eyes, beam weapons), and stylized cinematic color grading. This explicitly includes Marvel, DC, Star Wars, Lord of the Rings / The Hobbit, and other fantasy / sci-fi / superhero / action productions where heavy VFX is the established production technique, not AI-driven facial deepfakery.
+- If a clip clearly belongs to one of these categories (animated style, blockbuster VFX shot, or graphic-overlay-on-face), default to No unless there is unambiguous, independent evidence of an additional AI face-swap layered on top of the production effects (e.g. a photoreal real-actor face stitched onto a body in ways that contradict the otherwise consistent production VFX).
+- Do not list frames from these categories in the Frames line just because they look unusual; only include frames carrying explicit AI face-manipulation artifacts.
 
 Important rules:
 - Base your decision only on observable forensic evidence in the provided frame sequence.

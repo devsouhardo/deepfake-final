@@ -46,10 +46,8 @@ const BACKGROUND_RESPONSE_TIMEOUT_MS = 130_000;
 const VERIFICATION_TTL_MS = 10 * 60 * 1000;
 const MAX_VERIFICATION_IDENTITIES = 50;
 const FRAME_BATCH_SIZE = 20;
-const FRAME_CAPTURE_FIRST_PHASE_FPS = 4;
-const FRAME_CAPTURE_FIRST_PHASE_DURATION_SECONDS = 5;
-const FRAME_CAPTURE_FIRST_PHASE_INTERVAL_MS = 1000 / FRAME_CAPTURE_FIRST_PHASE_FPS;
-const FRAME_CAPTURE_SECOND_PHASE_INTERVAL_MS = 1000;
+const FRAME_CAPTURE_FPS = 4;
+const FRAME_CAPTURE_INTERVAL_MS = 1000 / FRAME_CAPTURE_FPS;
 const FRAME_CAPTURE_WIDTH = 270;
 const FRAME_CAPTURE_HEIGHT = 480;
 const FRAME_CAPTURE_JPEG_QUALITY = 0.82;
@@ -144,20 +142,6 @@ function getVideoTotalSeconds(durationSeconds: number): number {
   return Math.max(1, Math.round(durationSeconds));
 }
 
-function getCaptureElapsedMs(session: FrameCaptureSession): number {
-  return Math.max(0, performance.now() - session.startedAtMs);
-}
-
-function isInFirstCapturePhase(session: FrameCaptureSession): boolean {
-  return getCaptureElapsedMs(session) < FRAME_CAPTURE_FIRST_PHASE_DURATION_SECONDS * 1000;
-}
-
-function getCaptureDelayMs(session: FrameCaptureSession): number {
-  return isInFirstCapturePhase(session)
-    ? FRAME_CAPTURE_FIRST_PHASE_INTERVAL_MS
-    : FRAME_CAPTURE_SECOND_PHASE_INTERVAL_MS;
-}
-
 function scheduleNextCapture(session: FrameCaptureSession): void {
   if (activeFrameCaptureSession !== session || session.stopped || session.captureComplete) {
     return;
@@ -167,11 +151,10 @@ function scheduleNextCapture(session: FrameCaptureSession): void {
     window.clearTimeout(session.captureTimerId);
   }
 
-  const delay = getCaptureDelayMs(session);
   session.captureTimerId = window.setTimeout(() => {
     session.captureTimerId = null;
     void captureFrameTick(session);
-  }, delay);
+  }, FRAME_CAPTURE_INTERVAL_MS);
 }
 
 function getFrameCaptureCompletionKey(metadata: VideoMetadataPayload): string | null {
@@ -1508,10 +1491,6 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
     return;
   }
 
-  if (options?.final !== true && isInFirstCapturePhase(session)) {
-    return;
-  }
-
   while (session.pendingFrames.length >= FRAME_BATCH_SIZE) {
     const takeCount = FRAME_BATCH_SIZE;
     const frames = session.pendingFrames.splice(0, takeCount);
@@ -1865,9 +1844,7 @@ function startFrameCaptureSession(
     video_id: metadata.video_id,
     url: metadata.url,
     frame_size: `${FRAME_CAPTURE_WIDTH}x${FRAME_CAPTURE_HEIGHT}`,
-    first_phase_fps: FRAME_CAPTURE_FIRST_PHASE_FPS,
-    first_phase_duration_seconds: FRAME_CAPTURE_FIRST_PHASE_DURATION_SECONDS,
-    second_phase_fps: 1,
+    fps: FRAME_CAPTURE_FPS,
     batch_size: FRAME_BATCH_SIZE
   });
 
