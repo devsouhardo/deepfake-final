@@ -95,7 +95,8 @@ function injectSeekbarStyles(): void {
       height: 100%;
       pointer-events: none;
       transform: scaleY(0.92) translateY(-18%) translateY(1.5px);
-      z-index: 42;
+      z-index: 2147483640;
+      isolation: isolate;
       transition: transform 0.1s cubic-bezier(0, 0, 0.2, 1);
       list-style: none;
       box-sizing: border-box;
@@ -127,7 +128,7 @@ function injectSeekbarStyles(): void {
       bottom: 0;
       background: rgba(234, 88, 12, 0.16);
       pointer-events: none;
-      z-index: 0;
+      z-index: 1;
     }
 
     .veri-real-seekbar-segment {
@@ -145,13 +146,13 @@ function injectSeekbarStyles(): void {
     .veri-real-seekbar-segment--authentic {
       background: #16a34a;
       opacity: 0.9;
-      z-index: 1;
+      z-index: 2;
     }
 
     .veri-real-seekbar-segment--deepfake {
       background: #ea580c;
       opacity: 0.95;
-      z-index: 2;
+      z-index: 3;
     }
   `;
   document.documentElement.appendChild(style);
@@ -303,7 +304,7 @@ export function updateSeekbarOverlay(
     document.getElementById(OVERLAY_ID)?.remove();
     ul = document.createElement('ul');
     ul.id = OVERLAY_ID;
-    parent.prepend(ul);
+    parent.appendChild(ul);
   }
 
   const hasDeepfake = markers.some((m) => m.kind === 'deepfake');
