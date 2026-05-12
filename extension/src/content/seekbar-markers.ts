@@ -9,10 +9,10 @@ const MAX_MERGE_GAP_SECONDS = 1.85;
 const markersByVideoId = new Map<string, FrameMarker[]>();
 const durationByVideoId = new Map<string, number>();
 
-/** Per-video in-flight frame batches (sent to agent, reply not yet applied). */
+/** Per-video, per-scan in-flight frame batches (sent to agent, reply not yet applied). */
 const processingBatchesByVideoId = new Map<
   string,
-  Map<number, { start_seconds: number; end_seconds: number }>
+  Map<string, Map<number, { start_seconds: number; end_seconds: number }>>
 >();
 
 let lastOverlayVideoId: string | null = null;
@@ -328,18 +328,24 @@ function rerenderSeekbarOverlayFromCache(): void {
 
 export function addProcessingBatch(
   videoId: string,
+  scanId: string,
   batchIndex: number,
   startSeconds: number,
   endSeconds: number,
   durationHintSeconds: number
 ): void {
   injectSeekbarStyles();
-  let inner = processingBatchesByVideoId.get(videoId);
-  if (!inner) {
-    inner = new Map();
-    processingBatchesByVideoId.set(videoId, inner);
+  let byScan = processingBatchesByVideoId.get(videoId);
+  if (!byScan) {
+    byScan = new Map();
+    processingBatchesByVideoId.set(videoId, byScan);
   }
-  inner.set(batchIndex, {
+  let byBatch = byScan.get(scanId);
+  if (!byBatch) {
+    byBatch = new Map();
+    byScan.set(scanId, byBatch);
+  }
+  byBatch.set(batchIndex, {
     start_seconds: startSeconds,
     end_seconds: endSeconds
   });
@@ -355,20 +361,22 @@ export function addProcessingBatch(
   rerenderSeekbarOverlayFromCache();
 }
 
-export function removeProcessingBatch(videoId: string, batchIndex: number): void {
-  const inner = processingBatchesByVideoId.get(videoId);
-  if (!inner) {
+export function removeProcessingBatch(videoId: string, scanId: string, batchIndex: number): void {
+  const byScan = processingBatchesByVideoId.get(videoId);
+  if (!byScan) {
     return;
   }
-  inner.delete(batchIndex);
-  if (inner.size === 0) {
+  const byBatch = byScan.get(scanId);
+  if (!byBatch) {
+    return;
+  }
+  byBatch.delete(batchIndex);
+  if (byBatch.size === 0) {
+    byScan.delete(scanId);
+  }
+  if (byScan.size === 0) {
     processingBatchesByVideoId.delete(videoId);
   }
-  rerenderSeekbarOverlayFromCache();
-}
-
-export function clearProcessingBatchesForVideo(videoId: string): void {
-  processingBatchesByVideoId.delete(videoId);
   rerenderSeekbarOverlayFromCache();
 }
 
@@ -397,8 +405,10 @@ export function updateSeekbarOverlay(
   }
 
   const markers = markersByVideoId.get(currentVideoId) ?? [];
-  const processingInner = processingBatchesByVideoId.get(currentVideoId);
-  const hasProcessing = processingInner !== undefined && processingInner.size > 0;
+  const processingByScan = processingBatchesByVideoId.get(currentVideoId);
+  const hasProcessing =
+    processingByScan !== undefined &&
+    [...processingByScan.values()].some((byBatch) => byBatch.size > 0);
 
   if (markers.length === 0 && !hasProcessing) {
     document.getElementById(OVERLAY_ID)?.remove();
@@ -453,16 +463,18 @@ export function updateSeekbarOverlay(
     appendSegmentLi(seg, 'veri-real-seekbar-segment veri-real-seekbar-segment--authentic');
   }
 
-  if (processingInner) {
-    for (const [, span] of processingInner) {
-      appendSegmentLi(
-        {
-          kind: 'authentic',
-          start_seconds: span.start_seconds,
-          end_seconds: span.end_seconds
-        },
-        'veri-real-seekbar-segment veri-real-seekbar-segment--processing'
-      );
+  if (processingByScan) {
+    for (const byBatch of processingByScan.values()) {
+      for (const span of byBatch.values()) {
+        appendSegmentLi(
+          {
+            kind: 'authentic',
+            start_seconds: span.start_seconds,
+            end_seconds: span.end_seconds
+          },
+          'veri-real-seekbar-segment veri-real-seekbar-segment--processing'
+        );
+      }
     }
   }
 

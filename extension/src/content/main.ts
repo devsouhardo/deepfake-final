@@ -11,7 +11,6 @@ import type {
 import {
   addProcessingBatch,
   clearAllSeekbarMarkers,
-  clearProcessingBatchesForVideo,
   mergeSeekbarMarkers,
   removeProcessingBatch,
   updateSeekbarOverlay
@@ -1547,7 +1546,7 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
     });
 
     session.batchIndex += 1;
-    addProcessingBatch(session.metadata.video_id, sentBatchIndex, startSec, endSec, durationHint);
+    addProcessingBatch(session.metadata.video_id, session.scanId, sentBatchIndex, startSec, endSec, durationHint);
     queueMicrotask(() => sendFrameBatch(session, message));
   }
 
@@ -1587,7 +1586,7 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
   });
 
   session.batchIndex += 1;
-  addProcessingBatch(session.metadata.video_id, sentBatchIndex, startSec, endSec, durationHint);
+  addProcessingBatch(session.metadata.video_id, session.scanId, sentBatchIndex, startSec, endSec, durationHint);
   queueMicrotask(() => sendFrameBatch(session, message));
 }
 
@@ -1682,7 +1681,7 @@ function applyFrameBatchRuntimeResponse(
       }
     }
   } finally {
-    removeProcessingBatch(session.metadata.video_id, batchIndex);
+    removeProcessingBatch(session.metadata.video_id, session.scanId, batchIndex);
   }
 }
 
@@ -1693,7 +1692,6 @@ function stopFrameCaptureSession(reason: string): void {
   }
 
   session.stopped = true;
-  clearProcessingBatchesForVideo(session.metadata.video_id);
   clearFrameCaptureTimers(session);
   console.log('[VERI-Real] Stopped frame capture session:', {
     reason,
