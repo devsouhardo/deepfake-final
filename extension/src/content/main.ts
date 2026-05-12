@@ -15,6 +15,13 @@ import {
   removeProcessingBatch,
   updateSeekbarOverlay
 } from './seekbar-markers';
+import {
+  disposeAnalysisPill,
+  formatAgentBatchPillFact,
+  pushAnalysisPillFact,
+  resetAnalysisPillSession,
+  syncAnalysisStatusPill
+} from './analysis-status-pill';
 
 type MediaElement = HTMLImageElement | HTMLVideoElement;
 type VerificationStatus = 'checking' | 'done' | 'error';
@@ -30,9 +37,15 @@ type VerificationIdentityState = {
 
 type VideoFramesBatchRuntimeResponse = {
   ok?: boolean;
+  received?: number;
   aggregate?: VerifyResult;
   error?: string;
   frameMarkers?: FrameMarker[];
+  agent?: {
+    batch_index: number;
+    batch_verdict: string;
+    confidence?: number;
+  };
 };
 
 const OVERLAY_ID = 'veri-real-overlay-root';
@@ -339,6 +352,7 @@ function updateUiVisibility(): void {
   if (!extensionEnabled) {
     hideAllCheckButtons();
     hideStatusDot();
+    syncAnalysisStatusPill({ enabled: false, checking: false, media: null });
     return;
   }
 
@@ -366,6 +380,12 @@ function updateUiVisibility(): void {
       button.style.display = 'none';
     }
   }
+
+  syncAnalysisStatusPill({
+    enabled: extensionEnabled,
+    checking: isCheckingActive,
+    media: activeMedia && isMediaVisible(activeMedia) ? activeMedia : null
+  });
 }
 
 function isMediaVisible(media: MediaElement): boolean {
@@ -700,6 +720,8 @@ async function maybeVerifyMedia(media: MediaElement, force = false): Promise<voi
     requestId,
     lastMediaRef: media
   });
+  resetAnalysisPillSession();
+  pushAnalysisPillFact('Queued for verification…');
   syncActiveStateFromVisibleMedia(contentIdentity);
   updateAllButtonDisabledStates();
   scheduleReposition();
@@ -1547,6 +1569,7 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
 
     session.batchIndex += 1;
     addProcessingBatch(session.metadata.video_id, session.scanId, sentBatchIndex, startSec, endSec, durationHint);
+    pushAnalysisPillFact(`Sending batch ${sentBatchIndex} (${frames.length} frames)…`);
     queueMicrotask(() => sendFrameBatch(session, message));
   }
 
@@ -1587,7 +1610,27 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
 
   session.batchIndex += 1;
   addProcessingBatch(session.metadata.video_id, session.scanId, sentBatchIndex, startSec, endSec, durationHint);
+  pushAnalysisPillFact(`Sending batch ${sentBatchIndex} (${frames.length} frames)…`);
   queueMicrotask(() => sendFrameBatch(session, message));
+}
+
+function buildBatchReplyPillFact(
+  agent: VideoFramesBatchRuntimeResponse['agent'],
+  normalized: VerifyResult
+): string {
+  const parts: string[] = [];
+  if (
+    agent &&
+    typeof agent.batch_index === 'number' &&
+    typeof agent.batch_verdict === 'string'
+  ) {
+    parts.push(formatAgentBatchPillFact(agent));
+  }
+  const reason = normalized.reason?.trim();
+  if (reason) {
+    parts.push(reason);
+  }
+  return parts.length > 0 ? parts.join(' · ') : 'Batch update received.';
 }
 
 function applyFrameBatchRuntimeResponse(
@@ -1611,19 +1654,14 @@ function applyFrameBatchRuntimeResponse(
     const batchResponse = response as VideoFramesBatchRuntimeResponse;
     const isCurrentCaptureSession = activeFrameCaptureSession?.scanId === session.scanId;
 
-    const agentPayload = response as {
-      ok?: boolean;
-      received?: number;
-      agent?: { batch_index?: number; batch_verdict?: string; confidence?: number };
-    };
     console.log('[VERI-Real] Agent reply received:', {
       video_id: session.metadata.video_id,
       scan_id: session.scanId,
-      ok: batchResponse.ok !== false && agentPayload.ok !== false,
-      frames_received: agentPayload.received,
-      batch_index: agentPayload.agent?.batch_index,
-      batch_verdict: agentPayload.agent?.batch_verdict,
-      confidence: agentPayload.agent?.confidence,
+      ok: batchResponse.ok !== false,
+      frames_received: batchResponse.received,
+      batch_index: batchResponse.agent?.batch_index,
+      batch_verdict: batchResponse.agent?.batch_verdict,
+      confidence: batchResponse.agent?.confidence,
       aggregate_trust: batchResponse.aggregate?.trustLevel,
       aggregate_label: batchResponse.aggregate?.label,
       error: batchResponse.ok === false ? batchResponse.error : undefined
@@ -1642,6 +1680,7 @@ function applyFrameBatchRuntimeResponse(
 
     if (batchResponse.aggregate) {
       const normalized = normalizeCardResult(batchResponse.aggregate);
+      pushAnalysisPillFact(buildBatchReplyPillFact(batchResponse.agent, normalized));
       upsertIdentityState(contentIdentity, {
         status: normalized.isDeepfake === undefined ? 'checking' : 'done',
         result: normalized,
@@ -1661,6 +1700,7 @@ function applyFrameBatchRuntimeResponse(
     }
 
     if (batchResponse.ok === false) {
+      pushAnalysisPillFact(batchResponse.error ?? 'Agent frame analysis failed.');
       upsertIdentityState(contentIdentity, {
         status: 'error',
         result: {
@@ -1830,6 +1870,10 @@ async function captureFrameTick(session: FrameCaptureSession): Promise<void> {
     }
 
     await flushCapturedFrames(session);
+
+    if (session.sendAuthorized && session.sequence > 0 && session.sequence % 10 === 0) {
+      pushAnalysisPillFact(`Sampling video… frame ${session.sequence}`);
+    }
 
     console.log('[VERI-Real] Captured frame:', {
       video_id: session.metadata.video_id,
@@ -2504,6 +2548,7 @@ function positionStatusTooltip(media: MediaElement, tooltip: HTMLDivElement): vo
 function clearAllBadges(): void {
   stopShortsScanSession('clear-ui');
   clearAllSeekbarMarkers();
+  disposeAnalysisPill();
 
   const root = document.getElementById(OVERLAY_ID);
   if (root) {
@@ -2533,6 +2578,12 @@ function scheduleReposition(): void {
 
     pruneVerificationState();
     syncActiveStateFromVisibleMedia();
+
+    syncAnalysisStatusPill({
+      enabled: extensionEnabled,
+      checking: isCheckingActive,
+      media: activeMedia && isMediaVisible(activeMedia) ? activeMedia : null
+    });
 
     if (activeMedia && activeResult && statusDotEl && extensionEnabled && isMediaVisible(activeMedia)) {
       renderBadge(activeMedia, activeResult, true, activeMediaContentIdentity ?? undefined);
