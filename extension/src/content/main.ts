@@ -9,10 +9,19 @@ import type {
   VideoMetadataPayload
 } from '../shared/types';
 import {
+  addProcessingBatch,
   clearAllSeekbarMarkers,
   mergeSeekbarMarkers,
+  removeProcessingBatch,
   updateSeekbarOverlay
 } from './seekbar-markers';
+import {
+  disposeAnalysisPill,
+  formatAgentBatchPillFact,
+  pushAnalysisPillFact,
+  resetAnalysisPillSession,
+  syncAnalysisStatusPill
+} from './analysis-status-pill';
 
 type MediaElement = HTMLImageElement | HTMLVideoElement;
 type VerificationStatus = 'checking' | 'done' | 'error';
@@ -28,9 +37,15 @@ type VerificationIdentityState = {
 
 type VideoFramesBatchRuntimeResponse = {
   ok?: boolean;
+  received?: number;
   aggregate?: VerifyResult;
   error?: string;
   frameMarkers?: FrameMarker[];
+  agent?: {
+    batch_index: number;
+    batch_verdict: string;
+    confidence?: number;
+  };
 };
 
 const OVERLAY_ID = 'veri-real-overlay-root';
@@ -46,10 +61,8 @@ const BACKGROUND_RESPONSE_TIMEOUT_MS = 130_000;
 const VERIFICATION_TTL_MS = 10 * 60 * 1000;
 const MAX_VERIFICATION_IDENTITIES = 50;
 const FRAME_BATCH_SIZE = 20;
-const FRAME_CAPTURE_FIRST_PHASE_FPS = 4;
-const FRAME_CAPTURE_FIRST_PHASE_DURATION_SECONDS = 5;
-const FRAME_CAPTURE_FIRST_PHASE_INTERVAL_MS = 1000 / FRAME_CAPTURE_FIRST_PHASE_FPS;
-const FRAME_CAPTURE_SECOND_PHASE_INTERVAL_MS = 1000;
+const FRAME_CAPTURE_FPS = 4;
+const FRAME_CAPTURE_INTERVAL_MS = 1000 / FRAME_CAPTURE_FPS;
 const FRAME_CAPTURE_WIDTH = 270;
 const FRAME_CAPTURE_HEIGHT = 480;
 const FRAME_CAPTURE_JPEG_QUALITY = 0.82;
@@ -144,20 +157,6 @@ function getVideoTotalSeconds(durationSeconds: number): number {
   return Math.max(1, Math.round(durationSeconds));
 }
 
-function getCaptureElapsedMs(session: FrameCaptureSession): number {
-  return Math.max(0, performance.now() - session.startedAtMs);
-}
-
-function isInFirstCapturePhase(session: FrameCaptureSession): boolean {
-  return getCaptureElapsedMs(session) < FRAME_CAPTURE_FIRST_PHASE_DURATION_SECONDS * 1000;
-}
-
-function getCaptureDelayMs(session: FrameCaptureSession): number {
-  return isInFirstCapturePhase(session)
-    ? FRAME_CAPTURE_FIRST_PHASE_INTERVAL_MS
-    : FRAME_CAPTURE_SECOND_PHASE_INTERVAL_MS;
-}
-
 function scheduleNextCapture(session: FrameCaptureSession): void {
   if (activeFrameCaptureSession !== session || session.stopped || session.captureComplete) {
     return;
@@ -167,11 +166,10 @@ function scheduleNextCapture(session: FrameCaptureSession): void {
     window.clearTimeout(session.captureTimerId);
   }
 
-  const delay = getCaptureDelayMs(session);
   session.captureTimerId = window.setTimeout(() => {
     session.captureTimerId = null;
     void captureFrameTick(session);
-  }, delay);
+  }, FRAME_CAPTURE_INTERVAL_MS);
 }
 
 function getFrameCaptureCompletionKey(metadata: VideoMetadataPayload): string | null {
@@ -354,6 +352,7 @@ function updateUiVisibility(): void {
   if (!extensionEnabled) {
     hideAllCheckButtons();
     hideStatusDot();
+    syncAnalysisStatusPill({ enabled: false, checking: false, media: null });
     return;
   }
 
@@ -381,6 +380,12 @@ function updateUiVisibility(): void {
       button.style.display = 'none';
     }
   }
+
+  syncAnalysisStatusPill({
+    enabled: extensionEnabled,
+    checking: isCheckingActive,
+    media: activeMedia && isMediaVisible(activeMedia) ? activeMedia : null
+  });
 }
 
 function isMediaVisible(media: MediaElement): boolean {
@@ -715,6 +720,8 @@ async function maybeVerifyMedia(media: MediaElement, force = false): Promise<voi
     requestId,
     lastMediaRef: media
   });
+  resetAnalysisPillSession();
+  pushAnalysisPillFact('Queued for verification…');
   syncActiveStateFromVisibleMedia(contentIdentity);
   updateAllButtonDisabledStates();
   scheduleReposition();
@@ -1483,16 +1490,35 @@ function createFrameCaptureScanId(metadata: VideoMetadataPayload): string {
 }
 
 function sendFrameBatch(session: FrameCaptureSession, message: VideoFramesBatchMessage): void {
+  const batchIndex = message.payload.batch_index;
   void sendRuntimeMessage(message)
     .then((response) => {
-      applyFrameBatchRuntimeResponse(session, response);
+      applyFrameBatchRuntimeResponse(session, response, batchIndex);
     })
     .catch((err) => {
       applyFrameBatchRuntimeResponse(session, {
         ok: false,
         error: err instanceof Error ? err.message : String(err)
-      });
+      }, batchIndex);
     });
+}
+
+function seekbarDurationHintFromSession(session: FrameCaptureSession): number {
+  return Math.max(
+    session.metadata.duration_seconds > 0 ? session.metadata.duration_seconds : 0,
+    Number.isFinite(session.media.duration) && session.media.duration > 0 ? session.media.duration : 0
+  );
+}
+
+function frameBatchTimestampSpan(frames: CapturedFrame[]): { startSec: number; endSec: number } {
+  let startSec = frames[0].timestamp_seconds;
+  let endSec = frames[0].timestamp_seconds;
+  for (let i = 1; i < frames.length; i++) {
+    const t = frames[i].timestamp_seconds;
+    startSec = Math.min(startSec, t);
+    endSec = Math.max(endSec, t);
+  }
+  return { startSec, endSec };
 }
 
 async function flushCapturedFrames(session: FrameCaptureSession, options?: { final?: boolean }): Promise<void> {
@@ -1508,13 +1534,12 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
     return;
   }
 
-  if (options?.final !== true && isInFirstCapturePhase(session)) {
-    return;
-  }
-
   while (session.pendingFrames.length >= FRAME_BATCH_SIZE) {
     const takeCount = FRAME_BATCH_SIZE;
     const frames = session.pendingFrames.splice(0, takeCount);
+    const sentBatchIndex = session.batchIndex;
+    const durationHint = seekbarDurationHintFromSession(session);
+    const { startSec, endSec } = frameBatchTimestampSpan(frames);
     const message: VideoFramesBatchMessage = {
       type: 'VIDEO_FRAMES_BATCH',
       payload: {
@@ -1522,7 +1547,7 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
         url: session.metadata.url,
         video_id: session.metadata.video_id,
         video_total_seconds: getVideoTotalSeconds(session.metadata.duration_seconds),
-        batch_index: session.batchIndex,
+        batch_index: sentBatchIndex,
         batch_start_frame: frames[0].sequence_id,
         batch_end_frame: frames[frames.length - 1].sequence_id,
         is_final_batch: options?.final === true && session.pendingFrames.length === 0,
@@ -1535,7 +1560,7 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
 
     console.log('[VERI-Real] Sending frame batch:', {
       video_id: session.metadata.video_id,
-      batch_index: session.batchIndex,
+      batch_index: sentBatchIndex,
       frame_count: frames.length,
       sequence_range: [frames[0]?.sequence_id, frames[frames.length - 1]?.sequence_id],
       frame_sizes: frames.map((frame) => frame.size_bytes),
@@ -1543,7 +1568,9 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
     });
 
     session.batchIndex += 1;
-    sendFrameBatch(session, message);
+    addProcessingBatch(session.metadata.video_id, session.scanId, sentBatchIndex, startSec, endSec, durationHint);
+    pushAnalysisPillFact(`Sending batch ${sentBatchIndex} (${frames.length} frames)…`);
+    queueMicrotask(() => sendFrameBatch(session, message));
   }
 
   if (!options?.final || session.pendingFrames.length === 0) {
@@ -1551,6 +1578,9 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
   }
 
   const frames = session.pendingFrames.splice(0, session.pendingFrames.length);
+  const sentBatchIndex = session.batchIndex;
+  const durationHint = seekbarDurationHintFromSession(session);
+  const { startSec, endSec } = frameBatchTimestampSpan(frames);
   const message: VideoFramesBatchMessage = {
     type: 'VIDEO_FRAMES_BATCH',
     payload: {
@@ -1558,7 +1588,7 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
       url: session.metadata.url,
       video_id: session.metadata.video_id,
       video_total_seconds: getVideoTotalSeconds(session.metadata.duration_seconds),
-      batch_index: session.batchIndex,
+      batch_index: sentBatchIndex,
       batch_start_frame: frames[0].sequence_id,
       batch_end_frame: frames[frames.length - 1].sequence_id,
       is_final_batch: true,
@@ -1571,7 +1601,7 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
 
   console.log('[VERI-Real] Sending frame batch:', {
     video_id: session.metadata.video_id,
-    batch_index: session.batchIndex,
+    batch_index: sentBatchIndex,
     frame_count: frames.length,
     sequence_range: [frames[0]?.sequence_id, frames[frames.length - 1]?.sequence_id],
     frame_sizes: frames.map((frame) => frame.size_bytes),
@@ -1579,93 +1609,119 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
   });
 
   session.batchIndex += 1;
-  sendFrameBatch(session, message);
+  addProcessingBatch(session.metadata.video_id, session.scanId, sentBatchIndex, startSec, endSec, durationHint);
+  pushAnalysisPillFact(`Sending batch ${sentBatchIndex} (${frames.length} frames)…`);
+  queueMicrotask(() => sendFrameBatch(session, message));
 }
 
-function applyFrameBatchRuntimeResponse(session: FrameCaptureSession, response: unknown): void {
-  if (!response || typeof response !== 'object') {
-    return;
-  }
-
+function buildBatchReplyPillFact(
+  agent: VideoFramesBatchRuntimeResponse['agent'],
+  normalized: VerifyResult
+): string {
+  const parts: string[] = [];
   if (
-    activeFrameCaptureSession &&
-    activeFrameCaptureSession.contentIdentity === session.contentIdentity &&
-    activeFrameCaptureSession.scanId !== session.scanId
+    agent &&
+    typeof agent.batch_index === 'number' &&
+    typeof agent.batch_verdict === 'string'
   ) {
-    return;
+    parts.push(formatAgentBatchPillFact(agent));
   }
-
-  const batchResponse = response as VideoFramesBatchRuntimeResponse;
-  const isCurrentCaptureSession = activeFrameCaptureSession?.scanId === session.scanId;
-
-  const agentPayload = response as {
-    ok?: boolean;
-    received?: number;
-    agent?: { batch_index?: number; batch_verdict?: string; confidence?: number };
-  };
-  console.log('[VERI-Real] Agent reply received:', {
-    video_id: session.metadata.video_id,
-    scan_id: session.scanId,
-    ok: batchResponse.ok !== false && agentPayload.ok !== false,
-    frames_received: agentPayload.received,
-    batch_index: agentPayload.agent?.batch_index,
-    batch_verdict: agentPayload.agent?.batch_verdict,
-    confidence: agentPayload.agent?.confidence,
-    aggregate_trust: batchResponse.aggregate?.trustLevel,
-    aggregate_label: batchResponse.aggregate?.label,
-    error: batchResponse.ok === false ? batchResponse.error : undefined
-  });
-
-  if (batchResponse.frameMarkers && batchResponse.frameMarkers.length > 0) {
-    const durationHint = Math.max(
-      session.metadata.duration_seconds > 0 ? session.metadata.duration_seconds : 0,
-      Number.isFinite(session.media.duration) && session.media.duration > 0 ? session.media.duration : 0
-    );
-    mergeSeekbarMarkers(session.metadata.video_id, batchResponse.frameMarkers, durationHint);
+  const reason = normalized.reason?.trim();
+  if (reason) {
+    parts.push(reason);
   }
+  return parts.length > 0 ? parts.join(' · ') : 'Batch update received.';
+}
 
-  const contentIdentity = session.contentIdentity;
-  const current = verificationByIdentity.get(contentIdentity);
+function applyFrameBatchRuntimeResponse(
+  session: FrameCaptureSession,
+  response: unknown,
+  batchIndex: number
+): void {
+  try {
+    if (!response || typeof response !== 'object') {
+      return;
+    }
 
-  if (batchResponse.aggregate) {
-    const normalized = normalizeCardResult(batchResponse.aggregate);
-    upsertIdentityState(contentIdentity, {
-      status: normalized.isDeepfake === undefined ? 'checking' : 'done',
-      result: normalized,
-      startedAt: current?.startedAt ?? Date.now(),
-      requestId: current?.requestId ?? nextVerificationRequestId++,
-      lastMediaRef: session.media
+    if (
+      activeFrameCaptureSession &&
+      activeFrameCaptureSession.contentIdentity === session.contentIdentity &&
+      activeFrameCaptureSession.scanId !== session.scanId
+    ) {
+      return;
+    }
+
+    const batchResponse = response as VideoFramesBatchRuntimeResponse;
+    const isCurrentCaptureSession = activeFrameCaptureSession?.scanId === session.scanId;
+
+    console.log('[VERI-Real] Agent reply received:', {
+      video_id: session.metadata.video_id,
+      scan_id: session.scanId,
+      ok: batchResponse.ok !== false,
+      frames_received: batchResponse.received,
+      batch_index: batchResponse.agent?.batch_index,
+      batch_verdict: batchResponse.agent?.batch_verdict,
+      confidence: batchResponse.agent?.confidence,
+      aggregate_trust: batchResponse.aggregate?.trustLevel,
+      aggregate_label: batchResponse.aggregate?.label,
+      error: batchResponse.ok === false ? batchResponse.error : undefined
     });
-    if (isCurrentCaptureSession) {
-      syncActiveStateFromVisibleMedia(contentIdentity);
-      updateAllButtonDisabledStates();
-      scheduleReposition();
-    }
-    if (normalized.isDeepfake === true && activeFrameCaptureSession?.scanId === session.scanId) {
-      stopFrameCaptureSession('deepfake-detected');
-    }
-    return;
-  }
 
-  if (batchResponse.ok === false) {
-    upsertIdentityState(contentIdentity, {
-      status: 'error',
-      result: {
-        trustLevel: 'gray',
-        label: 'Error',
-        reason: batchResponse.error ?? 'Agent frame analysis failed.',
-        source: 'agent',
-        isDeepfake: undefined
-      },
-      startedAt: current?.startedAt ?? Date.now(),
-      requestId: current?.requestId ?? nextVerificationRequestId++,
-      lastMediaRef: session.media
-    });
-    if (isCurrentCaptureSession) {
-      syncActiveStateFromVisibleMedia(contentIdentity);
-      updateAllButtonDisabledStates();
-      scheduleReposition();
+    if (batchResponse.frameMarkers && batchResponse.frameMarkers.length > 0) {
+      const durationHint = Math.max(
+        session.metadata.duration_seconds > 0 ? session.metadata.duration_seconds : 0,
+        Number.isFinite(session.media.duration) && session.media.duration > 0 ? session.media.duration : 0
+      );
+      mergeSeekbarMarkers(session.metadata.video_id, batchResponse.frameMarkers, durationHint);
     }
+
+    const contentIdentity = session.contentIdentity;
+    const current = verificationByIdentity.get(contentIdentity);
+
+    if (batchResponse.aggregate) {
+      const normalized = normalizeCardResult(batchResponse.aggregate);
+      pushAnalysisPillFact(buildBatchReplyPillFact(batchResponse.agent, normalized));
+      upsertIdentityState(contentIdentity, {
+        status: normalized.isDeepfake === undefined ? 'checking' : 'done',
+        result: normalized,
+        startedAt: current?.startedAt ?? Date.now(),
+        requestId: current?.requestId ?? nextVerificationRequestId++,
+        lastMediaRef: session.media
+      });
+      if (isCurrentCaptureSession) {
+        syncActiveStateFromVisibleMedia(contentIdentity);
+        updateAllButtonDisabledStates();
+        scheduleReposition();
+      }
+      if (normalized.isDeepfake === true && activeFrameCaptureSession?.scanId === session.scanId) {
+        stopFrameCaptureSession('deepfake-detected');
+      }
+      return;
+    }
+
+    if (batchResponse.ok === false) {
+      pushAnalysisPillFact(batchResponse.error ?? 'Agent frame analysis failed.');
+      upsertIdentityState(contentIdentity, {
+        status: 'error',
+        result: {
+          trustLevel: 'gray',
+          label: 'Error',
+          reason: batchResponse.error ?? 'Agent frame analysis failed.',
+          source: 'agent',
+          isDeepfake: undefined
+        },
+        startedAt: current?.startedAt ?? Date.now(),
+        requestId: current?.requestId ?? nextVerificationRequestId++,
+        lastMediaRef: session.media
+      });
+      if (isCurrentCaptureSession) {
+        syncActiveStateFromVisibleMedia(contentIdentity);
+        updateAllButtonDisabledStates();
+        scheduleReposition();
+      }
+    }
+  } finally {
+    removeProcessingBatch(session.metadata.video_id, session.scanId, batchIndex);
   }
 }
 
@@ -1734,6 +1790,11 @@ async function captureFrameTick(session: FrameCaptureSession): Promise<void> {
     }
 
     if (isNearMediaEnd(media)) {
+      if (session.captureTimerId !== null) {
+        window.clearTimeout(session.captureTimerId);
+        session.captureTimerId = null;
+      }
+
       const remainingMs = getRemainingDurationMs(media);
       if (remainingMs !== null && remainingMs > 0) {
         await sleep(remainingMs);
@@ -1770,6 +1831,10 @@ async function captureFrameTick(session: FrameCaptureSession): Promise<void> {
           size_bytes: finalFrame.size_bytes
         });
 
+        if (!session.stopped && activeFrameCaptureSession === session) {
+          scheduleNextCapture(session);
+        }
+
         await flushCapturedFrames(session);
       }
 
@@ -1800,7 +1865,15 @@ async function captureFrameTick(session: FrameCaptureSession): Promise<void> {
     session.capturedFrames.push(frame);
     session.pendingFrames.push(frame);
 
+    if (!session.stopped && activeFrameCaptureSession === session) {
+      scheduleNextCapture(session);
+    }
+
     await flushCapturedFrames(session);
+
+    if (session.sendAuthorized && session.sequence > 0 && session.sequence % 10 === 0) {
+      pushAnalysisPillFact(`Sampling video… frame ${session.sequence}`);
+    }
 
     console.log('[VERI-Real] Captured frame:', {
       video_id: session.metadata.video_id,
@@ -1811,7 +1884,7 @@ async function captureFrameTick(session: FrameCaptureSession): Promise<void> {
   } finally {
     session.inFlight = false;
 
-    if (!session.stopped && activeFrameCaptureSession === session) {
+    if (!session.stopped && activeFrameCaptureSession === session && session.captureTimerId === null) {
       scheduleNextCapture(session);
     }
   }
@@ -1865,9 +1938,7 @@ function startFrameCaptureSession(
     video_id: metadata.video_id,
     url: metadata.url,
     frame_size: `${FRAME_CAPTURE_WIDTH}x${FRAME_CAPTURE_HEIGHT}`,
-    first_phase_fps: FRAME_CAPTURE_FIRST_PHASE_FPS,
-    first_phase_duration_seconds: FRAME_CAPTURE_FIRST_PHASE_DURATION_SECONDS,
-    second_phase_fps: 1,
+    fps: FRAME_CAPTURE_FPS,
     batch_size: FRAME_BATCH_SIZE
   });
 
@@ -2477,6 +2548,7 @@ function positionStatusTooltip(media: MediaElement, tooltip: HTMLDivElement): vo
 function clearAllBadges(): void {
   stopShortsScanSession('clear-ui');
   clearAllSeekbarMarkers();
+  disposeAnalysisPill();
 
   const root = document.getElementById(OVERLAY_ID);
   if (root) {
@@ -2506,6 +2578,12 @@ function scheduleReposition(): void {
 
     pruneVerificationState();
     syncActiveStateFromVisibleMedia();
+
+    syncAnalysisStatusPill({
+      enabled: extensionEnabled,
+      checking: isCheckingActive,
+      media: activeMedia && isMediaVisible(activeMedia) ? activeMedia : null
+    });
 
     if (activeMedia && activeResult && statusDotEl && extensionEnabled && isMediaVisible(activeMedia)) {
       renderBadge(activeMedia, activeResult, true, activeMediaContentIdentity ?? undefined);

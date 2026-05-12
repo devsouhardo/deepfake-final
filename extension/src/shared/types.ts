@@ -89,3 +89,10 @@ export interface FrameMarker {
   timestamp_seconds: number;
   kind: FrameMarkerKind;
 }
+
+/** In-flight agent batch span on the seekbar (content-script local state). */
+export interface ProcessingBatchSpan {
+  batch_index: number;
+  start_seconds: number;
+  end_seconds: number;
+}

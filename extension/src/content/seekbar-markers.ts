@@ -9,6 +9,15 @@ const MAX_MERGE_GAP_SECONDS = 1.85;
 const markersByVideoId = new Map<string, FrameMarker[]>();
 const durationByVideoId = new Map<string, number>();
 
+/** Per-video, per-scan in-flight frame batches (sent to agent, reply not yet applied). */
+const processingBatchesByVideoId = new Map<
+  string,
+  Map<string, Map<number, { start_seconds: number; end_seconds: number }>>
+>();
+
+let lastOverlayVideoId: string | null = null;
+let lastOverlayExtensionEnabled = false;
+
 type SeekbarSegment = {
   kind: FrameMarkerKind;
   start_seconds: number;
@@ -53,7 +62,7 @@ function buildMergedSegments(markers: FrameMarker[]): SeekbarSegment[] {
 }
 
 function layoutSegmentBar(
-  seg: SeekbarSegment,
+  seg: Pick<SeekbarSegment, 'start_seconds' | 'end_seconds'>,
   duration: number,
   parentWidth: number
 ): { leftPct: number; widthPct: number } {
@@ -126,7 +135,7 @@ function injectSeekbarStyles(): void {
       right: 0;
       top: 0;
       bottom: 0;
-      background: rgba(234, 88, 12, 0.16);
+      background: rgba(200, 24, 90, 0.14);
       pointer-events: none;
       z-index: 1;
     }
@@ -134,25 +143,79 @@ function injectSeekbarStyles(): void {
     .veri-real-seekbar-segment {
       position: absolute;
       top: 50%;
-      height: 14px;
-      min-height: 14px;
-      border-radius: 3px;
+      height: 15px;
+      min-height: 15px;
+      border-radius: 4px;
       transform: translateY(-50%);
       pointer-events: none;
       box-sizing: border-box;
-      box-shadow: 0 0 1px rgba(0, 0, 0, 0.35);
+      border: 1px solid rgba(255, 255, 255, 0.25);
     }
 
     .veri-real-seekbar-segment--authentic {
-      background: #16a34a;
-      opacity: 0.9;
+      background: linear-gradient(180deg, #00b359 0%, #00a844 55%, #009639 100%);
+      opacity: 0.95;
       z-index: 2;
+      border: 1px solid rgba(165, 255, 195, 0.65);
     }
 
     .veri-real-seekbar-segment--deepfake {
-      background: #ea580c;
+      background: linear-gradient(180deg, #d81b60 0%, #c2185b 55%, #ad1457 100%);
       opacity: 0.95;
       z-index: 3;
+      border: 1px solid rgba(255, 92, 157, 0.9);
+    }
+
+    @keyframes veri-real-processing-stripes {
+      from {
+        background-position: 0 0;
+      }
+      to {
+        background-position: 22px 22px;
+      }
+    }
+
+    @keyframes veri-real-processing-pulse {
+      0%,
+      100% {
+        opacity: 0.7;
+      }
+      50% {
+        opacity: 1;
+      }
+    }
+
+    .veri-real-seekbar-segment--processing {
+      background: repeating-linear-gradient(
+        -45deg,
+        #00838f,
+        #00838f 7px,
+        #00acc1 7px,
+        #00acc1 14px
+      );
+      background-size: 22px 22px;
+      background-position: 0 0;
+      z-index: 2.5;
+      animation:
+        veri-real-processing-stripes 1s linear infinite,
+        veri-real-processing-pulse 1.6s ease-in-out infinite;
+      pointer-events: none;
+      border: 1px solid rgba(128, 235, 255, 0.75);
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .veri-real-seekbar-segment--processing {
+        animation: none;
+        opacity: 0.88;
+        background: repeating-linear-gradient(
+          -45deg,
+          #00838f,
+          #00838f 7px,
+          #00acc1 7px,
+          #00acc1 14px
+        );
+        background-size: 22px 22px;
+      }
     }
   `;
   document.documentElement.appendChild(style);
@@ -259,9 +322,68 @@ export function mergeSeekbarMarkers(
   durationByVideoId.set(videoId, hint);
 }
 
+function rerenderSeekbarOverlayFromCache(): void {
+  updateSeekbarOverlay(lastOverlayVideoId, lastOverlayExtensionEnabled);
+}
+
+export function addProcessingBatch(
+  videoId: string,
+  scanId: string,
+  batchIndex: number,
+  startSeconds: number,
+  endSeconds: number,
+  durationHintSeconds: number
+): void {
+  injectSeekbarStyles();
+  let byScan = processingBatchesByVideoId.get(videoId);
+  if (!byScan) {
+    byScan = new Map();
+    processingBatchesByVideoId.set(videoId, byScan);
+  }
+  let byBatch = byScan.get(scanId);
+  if (!byBatch) {
+    byBatch = new Map();
+    byScan.set(scanId, byBatch);
+  }
+  byBatch.set(batchIndex, {
+    start_seconds: startSeconds,
+    end_seconds: endSeconds
+  });
+
+  const live = getLargestVideoDurationSeconds();
+  const hint = Math.max(
+    durationHintSeconds > 0 ? durationHintSeconds : 0,
+    live > 0 ? live : 0,
+    durationByVideoId.get(videoId) ?? 0,
+    1
+  );
+  durationByVideoId.set(videoId, hint);
+  rerenderSeekbarOverlayFromCache();
+}
+
+export function removeProcessingBatch(videoId: string, scanId: string, batchIndex: number): void {
+  const byScan = processingBatchesByVideoId.get(videoId);
+  if (!byScan) {
+    return;
+  }
+  const byBatch = byScan.get(scanId);
+  if (!byBatch) {
+    return;
+  }
+  byBatch.delete(batchIndex);
+  if (byBatch.size === 0) {
+    byScan.delete(scanId);
+  }
+  if (byScan.size === 0) {
+    processingBatchesByVideoId.delete(videoId);
+  }
+  rerenderSeekbarOverlayFromCache();
+}
+
 export function clearAllSeekbarMarkers(): void {
   markersByVideoId.clear();
   durationByVideoId.clear();
+  processingBatchesByVideoId.clear();
   document.getElementById(OVERLAY_ID)?.remove();
 }
 
@@ -269,6 +391,9 @@ export function updateSeekbarOverlay(
   currentVideoId: string | null,
   extensionEnabled: boolean
 ): void {
+  lastOverlayVideoId = currentVideoId;
+  lastOverlayExtensionEnabled = extensionEnabled;
+
   if (!extensionEnabled) {
     document.getElementById(OVERLAY_ID)?.remove();
     return;
@@ -279,8 +404,13 @@ export function updateSeekbarOverlay(
     return;
   }
 
-  const markers = markersByVideoId.get(currentVideoId);
-  if (!markers || markers.length === 0) {
+  const markers = markersByVideoId.get(currentVideoId) ?? [];
+  const processingByScan = processingBatchesByVideoId.get(currentVideoId);
+  const hasProcessing =
+    processingByScan !== undefined &&
+    [...processingByScan.values()].some((byBatch) => byBatch.size > 0);
+
+  if (markers.length === 0 && !hasProcessing) {
     document.getElementById(OVERLAY_ID)?.remove();
     return;
   }
@@ -307,23 +437,51 @@ export function updateSeekbarOverlay(
     parent.appendChild(ul);
   }
 
-  const hasDeepfake = markers.some((m) => m.kind === 'deepfake');
-  ul.classList.toggle('veri-real-seekbar-overlay--tint', hasDeepfake);
+  const overlayRoot = ul;
 
-  ul.replaceChildren();
+  const hasDeepfake = markers.some((m) => m.kind === 'deepfake');
+  overlayRoot.classList.toggle('veri-real-seekbar-overlay--tint', hasDeepfake);
+
+  overlayRoot.replaceChildren();
 
   const parentWidth = Math.max(parent.clientWidth, 1);
   const segments = buildMergedSegments(markers);
 
-  for (const seg of segments) {
+  const appendSegmentLi = (seg: SeekbarSegment, className: string): void => {
     const li = document.createElement('li');
-    li.className =
-      seg.kind === 'deepfake'
-        ? 'veri-real-seekbar-segment veri-real-seekbar-segment--deepfake'
-        : 'veri-real-seekbar-segment veri-real-seekbar-segment--authentic';
+    li.className = className;
     const { leftPct, widthPct } = layoutSegmentBar(seg, duration, parentWidth);
     li.style.left = `${leftPct}%`;
     li.style.width = `${widthPct}%`;
-    ul.appendChild(li);
+    overlayRoot.appendChild(li);
+  };
+
+  for (const seg of segments) {
+    if (seg.kind !== 'authentic') {
+      continue;
+    }
+    appendSegmentLi(seg, 'veri-real-seekbar-segment veri-real-seekbar-segment--authentic');
+  }
+
+  if (processingByScan) {
+    for (const byBatch of processingByScan.values()) {
+      for (const span of byBatch.values()) {
+        appendSegmentLi(
+          {
+            kind: 'authentic',
+            start_seconds: span.start_seconds,
+            end_seconds: span.end_seconds
+          },
+          'veri-real-seekbar-segment veri-real-seekbar-segment--processing'
+        );
+      }
+    }
+  }
+
+  for (const seg of segments) {
+    if (seg.kind !== 'deepfake') {
+      continue;
+    }
+    appendSegmentLi(seg, 'veri-real-seekbar-segment veri-real-seekbar-segment--deepfake');
   }
 }
