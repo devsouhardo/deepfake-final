@@ -1548,7 +1548,7 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
 
     session.batchIndex += 1;
     addProcessingBatch(session.metadata.video_id, sentBatchIndex, startSec, endSec, durationHint);
-    sendFrameBatch(session, message);
+    queueMicrotask(() => sendFrameBatch(session, message));
   }
 
   if (!options?.final || session.pendingFrames.length === 0) {
@@ -1588,7 +1588,7 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
 
   session.batchIndex += 1;
   addProcessingBatch(session.metadata.video_id, sentBatchIndex, startSec, endSec, durationHint);
-  sendFrameBatch(session, message);
+  queueMicrotask(() => sendFrameBatch(session, message));
 }
 
 function applyFrameBatchRuntimeResponse(
@@ -1752,6 +1752,11 @@ async function captureFrameTick(session: FrameCaptureSession): Promise<void> {
     }
 
     if (isNearMediaEnd(media)) {
+      if (session.captureTimerId !== null) {
+        window.clearTimeout(session.captureTimerId);
+        session.captureTimerId = null;
+      }
+
       const remainingMs = getRemainingDurationMs(media);
       if (remainingMs !== null && remainingMs > 0) {
         await sleep(remainingMs);
@@ -1788,6 +1793,10 @@ async function captureFrameTick(session: FrameCaptureSession): Promise<void> {
           size_bytes: finalFrame.size_bytes
         });
 
+        if (!session.stopped && activeFrameCaptureSession === session) {
+          scheduleNextCapture(session);
+        }
+
         await flushCapturedFrames(session);
       }
 
@@ -1818,6 +1827,10 @@ async function captureFrameTick(session: FrameCaptureSession): Promise<void> {
     session.capturedFrames.push(frame);
     session.pendingFrames.push(frame);
 
+    if (!session.stopped && activeFrameCaptureSession === session) {
+      scheduleNextCapture(session);
+    }
+
     await flushCapturedFrames(session);
 
     console.log('[VERI-Real] Captured frame:', {
@@ -1829,7 +1842,7 @@ async function captureFrameTick(session: FrameCaptureSession): Promise<void> {
   } finally {
     session.inFlight = false;
 
-    if (!session.stopped && activeFrameCaptureSession === session) {
+    if (!session.stopped && activeFrameCaptureSession === session && session.captureTimerId === null) {
       scheduleNextCapture(session);
     }
   }

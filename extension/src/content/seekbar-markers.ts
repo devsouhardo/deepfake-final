@@ -135,7 +135,7 @@ function injectSeekbarStyles(): void {
       right: 0;
       top: 0;
       bottom: 0;
-      background: rgba(234, 88, 12, 0.16);
+      background: rgba(200, 24, 90, 0.14);
       pointer-events: none;
       z-index: 1;
     }
@@ -143,25 +143,27 @@ function injectSeekbarStyles(): void {
     .veri-real-seekbar-segment {
       position: absolute;
       top: 50%;
-      height: 14px;
-      min-height: 14px;
-      border-radius: 3px;
+      height: 15px;
+      min-height: 15px;
+      border-radius: 4px;
       transform: translateY(-50%);
       pointer-events: none;
       box-sizing: border-box;
-      box-shadow: 0 0 1px rgba(0, 0, 0, 0.35);
+      border: 1px solid rgba(255, 255, 255, 0.25);
     }
 
     .veri-real-seekbar-segment--authentic {
-      background: #16a34a;
-      opacity: 0.9;
+      background: linear-gradient(180deg, #00b359 0%, #00a844 55%, #009639 100%);
+      opacity: 0.95;
       z-index: 2;
+      border: 1px solid rgba(165, 255, 195, 0.65);
     }
 
     .veri-real-seekbar-segment--deepfake {
-      background: #ea580c;
+      background: linear-gradient(180deg, #d81b60 0%, #c2185b 55%, #ad1457 100%);
       opacity: 0.95;
       z-index: 3;
+      border: 1px solid rgba(255, 92, 157, 0.9);
     }
 
     @keyframes veri-real-processing-stripes {
@@ -176,20 +178,20 @@ function injectSeekbarStyles(): void {
     @keyframes veri-real-processing-pulse {
       0%,
       100% {
-        opacity: 0.55;
+        opacity: 0.7;
       }
       50% {
-        opacity: 0.9;
+        opacity: 1;
       }
     }
 
     .veri-real-seekbar-segment--processing {
       background: repeating-linear-gradient(
         -45deg,
-        #0369a1,
-        #0369a1 7px,
-        #38bdf8 7px,
-        #38bdf8 14px
+        #00838f,
+        #00838f 7px,
+        #00acc1 7px,
+        #00acc1 14px
       );
       background-size: 22px 22px;
       background-position: 0 0;
@@ -198,13 +200,21 @@ function injectSeekbarStyles(): void {
         veri-real-processing-stripes 1s linear infinite,
         veri-real-processing-pulse 1.6s ease-in-out infinite;
       pointer-events: none;
+      border: 1px solid rgba(128, 235, 255, 0.75);
     }
 
     @media (prefers-reduced-motion: reduce) {
       .veri-real-seekbar-segment--processing {
         animation: none;
-        opacity: 0.78;
-        background: #0284c7;
+        opacity: 0.88;
+        background: repeating-linear-gradient(
+          -45deg,
+          #00838f,
+          #00838f 7px,
+          #00acc1 7px,
+          #00acc1 14px
+        );
+        background-size: 22px 22px;
       }
     }
   `;
