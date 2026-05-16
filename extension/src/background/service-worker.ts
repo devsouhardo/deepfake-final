@@ -11,6 +11,8 @@ import type {
 const ORCHESTRATOR_BASE =
   import.meta.env.VITE_ORCHESTRATOR_BASE ?? 'http://localhost:3000';
 const AGENT_BASE = import.meta.env.VITE_AGENT_BASE ?? 'http://127.0.0.1:8002';
+const BACKEND_BASE = (import.meta.env.VITE_BACKEND_BASE ?? '').trim();
+const USE_BACKEND_ORCHESTRATOR = BACKEND_BASE.length > 0;
 const FORWARD_METADATA_TO_ORCHESTRATOR =
   import.meta.env.VITE_FORWARD_METADATA_TO_ORCHESTRATOR === 'true';
 const USE_ORCHESTRATOR_VERIFY = import.meta.env.VITE_USE_ORCHESTRATOR_VERIFY === 'true';
@@ -268,7 +270,9 @@ async function handleVideoFramesBatch(
     last_frame_timestamp: payload.frames[payload.frames.length - 1]?.timestamp_seconds
   });
 
-  const agentResponse = await postFrameBatchToAgent(payload);
+  const agentResponse = USE_BACKEND_ORCHESTRATOR
+    ? await postFrameBatchThroughBackend(payload)
+    : await postFrameBatchToAgent(payload);
   const aggregate = updateVideoAgentAnalysisState(payload, agentResponse);
   const frameMarkers = computeFrameMarkers(payload, agentResponse);
 
@@ -292,6 +296,111 @@ async function handleVideoFramesBatch(
     aggregate,
     frameMarkers
   };
+}
+
+async function getBackendUserId(): Promise<string> {
+  const key = 'veriBackendUserId';
+  const data = await chrome.storage.local.get(key);
+  let id = data[key] as string | undefined;
+  if (!id || typeof id !== 'string') {
+    id = crypto.randomUUID();
+    await chrome.storage.local.set({ [key]: id });
+  }
+  return id;
+}
+
+async function postFrameBatchThroughBackend(
+  payload: VideoFramesBatchPayload
+): Promise<AgentBatchAnalysisResponse> {
+  const userId = await getBackendUserId();
+  const body = {
+    user_id: userId,
+    scan_id: payload.scan_id,
+    url: payload.url,
+    page_url: payload.page_url,
+    uid: `youtube:${payload.video_id}`,
+    video_total_seconds: payload.video_total_seconds,
+    batch_index: payload.batch_index,
+    batch_start_frame: payload.batch_start_frame,
+    batch_end_frame: payload.batch_end_frame,
+    is_final_batch: payload.is_final_batch,
+    frame_count: payload.frame_count,
+    enqueue: true,
+    frames: payload.frames.map((frame) => ({
+      sequence_id: frame.sequence_id,
+      timestamp_seconds: frame.timestamp_seconds,
+      mime_type: frame.mime_type || 'image/jpeg',
+      image_base64: frame.data_url
+    }))
+  };
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), AGENT_BATCH_TIMEOUT_MS);
+  try {
+    const up = await fetch(
+      `${BACKEND_BASE}/v1/videos/${encodeURIComponent(payload.video_id)}/frames`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: controller.signal
+      }
+    );
+    const text = await up.text();
+    if (!up.ok) {
+      throw new Error(`Backend frames status ${up.status}: ${text}`);
+    }
+    let raw: { job_id?: string };
+    try {
+      raw = JSON.parse(text) as { job_id?: string };
+    } catch (err) {
+      throw new Error(`Backend returned invalid JSON: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    if (!raw.job_id) {
+      throw new Error('Backend did not return job_id (set enqueue=true on upload).');
+    }
+    return await pollBackendJob(raw.job_id, controller.signal);
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('Backend frame batch request timed out.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+async function pollBackendJob(
+  jobId: string,
+  outerSignal: AbortSignal
+): Promise<AgentBatchAnalysisResponse> {
+  const deadline = Date.now() + AGENT_BATCH_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    if (outerSignal.aborted) {
+      throw new DOMException('Aborted', 'AbortError');
+    }
+    const r = await fetch(`${BACKEND_BASE}/v1/jobs/${encodeURIComponent(jobId)}`);
+    const text = await r.text();
+    let j: {
+      status: string;
+      agent_response?: AgentBatchAnalysisResponse;
+      error?: string | null;
+    };
+    try {
+      j = JSON.parse(text) as typeof j;
+    } catch {
+      await new Promise((res) => setTimeout(res, 400));
+      continue;
+    }
+    if (j.status === 'completed' && j.agent_response) {
+      return normalizeAgentBatchResponse(j.agent_response as unknown);
+    }
+    if (j.status === 'failed') {
+      throw new Error(j.error || 'Backend analysis job failed');
+    }
+    await new Promise((res) => setTimeout(res, 400));
+  }
+  throw new Error('Backend job polling timed out.');
 }
 
 async function postFrameBatchToAgent(
