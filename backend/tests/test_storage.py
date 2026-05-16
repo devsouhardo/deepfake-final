@@ -1,0 +1,74 @@
+from unittest.mock import MagicMock
+
+import pytest
+
+from deepfake_backend.config import Settings
+from deepfake_backend.storage import (
+    _s3_client_for_config,
+    delete_objects_by_keys,
+    frame_object_key,
+    sanitize_segment,
+    upload_frame_bytes,
+)
+
+
+def test_sanitize_segment_strips_unsafe_chars() -> None:
+    assert sanitize_segment("a b/c") == "a_b_c"
+
+
+def test_frame_object_key_shape() -> None:
+    k = frame_object_key(
+        user_id="user@1",
+        video_id="vid#1",
+        scan_id="scan 1",
+        sequence_id=42,
+        ext="jpg",
+    )
+    assert k.startswith("users/")
+    assert "videos" in k
+    assert "scans" in k
+    assert k.endswith("000042.jpg")
+
+
+def test_delete_objects_by_keys_calls_delete_object(monkeypatch: pytest.MonkeyPatch) -> None:
+    mock_client = MagicMock()
+    mock_client.delete_object = MagicMock()
+    monkeypatch.setattr(
+        "deepfake_backend.storage._s3_client",
+        lambda _settings: mock_client,
+    )
+    settings = Settings(
+        supabase_s3_endpoint="http://localhost:9000",
+        supabase_s3_bucket="mybucket",
+        supabase_s3_access_key_id="x",
+        supabase_s3_secret_access_key="y",
+    )
+    delete_objects_by_keys(["a.jpg", "a.jpg", "b.png"], settings=settings)
+    assert mock_client.delete_object.call_count == 2
+    keys_called = {c.kwargs["Key"] for c in mock_client.delete_object.call_args_list}
+    assert keys_called == {"a.jpg", "b.png"}
+
+
+def test_upload_frame_bytes_accepts_unhashable_settings(monkeypatch: pytest.MonkeyPatch) -> None:
+    _s3_client_for_config.cache_clear()
+    mock_client = MagicMock()
+    monkeypatch.setattr("deepfake_backend.storage.boto3.client", lambda *_, **__: mock_client)
+    settings = Settings(
+        supabase_s3_endpoint="http://localhost:9000",
+        supabase_s3_bucket="mybucket",
+        supabase_s3_access_key_id="x",
+        supabase_s3_secret_access_key="y",
+    )
+
+    key = upload_frame_bytes(
+        user_id="user",
+        video_id="video",
+        scan_id="scan",
+        sequence_id=1,
+        body=b"frame",
+        content_type="image/jpeg",
+        settings=settings,
+    )
+
+    assert key.endswith("000001.jpg")
+    mock_client.put_object.assert_called_once()
