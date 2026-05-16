@@ -1,0 +1,56 @@
+# Stack: Redis + Python agent + orchestrator backend.
+# Copy agent/.env and backend/.env from their .env.example files and set secrets (e.g. GEMINI_API_KEY, Supabase S3).
+# Compose overrides REDIS_URL and AGENT_BASE_URL for in-network hostnames.
+
+services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+
+  agent:
+    build:
+      context: ./agent
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8002:8002"
+    env_file:
+      - path: ./agent/.env
+        required: false
+    environment:
+      AGENT_HOST: "0.0.0.0"
+      AGENT_PORT: "8002"
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8003:8003"
+    depends_on:
+      redis:
+        condition: service_healthy
+      agent:
+        condition: service_started
+    env_file:
+      - path: ./backend/.env
+        required: false
+    environment:
+      REDIS_URL: redis://redis:6379/0
+      AGENT_BASE_URL: http://agent:8002
+      BACKEND_HOST: "0.0.0.0"
+      BACKEND_PORT: "8003"
+
+volumes:
+  redis_data:
