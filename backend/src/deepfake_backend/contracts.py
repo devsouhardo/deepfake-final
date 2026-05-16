@@ -1,0 +1,96 @@
+from __future__ import annotations
+
+from typing import Any, Literal
+
+from pydantic import BaseModel, Field, field_validator, model_validator
+
+
+class FrameInBatch(BaseModel):
+    """One frame in an upload batch."""
+
+    sequence_id: int = Field(..., ge=1, description="Global frame index within the scan")
+    timestamp_seconds: float = Field(..., ge=0)
+    mime_type: str = Field(default="image/jpeg")
+    image_base64: str | None = None
+    """Raw base64 without data URL prefix."""
+
+    @field_validator("mime_type")
+    @classmethod
+    def mime_ok(cls, v: str) -> str:
+        if not v or not v.strip():
+            return "image/jpeg"
+        return v.strip()
+
+
+class FramesUploadBody(BaseModel):
+    user_id: str = Field(..., min_length=1, max_length=256)
+    scan_id: str = Field(..., min_length=1, max_length=256)
+    url: str | None = None
+    page_url: str | None = None
+    uid: str | None = Field(
+        default=None,
+        description="Forwarded to agent metadata (e.g. youtube:VIDEO_ID). Defaults to youtube:{video_id} on the agent.",
+    )
+    video_total_seconds: int = Field(..., ge=1)
+    batch_index: int = Field(..., ge=0)
+    batch_start_frame: int = Field(..., ge=1)
+    batch_end_frame: int = Field(..., ge=1)
+    is_final_batch: bool
+    frame_count: int = Field(..., ge=1)
+    frames: list[FrameInBatch]
+    enqueue: bool = Field(
+        default=True,
+        description="If true, enqueue one analysis job for this batch immediately after upload.",
+    )
+
+    @model_validator(mode="after")
+    def frames_continuous(self) -> FramesUploadBody:
+        start = self.batch_start_frame
+        end = self.batch_end_frame
+        if end < start:
+            raise ValueError("batch_end_frame must be >= batch_start_frame")
+        if len(self.frames) != end - start + 1:
+            raise ValueError("frames length must match batch_start_frame..batch_end_frame inclusive")
+        expected = start
+        for f in self.frames:
+            if f.sequence_id != expected:
+                raise ValueError("frames must have continuous sequence_id matching batch range")
+            expected += 1
+        if self.frame_count != len(self.frames):
+            raise ValueError("frame_count must match number of frames")
+        return self
+
+
+class AnalyzeRequest(BaseModel):
+    user_id: str = Field(..., min_length=1)
+    scan_id: str = Field(..., min_length=1)
+    """Enqueue agent jobs for all batches previously uploaded for this scan."""
+
+    uid: str | None = Field(
+        default=None,
+        description="Optional uid forwarded to agent metadata (e.g. youtube:VIDEO_ID)",
+    )
+
+
+class JobStatusResponse(BaseModel):
+    job_id: str
+    status: Literal["queued", "running", "completed", "failed", "rate_limited"]
+    user_id: str | None = None
+    video_id: str | None = None
+    scan_id: str | None = None
+    batch_index: int | None = None
+    error: str | None = None
+    agent_response: dict[str, Any] | None = None
+
+
+class VideoResultsResponse(BaseModel):
+    video_id: str
+    scan_id: str
+    user_id: str | None = None
+    total_jobs: int
+    completed_jobs: int
+    failed_jobs: int
+    verdict: Literal["pending", "deepfake", "authentic", "error"] = "pending"
+    max_confidence: int = 0
+    suspicious_frame_numbers: list[int] = Field(default_factory=list)
+    job_ids: list[str] = Field(default_factory=list)
