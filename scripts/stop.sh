@@ -1,18 +1,25 @@
 #!/usr/bin/env bash
-# Stop whatever is listening on AGENT_PORT (default 8002), usually ./start.sh.
+# Stop listeners on agent and backend ports (defaults 8002 and 8003).
 set -u
 
-ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-cd "$ROOT"
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-if [[ -f .env ]]; then
+if [[ -f "$ROOT/agent/.env" ]]; then
   set -a
   # shellcheck disable=SC1091
-  source .env
+  source "$ROOT/agent/.env"
   set +a
 fi
-
 AGENT_PORT="${AGENT_PORT:-8002}"
+
+if [[ -f "$ROOT/backend/.env" ]]; then
+  set -a
+  # shellcheck disable=SC1091
+  source "$ROOT/backend/.env"
+  set +a
+fi
+BACKEND_PORT="${BACKEND_PORT:-8003}"
+REDIS_DOCKER_CONTAINER="${REDIS_DOCKER_CONTAINER:-deepfake-final-redis}"
 
 stop_port_listeners() {
   local port="$1"
@@ -51,8 +58,16 @@ stop_port_listeners() {
     return 0
   fi
 
-  echo "Need lsof or fuser to stop the agent by port (install one of them, or kill the process manually)." >&2
+  echo "Need lsof or fuser to stop services by port (install one of them, or kill the processes manually)." >&2
   exit 1
 }
 
 stop_port_listeners "$AGENT_PORT"
+stop_port_listeners "$BACKEND_PORT"
+
+if command -v docker >/dev/null 2>&1; then
+  if docker ps --format '{{.Names}}' | grep -Fxq "$REDIS_DOCKER_CONTAINER"; then
+    echo "Stopping Redis container $REDIS_DOCKER_CONTAINER."
+    docker stop "$REDIS_DOCKER_CONTAINER" >/dev/null || true
+  fi
+fi

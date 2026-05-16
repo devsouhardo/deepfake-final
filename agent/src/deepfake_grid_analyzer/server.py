@@ -8,7 +8,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import ClassVar
 
 from .analyzer import AudioAnalyzer, BatchAnalyzer
-from .contracts import BatchAnalysisRequest, ValidationError, parse_audio_request, parse_batch_request
+from .contracts import ValidationError, parse_audio_request, parse_batch_request
+from .s3_batch import parse_s3_batch_request
 
 
 class DeepfakeAgentHTTPServer(ThreadingHTTPServer):
@@ -21,6 +22,7 @@ class DeepfakeAgentHTTPServer(ThreadingHTTPServer):
         audio_analyzer: AudioAnalyzer | None = None,
     ) -> None:
         self.analyzer = analyzer
+        self.settings = analyzer.settings
         self.audio_analyzer = audio_analyzer or AudioAnalyzer()
         super().__init__(server_address, DeepfakeAgentRequestHandler)
 
@@ -36,7 +38,7 @@ class DeepfakeAgentRequestHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.NOT_FOUND, {"status": "error", "error_code": "not_found"})
 
     def do_POST(self) -> None:
-        if self.path not in {"/v1/analyze/batch", "/v1/analyze/audio"}:
+        if self.path not in {"/v1/analyze/batch", "/v1/analyze/batch/s3", "/v1/analyze/audio"}:
             self._send_json(HTTPStatus.NOT_FOUND, {"status": "error", "error_code": "not_found"})
             return
 
@@ -59,6 +61,11 @@ class DeepfakeAgentRequestHandler(BaseHTTPRequestHandler):
                 else:
                     payload = json.loads(raw_body.decode("utf-8"))
                     request = parse_batch_request(payload)
+                response = self.server.analyzer.analyze(request)
+                response_payload = response.to_dict()
+            elif self.path == "/v1/analyze/batch/s3":
+                payload = json.loads(raw_body.decode("utf-8"))
+                request = parse_s3_batch_request(payload, self.server.settings)
                 response = self.server.analyzer.analyze(request)
                 response_payload = response.to_dict()
             else:

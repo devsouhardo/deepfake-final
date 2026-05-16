@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass
+from functools import lru_cache
 
 from dotenv import load_dotenv
 
@@ -15,9 +16,20 @@ class Settings:
     gemini_model: str
     request_timeout_seconds: int
     gemini_fallback_model: str = "gemini-3-flash-preview"
+    supabase_s3_endpoint: str = ""
+    supabase_s3_region: str = "us-east-1"
+    supabase_s3_bucket: str = ""
+    supabase_s3_access_key_id: str = ""
+    supabase_s3_secret_access_key: str = ""
+    supabase_s3_addressing_style: str = "auto"
 
 
 def get_settings() -> Settings:
+    return _get_settings_impl()
+
+
+@lru_cache
+def _get_settings_impl() -> Settings:
     timeout_value = os.getenv("REQUEST_TIMEOUT_SECONDS", "90")
     try:
         request_timeout_seconds = int(timeout_value)
@@ -29,4 +41,15 @@ def get_settings() -> Settings:
         gemini_model=os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite-preview").strip(),
         request_timeout_seconds=request_timeout_seconds,
         gemini_fallback_model=os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3-flash-preview").strip(),
+        supabase_s3_endpoint=os.getenv("SUPABASE_S3_ENDPOINT", "").strip(),
+        supabase_s3_region=os.getenv("SUPABASE_S3_REGION", "us-east-1").strip(),
+        supabase_s3_bucket=os.getenv("SUPABASE_S3_BUCKET", "").strip(),
+        supabase_s3_access_key_id=os.getenv("SUPABASE_S3_ACCESS_KEY_ID", "").strip(),
+        supabase_s3_secret_access_key=os.getenv("SUPABASE_S3_SECRET_ACCESS_KEY", "").strip(),
+        supabase_s3_addressing_style=os.getenv("SUPABASE_S3_ADDRESSING_STYLE", "auto").strip(),
     )
+
+
+def clear_settings_cache() -> None:
+    """Clear cached env settings (for tests)."""
+    _get_settings_impl.cache_clear()

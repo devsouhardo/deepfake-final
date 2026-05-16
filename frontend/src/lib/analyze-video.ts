@@ -1,3 +1,7 @@
+/**
+ * Demo web UI analysis hook. Set `NEXT_PUBLIC_ANALYSIS_API_URL` to POST `{ url }` to your API.
+ * The Chrome extension uses `VITE_BACKEND_BASE` + the Python orchestrator for frame batches instead.
+ */
 import { mockAnalyzeVideo } from "@/lib/mock-analysis";
 import { VerdictStatus } from "@/types/verdict";
 
