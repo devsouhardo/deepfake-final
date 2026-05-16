@@ -34,6 +34,10 @@ class BatchAnalyzer:
         self._workspace_factory = workspace_factory or temporary_workspace
         self._save_grid_dir = save_grid_dir
 
+    @property
+    def settings(self) -> Settings:
+        return self._settings
+
     def analyze(self, request: BatchAnalysisRequest) -> BatchAnalysisResponse:
         grid_frames = [
             GridFrame(
