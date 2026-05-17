@@ -1,11 +1,22 @@
 import { useEffect, useMemo, useState } from 'react';
+import type { SupabaseSessionPayload } from '../shared/types';
 
 const ORCHESTRATOR_BASE =
   import.meta.env.VITE_ORCHESTRATOR_BASE ?? 'http://localhost:3000';
+const ONBOARDING_URL =
+  import.meta.env.VITE_ONBOARDING_URL ?? 'http://localhost:3000/onboarding';
+const SESSION_STORAGE_KEY = 'veriSupabaseSession';
+
+function onboardingHref(): string {
+  const url = new URL(ONBOARDING_URL);
+  url.searchParams.set('source', 'extension');
+  return url.toString();
+}
 
 export function App() {
   const [enabled, setEnabled] = useState(true);
   const [saved, setSaved] = useState(false);
+  const [signedInLabel, setSignedInLabel] = useState<string | null>(null);
 
   useEffect(() => {
     void chrome.storage.sync.get('veriRealEnabled').then((data) => {
@@ -13,10 +24,39 @@ export function App() {
     });
   }, []);
 
+  useEffect(() => {
+    const syncSession = (session: SupabaseSessionPayload | undefined) => {
+      if (!session?.access_token) {
+        setSignedInLabel(null);
+        return;
+      }
+      setSignedInLabel(session.user?.email ?? 'Signed in');
+    };
+
+    void chrome.storage.local.get(SESSION_STORAGE_KEY).then((data) => {
+      syncSession(data[SESSION_STORAGE_KEY] as SupabaseSessionPayload | undefined);
+    });
+
+    const onChanged = (
+      changes: Record<string, chrome.storage.StorageChange>,
+      area: string
+    ) => {
+      if (area !== 'local' || !changes[SESSION_STORAGE_KEY]) {
+        return;
+      }
+      syncSession(changes[SESSION_STORAGE_KEY].newValue as SupabaseSessionPayload | undefined);
+    };
+
+    chrome.storage.onChanged.addListener(onChanged);
+    return () => chrome.storage.onChanged.removeListener(onChanged);
+  }, []);
+
   const statusText = useMemo(
     () => (enabled ? 'Trust badges are active.' : 'Trust badges are paused.'),
     [enabled]
   );
+
+  const setupHref = onboardingHref();
 
   async function onToggle(checked: boolean) {
     setEnabled(checked);
@@ -46,6 +86,22 @@ export function App() {
         <p>
           AI + blockchain trust indicator for images and videos across any site.
         </p>
+      </section>
+
+      <section className="card accountCard">
+        <h2 className="accountTitle">Account</h2>
+        <p className="accountStatus">
+          {signedInLabel ? (
+            <>
+              Signed in as <strong>{signedInLabel}</strong>
+            </>
+          ) : (
+            'Not signed in'
+          )}
+        </p>
+        <a className="setupLink" href={setupHref} target="_blank" rel="noreferrer">
+          Complete setup
+        </a>
       </section>
 
       <section className="card">

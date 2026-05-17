@@ -90,11 +90,73 @@ export interface CheckFirstLookupMessage {
   };
 }
 
+export interface SupabaseSessionPayload {
+  access_token: string;
+  refresh_token?: string;
+  expires_at?: number;
+  expires_in?: number;
+  token_type?: string;
+  user?: {
+    id?: string;
+    email?: string;
+    phone?: string;
+  };
+}
+
+export interface SupabaseSessionMessage {
+  type: 'SUPABASE_SESSION';
+  session: SupabaseSessionPayload;
+}
+
+export interface CheckStartPayload {
+  video_uuid: string;
+  url: string;
+  channel_id?: string;
+  platform_name: string;
+  video_length_seconds: number;
+  current_timestamp_seconds: number;
+}
+
+export interface CheckStartMessage {
+  type: 'CHECK_START';
+  payload: CheckStartPayload;
+}
+
+export type CheckStartGateCode =
+  | 'phone_required'
+  | 'card_required'
+  | 'payment_required'
+  | 'daily_limit'
+  | 'unauthorized'
+  | string;
+
+export type CheckStartServiceResponse =
+  | {
+      ok: true;
+      video_uuid: string;
+      found?: boolean;
+      record?: CheckFirstRecord;
+      verifyResult?: VerifyResult;
+    }
+  | {
+      ok: false;
+      gate: true;
+      code: CheckStartGateCode;
+      message?: string;
+    }
+  | {
+      ok: false;
+      skipped?: boolean;
+      error?: string;
+    };
+
 export type RuntimeMessage =
   | VerifyMediaMessage
   | VideoMetadataMessage
   | VideoFramesBatchMessage
-  | CheckFirstLookupMessage;
+  | CheckFirstLookupMessage
+  | CheckStartMessage
+  | SupabaseSessionMessage;
 
 export interface VerifyResult {
   trustLevel: TrustLevel;

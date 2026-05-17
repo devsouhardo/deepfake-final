@@ -1,6 +1,7 @@
 import type {
   CapturedFrame,
   CheckFirstRecord,
+  CheckStartServiceResponse,
   CheckedRange,
   FrameMarker,
   RuntimeMessage,
@@ -63,6 +64,9 @@ const BACKGROUND_RESPONSE_TIMEOUT_MS = 130_000;
 const VERIFICATION_TTL_MS = 10 * 60 * 1000;
 const MAX_VERIFICATION_IDENTITIES = 50;
 const FRAME_BATCH_SIZE = 20;
+const USE_BACKEND_ORCHESTRATOR = (import.meta.env.VITE_BACKEND_BASE ?? '').trim().length > 0;
+const ONBOARDING_URL =
+  import.meta.env.VITE_ONBOARDING_URL ?? 'http://localhost:3000/onboarding';
 const FRAME_CAPTURE_FPS = 4;
 const FRAME_CAPTURE_INTERVAL_MS = 1000 / FRAME_CAPTURE_FPS;
 const FRAME_CAPTURE_WIDTH = 270;
@@ -642,7 +646,102 @@ type CheckFirstLookupResponse = {
   record?: CheckFirstRecord;
   verifyResult?: VerifyResult;
   error?: string;
+  video_uuid?: string;
 };
+
+type CheckStartOutcome = 'gated' | 'skipped' | CheckFirstLookupResponse | null;
+
+function buildVideoUuid(platform: 'youtube' | 'twitter', videoId: string): string {
+  return `${platform}:${videoId}`;
+}
+
+function openOnboardingUrl(): void {
+  try {
+    const url = new URL(ONBOARDING_URL);
+    url.searchParams.set('source', 'extension');
+    window.open(url.toString(), '_blank', 'noopener,noreferrer');
+  } catch (err) {
+    console.warn('[VERI-Real] Failed to open onboarding URL:', err);
+  }
+}
+
+function isGateErrorResponse(
+  response: unknown
+): response is { ok: false; gate: true; code: string; message?: string } {
+  return (
+    !!response &&
+    typeof response === 'object' &&
+    (response as { gate?: boolean }).gate === true
+  );
+}
+
+function responseVideoUuidMatches(
+  expectedUuid: string,
+  response: { video_uuid?: string; record?: CheckFirstRecord }
+): boolean {
+  const received = response.video_uuid ?? response.record?.video_uuid;
+  if (!received) {
+    return true;
+  }
+  return received === expectedUuid;
+}
+
+async function requestCheckStart(
+  media: HTMLVideoElement,
+  metadata: VideoMetadataPayload,
+  platform: 'youtube' | 'twitter'
+): Promise<CheckStartOutcome> {
+  if (!hasChromeRuntimeApi()) {
+    return null;
+  }
+
+  const videoUuid = buildVideoUuid(platform, metadata.video_id);
+  try {
+    const response = (await chrome.runtime.sendMessage({
+      type: 'CHECK_START',
+      payload: {
+        video_uuid: videoUuid,
+        url: metadata.url,
+        channel_id: metadata.channel_name ?? undefined,
+        platform_name: platform,
+        video_length_seconds: getVideoTotalSeconds(metadata.duration_seconds),
+        current_timestamp_seconds: Number(media.currentTime.toFixed(3))
+      }
+    })) as CheckStartServiceResponse & CheckFirstLookupResponse;
+
+    if (isGateErrorResponse(response)) {
+      openOnboardingUrl();
+      pushAnalysisPillFact('Complete setup in the browser tab to continue checking.');
+      return 'gated';
+    }
+
+    if (!response || response.ok === false) {
+      if ((response as { skipped?: boolean } | null)?.skipped) {
+        return 'skipped';
+      }
+      return null;
+    }
+
+    if (!responseVideoUuidMatches(videoUuid, response)) {
+      console.warn('[VERI-Real] Ignoring check/start response for mismatched video_uuid', {
+        expected: videoUuid,
+        received: response.video_uuid ?? response.record?.video_uuid
+      });
+      return null;
+    }
+
+    return {
+      ok: true,
+      found: response.found,
+      record: response.record,
+      verifyResult: response.verifyResult,
+      video_uuid: videoUuid
+    };
+  } catch (err) {
+    console.warn('[VERI-Real] check/start skipped:', err);
+    return null;
+  }
+}
 
 function checkedRangesToFrameMarkers(ranges: CheckedRange[]): FrameMarker[] {
   const markers: FrameMarker[] = [];
@@ -654,17 +753,27 @@ function checkedRangesToFrameMarkers(ranges: CheckedRange[]): FrameMarker[] {
 }
 
 async function lookupCheckFirstFromBackend(
-  metadata: VideoMetadataPayload
+  metadata: VideoMetadataPayload,
+  platform: 'youtube' | 'twitter' = 'youtube'
 ): Promise<CheckFirstLookupResponse | null> {
   if (!hasChromeRuntimeApi()) {
     return null;
   }
-  const videoUuid = `youtube:${metadata.video_id}`;
+  const videoUuid = buildVideoUuid(platform, metadata.video_id);
   try {
     const response = (await chrome.runtime.sendMessage({
       type: 'CHECK_FIRST_LOOKUP',
       payload: { video_uuid: videoUuid, url: metadata.url }
     })) as CheckFirstLookupResponse;
+
+    if (response?.record && !responseVideoUuidMatches(videoUuid, response)) {
+      console.warn('[VERI-Real] Ignoring check_first lookup for mismatched video_uuid', {
+        expected: videoUuid,
+        received: response.record.video_uuid
+      });
+      return null;
+    }
+
     return response;
   } catch (err) {
     console.warn('[VERI-Real] check_first lookup skipped:', err);
@@ -701,7 +810,7 @@ function applyCheckFirstCachedState(
       checkedRangesToFrameMarkers(record.checked_ranges),
       durationHint
     );
-    updateSeekbarOverlay(metadata.video_id, durationHint, extensionEnabled);
+    updateSeekbarOverlay(metadata.video_id, extensionEnabled);
   }
   if (
     record?.final_status === 'Deepfake' &&
@@ -713,7 +822,7 @@ function applyCheckFirstCachedState(
       [{ timestamp_seconds: record.deepfake_found_at_second, kind: 'deepfake' }],
       durationHint
     );
-    updateSeekbarOverlay(metadata.video_id, durationHint, extensionEnabled);
+    updateSeekbarOverlay(metadata.video_id, extensionEnabled);
   }
 }
 
@@ -746,21 +855,55 @@ async function maybeVerifyMedia(media: MediaElement, force = false): Promise<voi
     const metadata = extractYouTubeMetadata(media);
     if (metadata) {
       void sendVideoMetadataMessage(metadata);
-      const checkFirstLookup = await lookupCheckFirstFromBackend(metadata);
-      if (checkFirstLookup?.found && checkFirstLookup.verifyResult) {
-        applyCheckFirstCachedState(media, metadata, contentIdentity, checkFirstLookup);
-        if (checkFirstLookup.verifyResult.skipFrameCapture) {
-          markFrameCaptureCompleted(metadata);
-          pushAnalysisPillFact('Loaded prior verification from database.');
+
+      if (USE_BACKEND_ORCHESTRATOR) {
+        const startOutcome = await requestCheckStart(media, metadata, 'youtube');
+        if (startOutcome === 'gated') {
+          upsertIdentityState(contentIdentity, {
+            status: 'error',
+            result: {
+              trustLevel: 'gray',
+              label: 'Setup required',
+              reason: 'Sign in and complete onboarding to check videos.',
+              source: 'account-gate'
+            },
+            startedAt: Date.now(),
+            requestId: nextVerificationRequestId,
+            lastMediaRef: media
+          });
+          syncActiveStateFromVisibleMedia(contentIdentity);
           return;
         }
+
+        if (startOutcome && startOutcome !== 'skipped') {
+          if (startOutcome.found && startOutcome.verifyResult) {
+            applyCheckFirstCachedState(media, metadata, contentIdentity, startOutcome);
+            if (startOutcome.verifyResult.skipFrameCapture) {
+              markFrameCaptureCompleted(metadata);
+              pushAnalysisPillFact('Loaded prior verification from database.');
+              return;
+            }
+          }
+        }
+      } else {
+        const checkFirstLookup = await lookupCheckFirstFromBackend(metadata, 'youtube');
+        if (checkFirstLookup?.found && checkFirstLookup.verifyResult) {
+          applyCheckFirstCachedState(media, metadata, contentIdentity, checkFirstLookup);
+          if (checkFirstLookup.verifyResult.skipFrameCapture) {
+            markFrameCaptureCompleted(metadata);
+            pushAnalysisPillFact('Loaded prior verification from database.');
+            return;
+          }
+        }
       }
+
       if (!isFrameCaptureAlreadyCompleted(metadata)) {
         startFrameCaptureSession(media, metadata);
       }
     }
   } else if (
     activeFrameCaptureSession &&
+    media instanceof HTMLVideoElement &&
     activeFrameCaptureSession.media !== media
   ) {
     stopFrameCaptureSession('media-switched');
@@ -1080,7 +1223,39 @@ async function prepareShortsVideoForScan(media: HTMLVideoElement): Promise<boole
 async function authorizeShortsFrameSending(
   session: FrameCaptureSession,
   media: HTMLVideoElement
-): Promise<void> {
+): Promise<boolean> {
+  if (USE_BACKEND_ORCHESTRATOR) {
+    const startOutcome = await requestCheckStart(media, session.metadata, 'youtube');
+    if (startOutcome === 'gated') {
+      const contentIdentity = session.contentIdentity;
+      upsertIdentityState(contentIdentity, {
+        status: 'error',
+        result: {
+          trustLevel: 'gray',
+          label: 'Setup required',
+          reason: 'Sign in and complete onboarding to check videos.',
+          source: 'account-gate'
+        },
+        startedAt: Date.now(),
+        requestId: nextVerificationRequestId,
+        lastMediaRef: media
+      });
+      syncActiveStateFromVisibleMedia(contentIdentity);
+      stopFrameCaptureSession('account-gate');
+      return false;
+    }
+
+    if (startOutcome && startOutcome !== 'skipped' && startOutcome.found && startOutcome.verifyResult) {
+      applyCheckFirstCachedState(media, session.metadata, session.contentIdentity, startOutcome);
+      if (startOutcome.verifyResult.skipFrameCapture) {
+        markFrameCaptureCompleted(session.metadata);
+        pushAnalysisPillFact('Loaded prior verification from database.');
+        stopFrameCaptureSession('check-first-cache');
+        return false;
+      }
+    }
+  }
+
   session.sendAuthorized = true;
   shortsScanSession.active = true;
   shortsScanSession.startedByUser = true;
@@ -1113,6 +1288,7 @@ async function authorizeShortsFrameSending(
 
   void sendVideoMetadataMessage(session.metadata);
   await flushCapturedFrames(session, { final: session.captureComplete });
+  return true;
 }
 
 async function startShortsScanForMedia(
@@ -1145,7 +1321,10 @@ async function startShortsScanForMedia(
     !activeFrameCaptureSession.stopped
   ) {
     if (options.authorizeSending && !activeFrameCaptureSession.sendAuthorized) {
-      await authorizeShortsFrameSending(activeFrameCaptureSession, media);
+      const authorized = await authorizeShortsFrameSending(activeFrameCaptureSession, media);
+      if (!authorized) {
+        return false;
+      }
     }
     return true;
   }
@@ -1191,7 +1370,10 @@ async function startShortsScanForMedia(
   shortsScanSession.sendAuthorized = options.authorizeSending;
 
   if (options.authorizeSending) {
-    await authorizeShortsFrameSending(session, media);
+    const authorized = await authorizeShortsFrameSending(session, media);
+    if (!authorized) {
+      return false;
+    }
   } else {
     updateAllButtonDisabledStates();
     scheduleReposition();
@@ -1741,6 +1923,30 @@ function applyFrameBatchRuntimeResponse(
       return;
     }
 
+    const expectedVideoUuid = buildVideoUuid('youtube', session.metadata.video_id);
+    const pageVideoId = parseYouTubeVideoId(window.location.href);
+    if (pageVideoId && pageVideoId !== session.metadata.video_id) {
+      console.warn('[VERI-Real] Ignoring frame batch response for stale page video', {
+        expected: session.metadata.video_id,
+        page: pageVideoId
+      });
+      return;
+    }
+
+    const batchResponse = response as VideoFramesBatchRuntimeResponse & {
+      video_uuid?: string;
+    };
+    if (
+      batchResponse.video_uuid &&
+      batchResponse.video_uuid !== expectedVideoUuid
+    ) {
+      console.warn('[VERI-Real] Ignoring frame batch response for mismatched video_uuid', {
+        expected: expectedVideoUuid,
+        received: batchResponse.video_uuid
+      });
+      return;
+    }
+
     if (
       activeFrameCaptureSession &&
       activeFrameCaptureSession.contentIdentity === session.contentIdentity &&
@@ -1748,8 +1954,6 @@ function applyFrameBatchRuntimeResponse(
     ) {
       return;
     }
-
-    const batchResponse = response as VideoFramesBatchRuntimeResponse;
     const isCurrentCaptureSession = activeFrameCaptureSession?.scanId === session.scanId;
 
     console.log('[VERI-Real] Agent reply received:', {
