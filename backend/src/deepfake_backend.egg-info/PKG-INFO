@@ -13,6 +13,8 @@ Requires-Dist: pydantic<3,>=2.10
 Requires-Dist: pydantic-settings<3,>=2.6
 Requires-Dist: python-dotenv<2,>=1.0
 Requires-Dist: asyncpg<1,>=0.30
+Requires-Dist: stripe<13,>=11.0
+Requires-Dist: PyJWT[crypto]<3,>=2.9
 Provides-Extra: dev
 Requires-Dist: pytest<9,>=8.3; extra == "dev"
 Requires-Dist: pytest-asyncio<1,>=0.24; extra == "dev"
