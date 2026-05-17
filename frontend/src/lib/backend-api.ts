@@ -87,7 +87,7 @@ export function onboardingRedirectPath(account: UserAccount): string {
   return onboardingPathForAccount(account);
 }
 
-function backendUnreachableMessage(): string {
+export function backendUnreachableMessage(): string {
   return (
     `Cannot reach backend at ${backendBase} — is it running on port 8003? ` +
     "Open the app at http://localhost:3000 (not the LAN Network URL) unless you added that origin to CORS_ALLOW_ORIGINS."
@@ -110,6 +110,27 @@ export async function createCheckoutSession(accessToken?: string): Promise<strin
   if (!res.ok) {
     const text = await res.text();
     throw new Error(text || `Checkout session failed (${res.status})`);
+  }
+  const body = (await res.json()) as { url: string };
+  return body.url;
+}
+
+export async function createPortalSession(accessToken?: string): Promise<string> {
+  let res: Response;
+  try {
+    res = await fetch(`${backendBase}/v1/billing/portal-session`, {
+      method: "POST",
+      headers: await authHeaders(accessToken),
+    });
+  } catch (err) {
+    if (err instanceof TypeError && err.message === "Failed to fetch") {
+      throw new Error(backendUnreachableMessage());
+    }
+    throw err;
+  }
+  if (!res.ok) {
+    const text = await res.text();
+    throw new Error(text || `Portal session failed (${res.status})`);
   }
   const body = (await res.json()) as { url: string };
   return body.url;

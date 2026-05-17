@@ -287,6 +287,22 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
         return CheckoutSessionResponse(url=url)
 
+    @app.post("/v1/billing/portal-session", response_model=CheckoutSessionResponse)
+    async def billing_portal_session(
+        user: AuthUser = Depends(get_current_user),
+        stripe_svc: StripeService | None = Depends(get_stripe_service),
+    ) -> CheckoutSessionResponse:
+        if stripe_svc is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="stripe is not configured",
+            )
+        try:
+            url = await stripe_svc.create_portal_session(user.user_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        return CheckoutSessionResponse(url=url)
+
     @app.post("/v1/webhooks/stripe")
     async def stripe_webhook(
         request: Request,

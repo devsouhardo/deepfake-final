@@ -68,8 +68,12 @@ class Settings(BaseSettings):
         alias="STRIPE_CHECKOUT_SUCCESS_URL",
     )
     stripe_checkout_cancel_url: str = Field(
-        default="http://localhost:3000/onboarding/billing",
+        default="http://localhost:3000/onboarding/billing?canceled=true",
         alias="STRIPE_CHECKOUT_CANCEL_URL",
+    )
+    stripe_portal_return_url: str = Field(
+        default="http://localhost:3000/account?updated=1",
+        alias="STRIPE_PORTAL_RETURN_URL",
     )
     trial_period_days: int = Field(default=7, ge=0, alias="TRIAL_PERIOD_DAYS")
     daily_limit_trial: int = Field(default=5, ge=0, alias="DAILY_LIMIT_TRIAL")

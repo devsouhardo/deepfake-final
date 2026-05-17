@@ -18,20 +18,20 @@ export function HowItWorks() {
   ];
 
   return (
-    <section className="py-20 max-w-5xl mx-auto px-4">
-      <div className="text-center mb-12">
-        <h2 className="text-3xl font-bold text-white mb-4">How It Works</h2>
-        <p className="text-slate-400">Three simple steps to verify a video.</p>
+    <section className="mx-auto max-w-5xl px-4 py-20">
+      <div className="mb-12 text-center">
+        <h2 className="mb-4 text-3xl font-bold text-foreground">How It Works</h2>
+        <p className="text-muted-foreground">Three simple steps to verify a video.</p>
       </div>
-      
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-8">
-        {steps.map((step, i) => (
-          <div key={i} className="flex flex-col items-center text-center">
-            <div className="w-16 h-16 rounded-full bg-slate-800 border border-slate-700 flex items-center justify-center text-2xl font-bold text-[#07c7aa] mb-6">
+
+      <div className="grid grid-cols-1 gap-8 md:grid-cols-3">
+        {steps.map((step) => (
+          <div key={step.step} className="flex flex-col items-center text-center">
+            <div className="mb-6 flex h-16 w-16 items-center justify-center rounded-full border border-border bg-card text-2xl font-bold text-primary">
               {step.step}
             </div>
-            <h3 className="text-xl font-semibold text-white mb-3">{step.title}</h3>
-            <p className="text-slate-400">{step.description}</p>
+            <h3 className="mb-3 text-xl font-semibold text-foreground">{step.title}</h3>
+            <p className="text-muted-foreground">{step.description}</p>
           </div>
         ))}
       </div>

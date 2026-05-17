@@ -71,6 +71,22 @@ def _create_stripe_checkout_sync(
     return session.url, customer_id
 
 
+def _create_portal_session_sync(
+    *,
+    settings: Settings,
+    customer_id: str,
+    return_url: str,
+) -> str:
+    _configure_stripe(settings)
+    session = stripe.billing_portal.Session.create(
+        customer=customer_id,
+        return_url=return_url,
+    )
+    if not session.url:
+        raise RuntimeError("Stripe Billing Portal session did not return a URL")
+    return session.url
+
+
 class StripeService:
     def __init__(self, settings: Settings, accounts: UserAccountsStore) -> None:
         self._settings = settings
@@ -101,6 +117,21 @@ class StripeService:
         if not customer_id and new_customer_id:
             await self._accounts.set_stripe_customer_id(user_id, new_customer_id)
         return checkout_url
+
+    async def create_portal_session(self, user_id: str) -> str:
+        account = await self._accounts.ensure_account(user_id)
+        customer_id = account.get("stripe_customer_id")
+        if not customer_id:
+            raise ValueError("No Stripe customer on file; complete checkout first")
+        return_url = self._settings.stripe_portal_return_url.strip()
+        if not return_url:
+            raise ValueError("STRIPE_PORTAL_RETURN_URL is not configured")
+        return await asyncio.to_thread(
+            _create_portal_session_sync,
+            settings=self._settings,
+            customer_id=str(customer_id),
+            return_url=return_url,
+        )
 
     async def handle_webhook(
         self,

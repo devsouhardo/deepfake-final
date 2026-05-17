@@ -1,25 +1,36 @@
+import type { ReadonlyURLSearchParams } from "next/navigation";
 import type { Session } from "@supabase/supabase-js";
 
+const EXTENSION_ID = process.env.NEXT_PUBLIC_EXTENSION_ID?.trim() ?? "";
+
 export function isExtensionOnboardingSource(
-  searchParams: URLSearchParams
+  searchParams: ReadonlyURLSearchParams | URLSearchParams | null
 ): boolean {
-  return searchParams.get("source") === "extension";
+  return searchParams?.get("source") === "extension";
 }
 
-export function sendSessionToExtension(session: Session): void {
-  const extensionId = process.env.NEXT_PUBLIC_EXTENSION_ID?.trim();
-  if (!extensionId || typeof chrome === "undefined" || !chrome.runtime?.sendMessage) {
+export function postSessionToExtension(session: {
+  access_token: string;
+  refresh_token: string;
+  expires_at?: number;
+}) {
+  if (!EXTENSION_ID || typeof chrome === "undefined" || !chrome.runtime?.sendMessage) {
     return;
   }
+  chrome.runtime.sendMessage(EXTENSION_ID, {
+    type: "SUPABASE_SESSION",
+    session,
+  });
+}
 
-  chrome.runtime.sendMessage(
-    extensionId,
-    { type: "SUPABASE_SESSION", session },
-    () => {
-      const err = chrome.runtime.lastError;
-      if (err) {
-        console.warn("[onboarding] extension handoff:", err.message);
-      }
-    }
-  );
+export function sendSessionToExtension(session: Session) {
+  postSessionToExtension({
+    access_token: session.access_token,
+    refresh_token: session.refresh_token,
+    expires_at: session.expires_at ?? undefined,
+  });
+}
+
+export function isExtensionHandoffConfigured(): boolean {
+  return Boolean(EXTENSION_ID);
 }
