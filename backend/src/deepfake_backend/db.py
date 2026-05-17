@@ -10,10 +10,10 @@ _pool: asyncpg.Pool | None = None
 async def init_pool(settings: Settings | None = None) -> asyncpg.Pool | None:
     global _pool
     settings = settings or get_settings()
-    if not settings.check_first_enabled:
+    if not settings.check_first_enabled and not settings.user_db_enabled:
         return None
     if not settings.database_url:
-        raise RuntimeError("CHECK_FIRST_ENABLED requires DATABASE_URL")
+        raise RuntimeError("DATABASE_URL is required when CHECK_FIRST_ENABLED or USER_DB_ENABLED")
     if _pool is not None:
         return _pool
     kwargs: dict = {
