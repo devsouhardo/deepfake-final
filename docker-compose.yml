@@ -51,6 +51,9 @@ services:
       AGENT_BASE_URL: http://agent:8002
       BACKEND_HOST: "0.0.0.0"
       BACKEND_PORT: "8003"
+      # Pass through from backend/.env when using Supabase Postgres for check_first:
+      # DATABASE_URL: ...
+      # CHECK_FIRST_ENABLED: "true"
 
 volumes:
   redis_data:

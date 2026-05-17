@@ -1,8 +1,20 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
+
+
+class CheckedRange(BaseModel):
+    start_seconds: float = Field(..., ge=0)
+    end_seconds: float = Field(..., ge=0)
+
+
+class DeepfakeEvidenceRange(BaseModel):
+    batch_index: int
+    start_seconds: float
+    end_seconds: float
 
 
 class FrameInBatch(BaseModel):
@@ -38,6 +50,9 @@ class FramesUploadBody(BaseModel):
     is_final_batch: bool
     frame_count: int = Field(..., ge=1)
     frames: list[FrameInBatch]
+    platform_name: str | None = None
+    channel_id: str | None = None
+    channel_name: str | None = None
     enqueue: bool = Field(
         default=True,
         description="If true, enqueue one analysis job for this batch immediately after upload.",
@@ -94,3 +109,25 @@ class VideoResultsResponse(BaseModel):
     max_confidence: int = 0
     suspicious_frame_numbers: list[int] = Field(default_factory=list)
     job_ids: list[str] = Field(default_factory=list)
+
+
+class CheckFirstResponse(BaseModel):
+    video_uuid: str
+    url: str | None = None
+    channel_id: str | None = None
+    platform_name: str | None = None
+    video_length_seconds: float | None = None
+    final_status: Literal["Deepfake", "Real", "Not Sure"] | None = None
+    coverage_status: Literal["none", "partial", "full"] = "none"
+    analysis_status: Literal[
+        "pending", "processing", "paused", "completed", "failed"
+    ] = "pending"
+    checked_ranges: list[CheckedRange] = Field(default_factory=list)
+    deepfake_found_at_second: float | None = None
+    deepfake_evidence_range: DeepfakeEvidenceRange | None = None
+    confidence_score: float | None = None
+    search_count: int = 0
+    first_checked_at: datetime | str | None = None
+    last_checked_at: datetime | str | None = None
+    last_searched_at: datetime | str | None = None
+    error_message: str | None = None

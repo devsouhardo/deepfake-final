@@ -1,5 +1,7 @@
 import type {
   CapturedFrame,
+  CheckFirstRecord,
+  CheckedRange,
   FrameMarker,
   RuntimeMessage,
   VerifyMediaMessage,
@@ -634,6 +636,87 @@ async function verifyMedia(
   syncActiveStateFromVisibleMedia(contentIdentity);
 }
 
+type CheckFirstLookupResponse = {
+  ok?: boolean;
+  found?: boolean;
+  record?: CheckFirstRecord;
+  verifyResult?: VerifyResult;
+  error?: string;
+};
+
+function checkedRangesToFrameMarkers(ranges: CheckedRange[]): FrameMarker[] {
+  const markers: FrameMarker[] = [];
+  for (const range of ranges) {
+    markers.push({ timestamp_seconds: range.start_seconds, kind: 'authentic' });
+    markers.push({ timestamp_seconds: range.end_seconds, kind: 'authentic' });
+  }
+  return markers;
+}
+
+async function lookupCheckFirstFromBackend(
+  metadata: VideoMetadataPayload
+): Promise<CheckFirstLookupResponse | null> {
+  if (!hasChromeRuntimeApi()) {
+    return null;
+  }
+  const videoUuid = `youtube:${metadata.video_id}`;
+  try {
+    const response = (await chrome.runtime.sendMessage({
+      type: 'CHECK_FIRST_LOOKUP',
+      payload: { video_uuid: videoUuid, url: metadata.url }
+    })) as CheckFirstLookupResponse;
+    return response;
+  } catch (err) {
+    console.warn('[VERI-Real] check_first lookup skipped:', err);
+    return null;
+  }
+}
+
+function applyCheckFirstCachedState(
+  media: HTMLVideoElement,
+  metadata: VideoMetadataPayload,
+  contentIdentity: string,
+  lookup: CheckFirstLookupResponse
+): void {
+  const verifyResult = lookup.verifyResult;
+  if (!verifyResult) {
+    return;
+  }
+
+  const normalized = normalizeCardResult(verifyResult);
+  upsertIdentityState(contentIdentity, {
+    status: 'done',
+    result: normalized,
+    startedAt: Date.now(),
+    requestId: nextVerificationRequestId,
+    lastMediaRef: media
+  });
+  syncActiveStateFromVisibleMedia(contentIdentity);
+
+  const durationHint = metadata.duration_seconds;
+  const record = lookup.record;
+  if (record?.checked_ranges?.length) {
+    mergeSeekbarMarkers(
+      metadata.video_id,
+      checkedRangesToFrameMarkers(record.checked_ranges),
+      durationHint
+    );
+    updateSeekbarOverlay(metadata.video_id, durationHint, extensionEnabled);
+  }
+  if (
+    record?.final_status === 'Deepfake' &&
+    record.deepfake_found_at_second != null &&
+    Number.isFinite(record.deepfake_found_at_second)
+  ) {
+    mergeSeekbarMarkers(
+      metadata.video_id,
+      [{ timestamp_seconds: record.deepfake_found_at_second, kind: 'deepfake' }],
+      durationHint
+    );
+    updateSeekbarOverlay(metadata.video_id, durationHint, extensionEnabled);
+  }
+}
+
 async function maybeVerifyMedia(media: MediaElement, force = false): Promise<void> {
   if (extensionContextInvalid && contextRecoveryAttempts >= MAX_CONTEXT_RECOVERY_ATTEMPTS) {
     console.warn('[VERI-Real] Extension context invalid, recovery attempts exhausted');
@@ -663,7 +746,18 @@ async function maybeVerifyMedia(media: MediaElement, force = false): Promise<voi
     const metadata = extractYouTubeMetadata(media);
     if (metadata) {
       void sendVideoMetadataMessage(metadata);
-      startFrameCaptureSession(media, metadata);
+      const checkFirstLookup = await lookupCheckFirstFromBackend(metadata);
+      if (checkFirstLookup?.found && checkFirstLookup.verifyResult) {
+        applyCheckFirstCachedState(media, metadata, contentIdentity, checkFirstLookup);
+        if (checkFirstLookup.verifyResult.skipFrameCapture) {
+          markFrameCaptureCompleted(metadata);
+          pushAnalysisPillFact('Loaded prior verification from database.');
+          return;
+        }
+      }
+      if (!isFrameCaptureAlreadyCompleted(metadata)) {
+        startFrameCaptureSession(media, metadata);
+      }
     }
   } else if (
     activeFrameCaptureSession &&
@@ -1554,6 +1648,8 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
         frame_count: frames.length,
         page_url: window.location.href,
         sent_at: new Date().toISOString(),
+        platform_name: 'YouTube',
+        channel_name: session.metadata.channel_name,
         frames
       }
     };
@@ -1595,6 +1691,8 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
       frame_count: frames.length,
       page_url: window.location.href,
       sent_at: new Date().toISOString(),
+      platform_name: 'YouTube',
+      channel_name: session.metadata.channel_name,
       frames
     }
   };

@@ -47,6 +47,27 @@ class Settings(BaseSettings):
 
     delete_frames_after_success: bool = Field(default=True, alias="DELETE_FRAMES_AFTER_SUCCESS")
 
+    database_url: str = Field(default="", alias="DATABASE_URL")
+    check_first_enabled: bool = Field(default=False, alias="CHECK_FIRST_ENABLED")
+    database_pool_min_size: int = Field(default=1, ge=1, alias="DATABASE_POOL_MIN_SIZE")
+    database_pool_max_size: int = Field(default=10, ge=1, alias="DATABASE_POOL_MAX_SIZE")
+    database_use_transaction_pooler: bool = Field(
+        default=False,
+        alias="DATABASE_USE_TRANSACTION_POOLER",
+    )
+
+    @field_validator("check_first_enabled", "database_use_transaction_pooler", mode="before")
+    @classmethod
+    def _coerce_bool_flags(cls, v: object) -> bool:
+        if isinstance(v, bool):
+            return v
+        if isinstance(v, str):
+            lo = v.strip().lower()
+            if lo in {"0", "false", "no", "off", ""}:
+                return False
+            return lo in {"1", "true", "yes", "on"}
+        return bool(v)
+
     @field_validator("delete_frames_after_success", mode="before")
     @classmethod
     def _coerce_delete_frames(cls, v: object) -> bool:

@@ -42,7 +42,7 @@
   "content_scripts": [
     {
       "js": [
-        "assets/main.ts-D5iWVYmV.js"
+        "assets/main.ts-BC-if-ZO.js"
       ],
       "matches": [
         "https://x.com/*",
@@ -65,7 +65,7 @@
       ],
       "resources": [
         "icons/icon6.png",
-        "assets/main.ts-D5iWVYmV.js"
+        "assets/main.ts-BC-if-ZO.js"
       ],
       "use_dynamic_url": false
     }

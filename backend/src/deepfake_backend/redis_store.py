@@ -9,6 +9,7 @@ from typing import Any
 import redis.asyncio as redis
 import httpx
 
+from .check_first_store import sync_check_first_after_job
 from .config import Settings, get_settings
 from .storage import delete_objects_by_keys
 
@@ -259,6 +260,10 @@ class JobStore:
         )
         await pipe.execute()
         await self._increment_scan_progress(data["video_id"], data["scan_id"], success=True, response=response)
+        try:
+            await sync_check_first_after_job(self, job_id, agent_response=response)
+        except Exception:
+            pass  # check_first must not break job completion
 
     async def mark_job_failed(
         self,
@@ -276,6 +281,16 @@ class JobStore:
         )
         if data and not skip_scan_progress:
             await self._increment_scan_progress(data["video_id"], data["scan_id"], success=False, response=None)
+            if not rate_limited:
+                try:
+                    await sync_check_first_after_job(
+                        self,
+                        job_id,
+                        failed=True,
+                        error_message=error,
+                    )
+                except Exception:
+                    pass
 
     async def requeue_job_front(self, job_id: str) -> None:
         """Put job back at tail of user's queue after rate limit wait."""

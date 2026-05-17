@@ -1,4 +1,6 @@
 import type {
+  CheckFirstLookupMessage,
+  CheckFirstRecord,
   DeepfakeCacheEntry,
   FrameMarker,
   RuntimeMessage,
@@ -166,6 +168,33 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
     return true;
   }
 
+  if (message.type === 'CHECK_FIRST_LOOKUP') {
+    void (async () => {
+      try {
+        const lookup = message as CheckFirstLookupMessage;
+        const record = await fetchCheckFirst(lookup.payload.video_uuid, lookup.payload.url);
+        if (!record) {
+          sendResponse({ ok: true, found: false });
+          return;
+        }
+        sendResponse({
+          ok: true,
+          found: true,
+          record,
+          verifyResult: checkFirstToVerifyResult(record)
+        });
+      } catch (err) {
+        console.error('[VERI-Real] check_first lookup failed:', err);
+        sendResponse({
+          ok: false,
+          found: false,
+          error: err instanceof Error ? err.message : String(err)
+        });
+      }
+    })();
+    return true;
+  }
+
   if (message.type === 'VIDEO_FRAMES_BATCH') {
     void (async () => {
       try {
@@ -222,6 +251,117 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
   // B. This must remain at the bottom to tell Chrome we will respond asynchronously
   return true; 
 });
+
+function buildVideoUuid(platform: 'youtube' | 'twitter', videoId: string): string {
+  return `${platform}:${videoId}`;
+}
+
+async function fetchCheckFirst(
+  videoUuid: string,
+  url?: string
+): Promise<CheckFirstRecord | null> {
+  if (!USE_BACKEND_ORCHESTRATOR) {
+    return null;
+  }
+  const encoded = encodeURIComponent(videoUuid);
+  let endpoint = `${BACKEND_BASE}/v1/check-first/${encoded}`;
+  if (!videoUuid && url) {
+    endpoint = `${BACKEND_BASE}/v1/check-first?url=${encodeURIComponent(url)}`;
+  }
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await fetch(endpoint, { signal: controller.signal });
+    if (res.status === 404) {
+      return null;
+    }
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`check_first status ${res.status}: ${text}`);
+    }
+    return (await res.json()) as CheckFirstRecord;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+function checkFirstToVerifyResult(record: CheckFirstRecord): VerifyResult {
+  const confidence =
+    record.confidence_score != null ? Math.round(record.confidence_score) : undefined;
+
+  if (record.final_status === 'Deepfake') {
+    return {
+      trustLevel: 'red',
+      label: 'Deepfake: True',
+      reason: 'This video was previously verified as a deepfake in the global database.',
+      confidence,
+      source: 'check_first',
+      isDeepfake: true,
+      skipFrameCapture: true,
+      checkFirst: record
+    };
+  }
+
+  if (record.coverage_status === 'full' && record.final_status === 'Real') {
+    return {
+      trustLevel: 'green',
+      label: 'Authentic',
+      reason: 'This video was previously verified as authentic with full coverage.',
+      confidence,
+      source: 'check_first',
+      isDeepfake: false,
+      skipFrameCapture: true,
+      checkFirst: record
+    };
+  }
+
+  if (record.coverage_status === 'partial') {
+    return {
+      trustLevel: 'yellow',
+      label: 'Partially verified',
+      reason: 'Part of this video was previously checked clean; continuing analysis for remaining segments.',
+      confidence,
+      source: 'check_first',
+      isDeepfake: undefined,
+      skipFrameCapture: false,
+      checkFirst: record
+    };
+  }
+
+  if (record.analysis_status === 'processing') {
+    return {
+      trustLevel: 'yellow',
+      label: 'Checking',
+      reason: 'This video is being analyzed globally; local scan will continue.',
+      source: 'check_first',
+      isDeepfake: undefined,
+      skipFrameCapture: false,
+      checkFirst: record
+    };
+  }
+
+  if (record.analysis_status === 'failed') {
+    return {
+      trustLevel: 'gray',
+      label: 'Neutral (Unverified)',
+      reason: record.error_message ?? 'Previous global analysis failed.',
+      source: 'check_first',
+      isDeepfake: undefined,
+      skipFrameCapture: false,
+      checkFirst: record
+    };
+  }
+
+  return {
+    trustLevel: 'yellow',
+    label: 'Checking',
+    reason: 'No prior global verification; starting analysis.',
+    source: 'check_first',
+    isDeepfake: undefined,
+    skipFrameCapture: false,
+    checkFirst: record
+  };
+}
 
 function buildAgentOnlyVerifyResult(payload: VerifyMediaMessage['payload']): VerifyResult {
   if (payload.mediaType === 'video') {
@@ -326,6 +466,8 @@ async function postFrameBatchThroughBackend(
     is_final_batch: payload.is_final_batch,
     frame_count: payload.frame_count,
     enqueue: true,
+    platform_name: payload.platform_name ?? 'YouTube',
+    channel_name: payload.channel_name ?? undefined,
     frames: payload.frames.map((frame) => ({
       sequence_id: frame.sequence_id,
       timestamp_seconds: frame.timestamp_seconds,

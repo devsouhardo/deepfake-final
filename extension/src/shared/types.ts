@@ -51,6 +51,8 @@ export interface VideoFramesBatchPayload {
   frame_count: number;
   page_url: string;
   sent_at: string;
+  platform_name?: string;
+  channel_name?: string | null;
   frames: CapturedFrame[];
 }
 
@@ -59,10 +61,40 @@ export interface VideoFramesBatchMessage {
   payload: VideoFramesBatchPayload;
 }
 
+export interface CheckedRange {
+  start_seconds: number;
+  end_seconds: number;
+}
+
+export interface CheckFirstRecord {
+  video_uuid: string;
+  url?: string | null;
+  channel_id?: string | null;
+  platform_name?: string | null;
+  video_length_seconds?: number | null;
+  final_status?: 'Deepfake' | 'Real' | 'Not Sure' | null;
+  coverage_status?: 'none' | 'partial' | 'full';
+  analysis_status?: 'pending' | 'processing' | 'paused' | 'completed' | 'failed';
+  checked_ranges?: CheckedRange[];
+  deepfake_found_at_second?: number | null;
+  confidence_score?: number | null;
+  search_count?: number;
+  error_message?: string | null;
+}
+
+export interface CheckFirstLookupMessage {
+  type: 'CHECK_FIRST_LOOKUP';
+  payload: {
+    video_uuid: string;
+    url?: string;
+  };
+}
+
 export type RuntimeMessage =
   | VerifyMediaMessage
   | VideoMetadataMessage
-  | VideoFramesBatchMessage;
+  | VideoFramesBatchMessage
+  | CheckFirstLookupMessage;
 
 export interface VerifyResult {
   trustLevel: TrustLevel;
@@ -73,6 +105,8 @@ export interface VerifyResult {
   manipulationPoints?: string[];
   source: string;
   isDeepfake?: boolean;
+  skipFrameCapture?: boolean;
+  checkFirst?: CheckFirstRecord;
 }
 
 export interface DeepfakeCacheEntry {
