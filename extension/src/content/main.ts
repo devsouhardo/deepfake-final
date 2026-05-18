@@ -555,6 +555,40 @@ function upsertIdentityState(
   return nextState;
 }
 
+/** Show checking UI immediately (button spinner, disabled other videos) before async work. */
+function beginCheckingForMedia(
+  media: MediaElement,
+  contentIdentity: string,
+  reason = 'Preparing verification…'
+): number {
+  const requestId = nextVerificationRequestId++;
+  const pending = normalizeCardResult({
+    trustLevel: 'yellow',
+    label: 'Checking',
+    reason,
+    source: 'extension'
+  });
+  upsertIdentityState(contentIdentity, {
+    status: 'checking',
+    result: pending,
+    startedAt: Date.now(),
+    requestId,
+    lastMediaRef: media
+  });
+  resetAnalysisPillSession();
+  pushAnalysisPillFact('Queued for verification…');
+  syncActiveStateFromVisibleMedia(contentIdentity);
+  renderBadge(media, pending, false, contentIdentity);
+  updateAllButtonDisabledStates();
+  syncAnalysisStatusPill({
+    enabled: extensionEnabled,
+    checking: true,
+    media: isMediaVisible(media) ? media : null
+  });
+  scheduleReposition();
+  return requestId;
+}
+
 function pruneVerificationState(): void {
   const now = Date.now();
   for (const [identity, state] of verificationByIdentity.entries()) {
@@ -837,10 +871,15 @@ async function maybeVerifyMedia(media: MediaElement, force = false): Promise<voi
     return;
   }
 
+  const contentIdentity = getMediaContentIdentity(media);
+  let activeCheckRequestId: number | null = null;
+  if (force) {
+    activeCheckRequestId = beginCheckingForMedia(media, contentIdentity);
+  }
+
   const mediaUrl = getMediaUrl(media) ?? '';
   const frameDataUrl = await captureFrameDataUrl(media);
   const extracted = extractContentData(media);
-  const contentIdentity = getMediaContentIdentity(media);
 
   if (isYouTubeShortsVideo(media)) {
     await startShortsScanForMedia(media, {
@@ -911,6 +950,23 @@ async function maybeVerifyMedia(media: MediaElement, force = false): Promise<voi
 
   if (!mediaUrl && !frameDataUrl && !extracted?.url) {
     console.warn('[VERI-Real] No source found to verify for this element.');
+    if (activeCheckRequestId !== null) {
+      upsertIdentityState(contentIdentity, {
+        status: 'error',
+        result: {
+          trustLevel: 'gray',
+          label: 'Error',
+          reason: 'No media source found to verify.',
+          source: 'extension-fallback'
+        },
+        startedAt: Date.now(),
+        requestId: activeCheckRequestId,
+        lastMediaRef: media
+      });
+      syncActiveStateFromVisibleMedia(contentIdentity);
+      updateAllButtonDisabledStates();
+      scheduleReposition();
+    }
     return;
   }
 
@@ -943,25 +999,28 @@ async function maybeVerifyMedia(media: MediaElement, force = false): Promise<voi
     return;
   }
 
-  const requestId = nextVerificationRequestId++;
-  const pending = normalizeCardResult({
-    trustLevel: 'yellow',
-    label: 'Checking',
-    reason: 'Submitting media signature to AI and blockchain layers...',
-    source: 'extension'
-  });
-  upsertIdentityState(contentIdentity, {
-    status: 'checking',
-    result: pending,
-    startedAt: now,
-    requestId,
-    lastMediaRef: media
-  });
-  resetAnalysisPillSession();
-  pushAnalysisPillFact('Queued for verification…');
-  syncActiveStateFromVisibleMedia(contentIdentity);
-  updateAllButtonDisabledStates();
-  scheduleReposition();
+  const requestId = activeCheckRequestId ?? nextVerificationRequestId++;
+  if (activeCheckRequestId === null) {
+    const pending = normalizeCardResult({
+      trustLevel: 'yellow',
+      label: 'Checking',
+      reason: 'Submitting media signature to AI and blockchain layers...',
+      source: 'extension'
+    });
+    upsertIdentityState(contentIdentity, {
+      status: 'checking',
+      result: pending,
+      startedAt: now,
+      requestId,
+      lastMediaRef: media
+    });
+    resetAnalysisPillSession();
+    pushAnalysisPillFact('Queued for verification…');
+    syncActiveStateFromVisibleMedia(contentIdentity);
+    renderBadge(media, pending, false, contentIdentity);
+    updateAllButtonDisabledStates();
+    scheduleReposition();
+  }
 
   state.inFlight = true;
   verificationState.set(media, state);
@@ -2533,8 +2592,6 @@ function ensureCheckButton(media: MediaElement): HTMLButtonElement {
 
     hoveredMedia = media;
     syncActiveStateFromVisibleMedia(mediaIdentity);
-    updateAllButtonDisabledStates();
-    scheduleReposition();
     void maybeVerifyMedia(media, true).finally(() => {
       updateAllButtonDisabledStates();
       updateUiVisibility();
