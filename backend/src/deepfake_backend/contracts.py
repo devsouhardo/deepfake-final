@@ -1,8 +1,20 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
+
+
+class CheckedRange(BaseModel):
+    start_seconds: float = Field(..., ge=0)
+    end_seconds: float = Field(..., ge=0)
+
+
+class DeepfakeEvidenceRange(BaseModel):
+    batch_index: int
+    start_seconds: float
+    end_seconds: float
 
 
 class FrameInBatch(BaseModel):
@@ -38,6 +50,9 @@ class FramesUploadBody(BaseModel):
     is_final_batch: bool
     frame_count: int = Field(..., ge=1)
     frames: list[FrameInBatch]
+    platform_name: str | None = None
+    channel_id: str | None = None
+    channel_name: str | None = None
     enqueue: bool = Field(
         default=True,
         description="If true, enqueue one analysis job for this batch immediately after upload.",
@@ -94,3 +109,68 @@ class VideoResultsResponse(BaseModel):
     max_confidence: int = 0
     suspicious_frame_numbers: list[int] = Field(default_factory=list)
     job_ids: list[str] = Field(default_factory=list)
+
+
+class CheckFirstResponse(BaseModel):
+    video_uuid: str
+    url: str | None = None
+    channel_id: str | None = None
+    platform_name: str | None = None
+    video_length_seconds: float | None = None
+    final_status: Literal["Deepfake", "Real", "Not Sure"] | None = None
+    coverage_status: Literal["none", "partial", "full"] = "none"
+    analysis_status: Literal[
+        "pending", "processing", "paused", "completed", "failed"
+    ] = "pending"
+    checked_ranges: list[CheckedRange] = Field(default_factory=list)
+    deepfake_found_at_second: float | None = None
+    deepfake_evidence_range: DeepfakeEvidenceRange | None = None
+    confidence_score: float | None = None
+    search_count: int = 0
+    first_checked_at: datetime | str | None = None
+    last_checked_at: datetime | str | None = None
+    last_searched_at: datetime | str | None = None
+    error_message: str | None = None
+
+
+class CheckStartRequest(BaseModel):
+    video_uuid: str = Field(..., min_length=1)
+    url: str | None = None
+    channel_id: str | None = None
+    platform_name: str | None = None
+    video_length_seconds: float | None = Field(default=None, ge=0)
+    current_timestamp_seconds: float | None = Field(default=None, ge=0)
+
+
+class AccountResponse(BaseModel):
+    user_id: str
+    email: str | None = None
+    phone_number: str | None = None
+    phone_verified_at: datetime | str | None = None
+    phone_verification_required: bool = False
+    onboarding_status: str
+    payment_status: str
+    access_status: str
+    trial_ends_at: datetime | str | None = None
+    videos_checked_today: int = 0
+    daily_limit: int
+    usage_date: str | None = None
+
+
+class CheckStartResponse(BaseModel):
+    ok: bool = True
+    outcome: Literal["deepfake", "real", "partial", "new"]
+    session_id: int | None = None
+    message: str | None = None
+    final_status: Literal["Deepfake", "Real", "Not Sure"] | None = None
+    checked_ranges: list[CheckedRange] = Field(default_factory=list)
+    check_first: CheckFirstResponse | None = None
+    account: AccountResponse | None = None
+
+
+class CheckoutSessionResponse(BaseModel):
+    url: str
+
+
+# Alias used by check_start module
+AccountSnapshot = AccountResponse

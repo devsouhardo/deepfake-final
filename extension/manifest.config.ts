@@ -27,7 +27,9 @@ export default defineManifest({
     'http://localhost:3000/*',
     'http://localhost:8000/*',
     'http://localhost:8002/*',
+    'http://localhost:8003/*',
     'http://127.0.0.1:8002/*',
+    'http://127.0.0.1:8003/*',
     'https://x.com/*',
     'https://twitter.com/*',
     'https://www.youtube.com/*',
@@ -51,6 +53,9 @@ export default defineManifest({
       run_at: 'document_idle'
     }
   ],
+  externally_connectable: {
+    matches: ['http://localhost:3000/*', 'http://127.0.0.1:3000/*']
+  },
   web_accessible_resources: [
     {
       resources: ['icons/icon6.png'],

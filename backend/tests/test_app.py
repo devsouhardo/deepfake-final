@@ -1,10 +1,25 @@
 import json
+from datetime import UTC, datetime, timedelta
 
+import jwt
 import pytest
 from fastapi.testclient import TestClient
 
 from deepfake_backend.config import Settings
 from deepfake_backend.main import create_app, get_settings
+
+
+def _bearer(secret: str = "test-secret") -> dict[str, str]:
+    token = jwt.encode(
+        {
+            "sub": "user-1",
+            "exp": datetime.now(tz=UTC) + timedelta(hours=1),
+            "aud": "authenticated",
+        },
+        secret,
+        algorithm="HS256",
+    )
+    return {"Authorization": f"Bearer {token}"}
 
 
 class FakeJobStore:
@@ -87,7 +102,7 @@ def test_upload_frames_offloads_s3_upload(monkeypatch: pytest.MonkeyPatch) -> No
         calls.append(getattr(func, "__name__", "unknown"))
         return func(*args, **kwargs)  # type: ignore[operator]
 
-    settings = Settings()
+    settings = Settings(supabase_jwt_secret="test-secret")
     app = create_app(settings)
     app.state.job_store = FakeUploadJobStore()
     app.dependency_overrides[get_settings] = lambda: settings
@@ -97,6 +112,7 @@ def test_upload_frames_offloads_s3_upload(monkeypatch: pytest.MonkeyPatch) -> No
 
     response = client.post(
         "/v1/videos/video-1/frames",
+        headers=_bearer("test-secret"),
         json={
             "user_id": "user-1",
             "scan_id": "scan-1",

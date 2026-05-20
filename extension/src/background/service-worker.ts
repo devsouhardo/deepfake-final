@@ -1,7 +1,12 @@
 import type {
+  CheckFirstLookupMessage,
+  CheckFirstRecord,
+  CheckStartPayload,
+  CheckStartServiceResponse,
   DeepfakeCacheEntry,
   FrameMarker,
   RuntimeMessage,
+  SupabaseSessionPayload,
   VerifyMediaMessage,
   VerifyResult,
   VideoFramesBatchPayload,
@@ -12,7 +17,17 @@ const ORCHESTRATOR_BASE =
   import.meta.env.VITE_ORCHESTRATOR_BASE ?? 'http://localhost:3000';
 const AGENT_BASE = import.meta.env.VITE_AGENT_BASE ?? 'http://127.0.0.1:8002';
 const BACKEND_BASE = (import.meta.env.VITE_BACKEND_BASE ?? '').trim();
+const ONBOARDING_URL = (
+  import.meta.env.VITE_ONBOARDING_URL ?? 'http://localhost:3000/onboarding'
+).trim();
 const USE_BACKEND_ORCHESTRATOR = BACKEND_BASE.length > 0;
+
+function onboardingUrlWithSource(): string {
+  const url = new URL(ONBOARDING_URL);
+  url.searchParams.set('source', 'extension');
+  return url.toString();
+}
+
 const FORWARD_METADATA_TO_ORCHESTRATOR =
   import.meta.env.VITE_FORWARD_METADATA_TO_ORCHESTRATOR === 'true';
 const USE_ORCHESTRATOR_VERIFY = import.meta.env.VITE_USE_ORCHESTRATOR_VERIFY === 'true';
@@ -21,6 +36,7 @@ const BACKEND_VERIFY_TIMEOUT_MS = 125000;
 const AGENT_BATCH_TIMEOUT_MS = 130000;
 const DEEPFAKE_CACHE_STORAGE_KEY = 'veri-deepfake-cache';
 const DEEPFAKE_CACHE_MAX_ITEMS = 5;
+const SUPABASE_SESSION_STORAGE_KEY = 'veriSupabaseSession';
 
 type AgentBatchAnalysisResponse = {
   request_id: string;
@@ -140,6 +156,74 @@ chrome.runtime.onInstalled.addListener(async () => {
   await chrome.action.setBadgeText({ text: '' });
 });
 
+chrome.runtime.onMessageExternal.addListener((message, _sender, sendResponse) => {
+  if (message?.type !== 'SUPABASE_SESSION') {
+    return false;
+  }
+
+  void (async () => {
+    try {
+      await storeSupabaseSession(message.session);
+      sendResponse({ ok: true });
+    } catch (err) {
+      sendResponse({
+        ok: false,
+        error: err instanceof Error ? err.message : String(err)
+      });
+    }
+  })();
+
+  return true;
+});
+
+async function storeSupabaseSession(session: unknown): Promise<void> {
+  if (!session || typeof session !== 'object') {
+    throw new Error('Supabase session payload is missing.');
+  }
+
+  const payload = session as SupabaseSessionPayload;
+  if (typeof payload.access_token !== 'string' || !payload.access_token) {
+    throw new Error('Supabase session is missing access_token.');
+  }
+
+  await chrome.storage.local.set({ [SUPABASE_SESSION_STORAGE_KEY]: payload });
+  console.log('[VERI-Real] Stored Supabase session for user:', payload.user?.id ?? 'unknown');
+}
+
+export async function getAccessToken(): Promise<string | null> {
+  const data = await chrome.storage.local.get(SUPABASE_SESSION_STORAGE_KEY);
+  const session = data[SUPABASE_SESSION_STORAGE_KEY] as SupabaseSessionPayload | undefined;
+  if (!session?.access_token) {
+    return null;
+  }
+
+  if (session.expires_at && session.expires_at * 1000 < Date.now() - 30_000) {
+    return null;
+  }
+
+  return session.access_token;
+}
+
+async function getAuthenticatedUserId(): Promise<string | null> {
+  const data = await chrome.storage.local.get(SUPABASE_SESSION_STORAGE_KEY);
+  const session = data[SUPABASE_SESSION_STORAGE_KEY] as SupabaseSessionPayload | undefined;
+  return session?.user?.id ?? null;
+}
+
+async function authorizedBackendFetch(url: string, init?: RequestInit): Promise<Response> {
+  const headers = new Headers(init?.headers);
+  if (init?.body && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  const token = await getAccessToken();
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  return fetch(url, { ...init, headers });
+}
+
 chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendResponse) => {
   console.log('[VERI-Real] Service Worker received message:', message);
 
@@ -163,6 +247,64 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
       }
     })();
 
+    return true;
+  }
+
+  if (message.type === 'SUPABASE_SESSION') {
+    void (async () => {
+      try {
+        await storeSupabaseSession(message.session);
+        sendResponse({ ok: true });
+      } catch (err) {
+        sendResponse({
+          ok: false,
+          error: err instanceof Error ? err.message : String(err)
+        });
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === 'CHECK_START') {
+    void (async () => {
+      try {
+        const result = await postCheckStart(message.payload);
+        sendResponse(result);
+      } catch (err) {
+        console.error('[VERI-Real] check/start failed:', err);
+        sendResponse({
+          ok: false,
+          error: err instanceof Error ? err.message : String(err)
+        } satisfies CheckStartServiceResponse);
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === 'CHECK_FIRST_LOOKUP') {
+    void (async () => {
+      try {
+        const lookup = message as CheckFirstLookupMessage;
+        const record = await fetchCheckFirst(lookup.payload.video_uuid, lookup.payload.url);
+        if (!record) {
+          sendResponse({ ok: true, found: false });
+          return;
+        }
+        sendResponse({
+          ok: true,
+          found: true,
+          record,
+          verifyResult: checkFirstToVerifyResult(record)
+        });
+      } catch (err) {
+        console.error('[VERI-Real] check_first lookup failed:', err);
+        sendResponse({
+          ok: false,
+          found: false,
+          error: err instanceof Error ? err.message : String(err)
+        });
+      }
+    })();
     return true;
   }
 
@@ -222,6 +364,205 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
   // B. This must remain at the bottom to tell Chrome we will respond asynchronously
   return true; 
 });
+
+function buildVideoUuid(platform: 'youtube' | 'twitter', videoId: string): string {
+  return `${platform}:${videoId}`;
+}
+
+async function postCheckStart(payload: CheckStartPayload): Promise<CheckStartServiceResponse> {
+  if (!USE_BACKEND_ORCHESTRATOR) {
+    return { ok: false, skipped: true };
+  }
+
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await authorizedBackendFetch(`${BACKEND_BASE}/v1/check/start`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+      signal: controller.signal
+    });
+    const text = await res.text();
+    let raw: Record<string, unknown> = {};
+    if (text) {
+      try {
+        raw = JSON.parse(text) as Record<string, unknown>;
+      } catch {
+        raw = { detail: text };
+      }
+    }
+
+    if (res.status === 401) {
+      return {
+        ok: false,
+        gate: true,
+        code: 'unauthorized',
+        message: typeof raw.detail === 'string' ? raw.detail : 'Sign in required'
+      };
+    }
+
+    if (res.status === 403) {
+      const code =
+        typeof raw.code === 'string'
+          ? raw.code
+          : typeof raw.detail === 'string'
+            ? raw.detail
+            : 'forbidden';
+      return {
+        ok: false,
+        gate: true,
+        code,
+        message: typeof raw.message === 'string' ? raw.message : undefined
+      };
+    }
+
+    if (!res.ok) {
+      throw new Error(`check/start status ${res.status}: ${text}`);
+    }
+
+    const record = raw as unknown as CheckFirstRecord;
+    const videoUuid =
+      typeof raw.video_uuid === 'string'
+        ? raw.video_uuid
+        : typeof record.video_uuid === 'string'
+          ? record.video_uuid
+          : payload.video_uuid;
+
+    if (videoUuid !== payload.video_uuid) {
+      console.warn('[VERI-Real] check/start video_uuid mismatch', {
+        expected: payload.video_uuid,
+        received: videoUuid
+      });
+      return { ok: false, error: 'video_uuid mismatch' };
+    }
+
+    const verifyResult = record.final_status || record.coverage_status || record.analysis_status
+      ? checkFirstToVerifyResult(record)
+      : undefined;
+
+    return {
+      ok: true,
+      video_uuid: videoUuid,
+      found: Boolean(record.final_status || record.coverage_status === 'partial'),
+      record,
+      verifyResult
+    };
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('check/start request timed out');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+async function fetchCheckFirst(
+  videoUuid: string,
+  url?: string
+): Promise<CheckFirstRecord | null> {
+  if (!USE_BACKEND_ORCHESTRATOR) {
+    return null;
+  }
+  const encoded = encodeURIComponent(videoUuid);
+  let endpoint = `${BACKEND_BASE}/v1/check-first/${encoded}`;
+  if (!videoUuid && url) {
+    endpoint = `${BACKEND_BASE}/v1/check-first?url=${encodeURIComponent(url)}`;
+  }
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 15000);
+  try {
+    const res = await authorizedBackendFetch(endpoint, { signal: controller.signal });
+    if (res.status === 404) {
+      return null;
+    }
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`check_first status ${res.status}: ${text}`);
+    }
+    return (await res.json()) as CheckFirstRecord;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+function checkFirstToVerifyResult(record: CheckFirstRecord): VerifyResult {
+  const confidence =
+    record.confidence_score != null ? Math.round(record.confidence_score) : undefined;
+
+  if (record.final_status === 'Deepfake') {
+    return {
+      trustLevel: 'red',
+      label: 'Deepfake: True',
+      reason: 'This video was previously verified as a deepfake in the global database.',
+      confidence,
+      source: 'check_first',
+      isDeepfake: true,
+      skipFrameCapture: true,
+      checkFirst: record
+    };
+  }
+
+  if (record.coverage_status === 'full' && record.final_status === 'Real') {
+    return {
+      trustLevel: 'green',
+      label: 'Authentic',
+      reason: 'This video was previously verified as authentic with full coverage.',
+      confidence,
+      source: 'check_first',
+      isDeepfake: false,
+      skipFrameCapture: true,
+      checkFirst: record
+    };
+  }
+
+  if (record.coverage_status === 'partial') {
+    return {
+      trustLevel: 'yellow',
+      label: 'Partially verified',
+      reason: 'Part of this video was previously checked clean; continuing analysis for remaining segments.',
+      confidence,
+      source: 'check_first',
+      isDeepfake: undefined,
+      skipFrameCapture: false,
+      checkFirst: record
+    };
+  }
+
+  if (record.analysis_status === 'processing') {
+    return {
+      trustLevel: 'yellow',
+      label: 'Checking',
+      reason: 'This video is being analyzed globally; local scan will continue.',
+      source: 'check_first',
+      isDeepfake: undefined,
+      skipFrameCapture: false,
+      checkFirst: record
+    };
+  }
+
+  if (record.analysis_status === 'failed') {
+    return {
+      trustLevel: 'gray',
+      label: 'Neutral (Unverified)',
+      reason: record.error_message ?? 'Previous global analysis failed.',
+      source: 'check_first',
+      isDeepfake: undefined,
+      skipFrameCapture: false,
+      checkFirst: record
+    };
+  }
+
+  return {
+    trustLevel: 'yellow',
+    label: 'Checking',
+    reason: 'No prior global verification; starting analysis.',
+    source: 'check_first',
+    isDeepfake: undefined,
+    skipFrameCapture: false,
+    checkFirst: record
+  };
+}
 
 function buildAgentOnlyVerifyResult(payload: VerifyMediaMessage['payload']): VerifyResult {
   if (payload.mediaType === 'video') {
@@ -312,7 +653,7 @@ async function getBackendUserId(): Promise<string> {
 async function postFrameBatchThroughBackend(
   payload: VideoFramesBatchPayload
 ): Promise<AgentBatchAnalysisResponse> {
-  const userId = await getBackendUserId();
+  const userId = (await getAuthenticatedUserId()) ?? (await getBackendUserId());
   const body = {
     user_id: userId,
     scan_id: payload.scan_id,
@@ -326,6 +667,8 @@ async function postFrameBatchThroughBackend(
     is_final_batch: payload.is_final_batch,
     frame_count: payload.frame_count,
     enqueue: true,
+    platform_name: payload.platform_name ?? 'YouTube',
+    channel_name: payload.channel_name ?? undefined,
     frames: payload.frames.map((frame) => ({
       sequence_id: frame.sequence_id,
       timestamp_seconds: frame.timestamp_seconds,
@@ -337,11 +680,10 @@ async function postFrameBatchThroughBackend(
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), AGENT_BATCH_TIMEOUT_MS);
   try {
-    const up = await fetch(
+    const up = await authorizedBackendFetch(
       `${BACKEND_BASE}/v1/videos/${encodeURIComponent(payload.video_id)}/frames`,
       {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
         signal: controller.signal
       }
@@ -379,7 +721,7 @@ async function pollBackendJob(
     if (outerSignal.aborted) {
       throw new DOMException('Aborted', 'AbortError');
     }
-    const r = await fetch(`${BACKEND_BASE}/v1/jobs/${encodeURIComponent(jobId)}`);
+    const r = await authorizedBackendFetch(`${BACKEND_BASE}/v1/jobs/${encodeURIComponent(jobId)}`);
     const text = await r.text();
     let j: {
       status: string;

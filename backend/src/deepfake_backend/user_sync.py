@@ -1,0 +1,85 @@
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any
+
+from .check_first_logic import video_uuid_from_job
+from .user_accounts_store import UserAccountsStore
+from .user_video_checks_store import UserVideoChecksStore
+
+logger = logging.getLogger(__name__)
+
+
+def _result_from_check_first(row: dict[str, Any]) -> str | None:
+    final_status = row.get("final_status")
+    if final_status in ("Deepfake", "Real", "Not Sure"):
+        return str(final_status)
+    if row.get("coverage_status") == "partial":
+        return "Partial Clean"
+    return None
+
+
+async def sync_user_tables_after_job(
+    job_store: Any,
+    job_id: str,
+    *,
+    agent_response: dict[str, Any] | None = None,
+    failed: bool = False,
+    check_first_row: dict[str, Any] | None = None,
+) -> None:
+    accounts = UserAccountsStore.from_settings()
+    sessions = UserVideoChecksStore.from_settings()
+    if accounts is None or sessions is None:
+        return
+
+    data = await job_store.get_job(job_id)
+    if not data:
+        return
+    user_id = (data.get("user_id") or "").strip()
+    if not user_id:
+        return
+
+    raw_payload = data.get("agent_payload")
+    uid: str | None = None
+    if raw_payload:
+        try:
+            uid = json.loads(raw_payload).get("uid")
+        except json.JSONDecodeError:
+            uid = None
+
+    video_uuid = video_uuid_from_job(video_id=data.get("video_id", ""), uid=uid)
+    session = await sessions.find_active_session(user_id, video_uuid)
+    if session is None:
+        return
+
+    session_id = int(session["id"])
+    await sessions.increment_batches(session_id)
+
+    if failed:
+        await sessions.complete_session(session_id, result_shown=None, checked_to_second=None, session_status="failed")
+        return
+
+    if check_first_row:
+        result = _result_from_check_first(check_first_row)
+        checked_to = None
+        ranges = check_first_row.get("checked_ranges") or []
+        if ranges:
+            checked_to = max(float(r.get("end_seconds", 0)) for r in ranges)
+        if check_first_row.get("deepfake_found_at_second") is not None:
+            checked_to = float(check_first_row["deepfake_found_at_second"])
+
+        status = "processing"
+        if check_first_row.get("analysis_status") == "completed":
+            status = "completed"
+        elif check_first_row.get("analysis_status") == "paused":
+            status = "interrupted"
+
+        await sessions.complete_session(
+            session_id,
+            result_shown=result,
+            checked_to_second=checked_to,
+            session_status=status,
+        )
+        if status == "completed" and result:
+            await accounts.record_result_counters(user_id, result_shown=result)

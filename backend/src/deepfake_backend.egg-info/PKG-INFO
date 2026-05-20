@@ -12,6 +12,9 @@ Requires-Dist: httpx<1,>=0.28
 Requires-Dist: pydantic<3,>=2.10
 Requires-Dist: pydantic-settings<3,>=2.6
 Requires-Dist: python-dotenv<2,>=1.0
+Requires-Dist: asyncpg<1,>=0.30
+Requires-Dist: stripe<13,>=11.0
+Requires-Dist: PyJWT[crypto]<3,>=2.9
 Provides-Extra: dev
 Requires-Dist: pytest<9,>=8.3; extra == "dev"
 Requires-Dist: pytest-asyncio<1,>=0.24; extra == "dev"
@@ -44,3 +47,24 @@ See [.env.example](.env.example).
 - `POST /v1/videos/{video_id}/analyze` — enqueue one agent job per stored batch (from prior frame uploads)
 - `GET /v1/jobs/{job_id}` — job status and agent result when complete
 - `GET /v1/videos/{video_id}/results?scan_id=...` — aggregate progress for a scan
+- `GET /v1/check-first/{video_uuid}` — global verification state (e.g. `youtube:VIDEO_ID`)
+- `GET /v1/check-first?url=...` — same lookup by canonical video URL
+
+## Supabase Postgres (`check_first`)
+
+Global per-video verification is stored in **`public.check_first`** (not user-specific).
+
+1. In Supabase Dashboard → **SQL Editor**, run [`migrations/001_check_first.sql`](migrations/001_check_first.sql).
+2. Copy your **Session pooler** connection URI (port `5432`) from Project Settings → Database.
+3. Set in `.env`:
+
+```env
+DATABASE_URL=postgresql://postgres.[ref]:[password]@....pooler.supabase.com:5432/postgres
+CHECK_FIRST_ENABLED=true
+```
+
+If you use the **Transaction pooler** (port `6543`), also set `DATABASE_USE_TRANSACTION_POOLER=true`.
+
+Workers update `check_first` after each batch job completes or fails. The Chrome extension reads via `GET /v1/check-first/...` when `VITE_BACKEND_BASE` is set.
+
+Set `CHECK_FIRST_ENABLED=false` to run without Postgres (Redis-only mode).

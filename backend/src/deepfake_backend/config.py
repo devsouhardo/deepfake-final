@@ -47,6 +47,61 @@ class Settings(BaseSettings):
 
     delete_frames_after_success: bool = Field(default=True, alias="DELETE_FRAMES_AFTER_SUCCESS")
 
+    supabase_url: str = Field(default="", alias="SUPABASE_URL")
+    supabase_jwt_secret: str = Field(default="", alias="SUPABASE_JWT_SECRET")
+
+    database_url: str = Field(default="", alias="DATABASE_URL")
+    check_first_enabled: bool = Field(default=False, alias="CHECK_FIRST_ENABLED")
+    user_db_enabled: bool = Field(default=False, alias="USER_DB_ENABLED")
+    database_pool_min_size: int = Field(default=1, ge=1, alias="DATABASE_POOL_MIN_SIZE")
+    database_pool_max_size: int = Field(default=10, ge=1, alias="DATABASE_POOL_MAX_SIZE")
+    database_use_transaction_pooler: bool = Field(
+        default=False,
+        alias="DATABASE_USE_TRANSACTION_POOLER",
+    )
+
+    stripe_secret_key: str = Field(default="", alias="STRIPE_SECRET_KEY")
+    stripe_webhook_secret: str = Field(default="", alias="STRIPE_WEBHOOK_SECRET")
+    stripe_price_id: str = Field(default="", alias="STRIPE_PRICE_ID")
+    stripe_checkout_success_url: str = Field(
+        default="http://localhost:3000/onboarding/done",
+        alias="STRIPE_CHECKOUT_SUCCESS_URL",
+    )
+    stripe_checkout_cancel_url: str = Field(
+        default="http://localhost:3000/onboarding/billing?canceled=true",
+        alias="STRIPE_CHECKOUT_CANCEL_URL",
+    )
+    stripe_portal_return_url: str = Field(
+        default="http://localhost:3000/account?updated=1",
+        alias="STRIPE_PORTAL_RETURN_URL",
+    )
+    trial_period_days: int = Field(default=7, ge=0, alias="TRIAL_PERIOD_DAYS")
+    daily_limit_trial: int = Field(default=5, ge=0, alias="DAILY_LIMIT_TRIAL")
+    daily_limit_paid: int = Field(default=100, ge=0, alias="DAILY_LIMIT_PAID")
+    daily_limit_free: int = Field(default=3, ge=0, alias="DAILY_LIMIT_FREE")
+    phone_verification_required: bool = Field(
+        default=False,
+        alias="PHONE_VERIFICATION_REQUIRED",
+    )
+
+    @field_validator(
+        "check_first_enabled",
+        "user_db_enabled",
+        "database_use_transaction_pooler",
+        "phone_verification_required",
+        mode="before",
+    )
+    @classmethod
+    def _coerce_bool_flags(cls, v: object) -> bool:
+        if isinstance(v, bool):
+            return v
+        if isinstance(v, str):
+            lo = v.strip().lower()
+            if lo in {"0", "false", "no", "off", ""}:
+                return False
+            return lo in {"1", "true", "yes", "on"}
+        return bool(v)
+
     @field_validator("delete_frames_after_success", mode="before")
     @classmethod
     def _coerce_delete_frames(cls, v: object) -> bool:
@@ -62,6 +117,17 @@ class Settings(BaseSettings):
     @property
     def parsed_cors_allow_origins(self) -> list[str]:
         return [origin.strip() for origin in self.cors_allow_origins.split(",") if origin.strip()]
+
+    def daily_limit_for_access(self, access_status: str) -> int:
+        if access_status == "trial":
+            return self.daily_limit_trial
+        if access_status == "paid":
+            return self.daily_limit_paid
+        return self.daily_limit_free
+
+    @property
+    def auth_enabled(self) -> bool:
+        return bool(self.supabase_jwt_secret.strip()) or bool(self.supabase_url.strip())
 
 
 @lru_cache

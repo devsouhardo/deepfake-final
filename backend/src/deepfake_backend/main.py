@@ -11,10 +11,30 @@ from typing import Any
 from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 
+from .account_gates import evaluate_account_gates
+from .auth import AuthUser, get_current_user, get_optional_auth_user, phone_from_claims, resolve_user_id
+from .billing.stripe_service import StripeService
+from .check_first_logic import video_uuid_from_job
+from .check_first_store import CheckFirstStore
 from .config import Settings, get_settings
-from .contracts import AnalyzeRequest, FramesUploadBody, JobStatusResponse, VideoResultsResponse
+from .contracts import (
+    AccountResponse,
+    AnalyzeRequest,
+    CheckFirstResponse,
+    CheckedRange,
+    CheckoutSessionResponse,
+    CheckStartRequest,
+    CheckStartResponse,
+    FramesUploadBody,
+    JobStatusResponse,
+    VideoResultsResponse,
+)
+from .db import close_pool, init_pool
 from .redis_store import JobStore, run_worker_loop
+from .response_mappers import row_to_check_first_response
 from .storage import decode_image_base64, upload_frame_bytes
+from .user_accounts_store import UserAccountsStore
+from .user_video_checks_store import UserVideoChecksStore
 
 logger = logging.getLogger(__name__)
 
@@ -23,11 +43,135 @@ def get_job_store(request: Request) -> JobStore:
     return request.app.state.job_store
 
 
+def get_check_first_store(request: Request) -> CheckFirstStore | None:
+    return getattr(request.app.state, "check_first_store", None)
+
+
+def get_user_accounts_store(request: Request) -> UserAccountsStore | None:
+    return getattr(request.app.state, "user_accounts_store", None)
+
+
+def get_user_video_checks_store(request: Request) -> UserVideoChecksStore | None:
+    return getattr(request.app.state, "user_video_checks_store", None)
+
+
+def get_stripe_service(request: Request) -> StripeService | None:
+    return getattr(request.app.state, "stripe_service", None)
+
+
+async def sync_phone_if_needed(
+    user: AuthUser,
+    accounts: UserAccountsStore | None,
+) -> dict[str, Any] | None:
+    if accounts is None:
+        return None
+    sync_auth = getattr(accounts, "sync_phone_from_auth", None)
+    if callable(sync_auth):
+        return await sync_auth(user)
+    phone, verified = phone_from_claims(user.claims)
+    if phone and verified:
+        return await accounts.sync_phone_from_jwt(
+            user.user_id,
+            phone_number=phone,
+            verified=True,
+        )
+    return await accounts.get_account(user.user_id)
+
+
+async def resolve_account_for_user(
+    user: AuthUser,
+    accounts: UserAccountsStore,
+    settings: Settings,
+) -> dict[str, Any]:
+    account = await sync_phone_if_needed(user, accounts)
+    if not account:
+        raise HTTPException(status_code=404, detail="account not found")
+    return await accounts.advance_past_phone_if_disabled(user.user_id, settings)
+
+
+def account_to_response(account: dict[str, Any], settings: Settings) -> AccountResponse:
+    access = account.get("access_status") or "trial"
+    return AccountResponse(
+        user_id=str(account["user_id"]),
+        email=account.get("email"),
+        phone_number=account.get("phone_number"),
+        phone_verified_at=account.get("phone_verified_at"),
+        phone_verification_required=settings.phone_verification_required,
+        onboarding_status=account.get("onboarding_status", "phone_required"),
+        payment_status=account.get("payment_status", "trialing"),
+        access_status=access,
+        trial_ends_at=account.get("trial_ends_at"),
+        videos_checked_today=int(account.get("videos_checked_today") or 0),
+        daily_limit=settings.daily_limit_for_access(access),
+        usage_date=account.get("usage_date"),
+    )
+
+
+def build_check_start_response(
+    row: dict[str, Any],
+    *,
+    session_id: int | None,
+) -> CheckStartResponse:
+    cf = row_to_check_first_response(row)
+    final_status = row.get("final_status")
+    coverage = row.get("coverage_status", "none")
+
+    if final_status == "Deepfake":
+        return CheckStartResponse(
+            session_id=session_id,
+            outcome="deepfake",
+            message="Deepfake",
+            check_first=cf,
+        )
+    if final_status == "Real" and coverage == "full":
+        return CheckStartResponse(
+            session_id=session_id,
+            outcome="real",
+            message="Real",
+            check_first=cf,
+        )
+
+    ranges = [CheckedRange(**r) for r in (row.get("checked_ranges") or [])]
+    message: str | None = None
+    if ranges:
+        start = min(r.start_seconds for r in ranges)
+        end = max(r.end_seconds for r in ranges)
+        message = (
+            f"No deepfake found from {start:g}s to {end:g}s. "
+            "Remaining parts are still unchecked."
+        )
+    elif coverage == "none":
+        message = "Start sending frames from the current playback position."
+
+    outcome: str = "partial" if ranges or coverage == "partial" else "new"
+    return CheckStartResponse(
+        session_id=session_id,
+        outcome=outcome,  # type: ignore[arg-type]
+        message=message,
+        checked_ranges=ranges,
+        check_first=cf,
+    )
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings: Settings = app.state.settings
     app.state.worker_stop = asyncio.Event()
     app.state.worker_tasks = []
+    app.state.check_first_store = None
+    app.state.user_accounts_store = None
+    app.state.user_video_checks_store = None
+    app.state.stripe_service = None
+    if settings.check_first_enabled or settings.user_db_enabled:
+        await init_pool(settings)
+    if settings.check_first_enabled:
+        app.state.check_first_store = CheckFirstStore.from_settings(settings)
+    if settings.user_db_enabled:
+        app.state.user_accounts_store = UserAccountsStore.from_settings(settings)
+        app.state.user_video_checks_store = UserVideoChecksStore.from_settings(settings)
+        accounts = app.state.user_accounts_store
+        if accounts is not None:
+            app.state.stripe_service = StripeService.from_settings(settings, accounts)
     app.state.job_store = await JobStore.connect(settings)
     app.state.worker_stop.clear()
     for _ in range(settings.worker_concurrency):
@@ -47,6 +191,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         with contextlib.suppress(asyncio.CancelledError):
             await t
     await app.state.job_store.close()
+    await close_pool()
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -66,13 +211,125 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
+    @app.get("/v1/me/account")
+    async def get_my_account(
+        user: AuthUser = Depends(get_current_user),
+        settings: Settings = Depends(get_settings),
+        accounts: UserAccountsStore | None = Depends(get_user_accounts_store),
+    ) -> AccountResponse:
+        if accounts is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="user database is not enabled",
+            )
+        account = await resolve_account_for_user(user, accounts, settings)
+        return account_to_response(account, settings)
+
+    @app.post("/v1/check/start", response_model=CheckStartResponse)
+    async def check_start(
+        body: CheckStartRequest,
+        user: AuthUser = Depends(get_current_user),
+        settings: Settings = Depends(get_settings),
+        accounts: UserAccountsStore | None = Depends(get_user_accounts_store),
+        sessions: UserVideoChecksStore | None = Depends(get_user_video_checks_store),
+        cf_store: CheckFirstStore | None = Depends(get_check_first_store),
+    ) -> CheckStartResponse:
+        if accounts is None or sessions is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="user database is not enabled",
+            )
+        if cf_store is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="check_first is not enabled",
+            )
+        account = await resolve_account_for_user(user, accounts, settings)
+        evaluate_account_gates(account, settings)
+        await accounts.record_check_started(user.user_id)
+
+        row = await cf_store.prepare_for_check_start(
+            video_uuid=body.video_uuid,
+            url=body.url,
+            platform_name=body.platform_name,
+            channel_id=body.channel_id,
+            video_length_seconds=body.video_length_seconds,
+        )
+        session = await sessions.create_session(
+            user_id=user.user_id,
+            video_uuid=body.video_uuid,
+            checked_from_second=body.current_timestamp_seconds,
+        )
+        session_id = int(session["id"]) if session.get("id") is not None else None
+        return build_check_start_response(row, session_id=session_id)
+
+    @app.post("/v1/billing/checkout-session", response_model=CheckoutSessionResponse)
+    async def billing_checkout_session(
+        user: AuthUser = Depends(get_current_user),
+        stripe_svc: StripeService | None = Depends(get_stripe_service),
+    ) -> CheckoutSessionResponse:
+        if stripe_svc is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="stripe is not configured",
+            )
+        email = user.claims.get("email")
+        if isinstance(email, str):
+            email = email.strip() or None
+        else:
+            email = None
+        try:
+            url = await stripe_svc.create_checkout_session(
+                user_id=user.user_id,
+                email=email,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        return CheckoutSessionResponse(url=url)
+
+    @app.post("/v1/billing/portal-session", response_model=CheckoutSessionResponse)
+    async def billing_portal_session(
+        user: AuthUser = Depends(get_current_user),
+        stripe_svc: StripeService | None = Depends(get_stripe_service),
+    ) -> CheckoutSessionResponse:
+        if stripe_svc is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="stripe is not configured",
+            )
+        try:
+            url = await stripe_svc.create_portal_session(user.user_id)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+        return CheckoutSessionResponse(url=url)
+
+    @app.post("/v1/webhooks/stripe")
+    async def stripe_webhook(
+        request: Request,
+        stripe_svc: StripeService | None = Depends(get_stripe_service),
+    ) -> dict[str, str]:
+        if stripe_svc is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="stripe is not configured",
+            )
+        payload = await request.body()
+        signature = request.headers.get("Stripe-Signature")
+        return await stripe_svc.handle_webhook(payload, signature)
+
     @app.post("/v1/videos/{video_id}/frames")
     async def upload_frames(
         video_id: str = Path(..., min_length=1, max_length=256),
         body: FramesUploadBody = ...,
+        auth_user: AuthUser | None = Depends(get_optional_auth_user),
         settings: Settings = Depends(get_settings),
         job_store: JobStore = Depends(get_job_store),
+        cf_store: CheckFirstStore | None = Depends(get_check_first_store),
+        accounts: UserAccountsStore | None = Depends(get_user_accounts_store),
     ) -> dict[str, Any]:
+        if auth_user is not None:
+            await sync_phone_if_needed(auth_user, accounts)
+        auth_user_id = await resolve_user_id(body.user_id, auth_user, settings=settings)
         frames_out: list[dict[str, Any]] = []
         for frame in body.frames:
             if not frame.image_base64:
@@ -83,7 +340,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raw = decode_image_base64(frame.image_base64)
             key = await asyncio.to_thread(
                 upload_frame_bytes,
-                user_id=body.user_id,
+                user_id=auth_user_id,
                 video_id=video_id,
                 scan_id=body.scan_id,
                 sequence_id=frame.sequence_id,
@@ -100,6 +357,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 }
             )
 
+        channel_id = body.channel_id or body.channel_name
         manifest = {
             "metadata": {
                 "video_total_seconds": body.video_total_seconds,
@@ -110,6 +368,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "frame_count": body.frame_count,
                 "url": body.url,
                 "page_url": body.page_url,
+                "platform_name": body.platform_name,
+                "channel_id": channel_id,
+                "channel_name": body.channel_name,
             },
             "frames": frames_out,
         }
@@ -124,7 +385,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if body.enqueue:
             try:
                 job_id, job_created = await job_store.enqueue_job_if_absent(
-                    user_id=body.user_id,
+                    user_id=auth_user_id,
                     video_id=video_id,
                     scan_id=body.scan_id,
                     batch_index=body.batch_index,
@@ -132,6 +393,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 )
             except ValueError as exc:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+        if cf_store is not None:
+            video_uuid = video_uuid_from_job(video_id=video_id, uid=body.uid)
+            await cf_store.touch_processing(
+                video_uuid=video_uuid,
+                url=body.url,
+                platform_name=body.platform_name,
+                channel_id=channel_id,
+                video_length_seconds=float(body.video_total_seconds),
+            )
+
         return {
             "ok": True,
             "video_id": video_id,
@@ -146,10 +418,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def analyze_video(
         video_id: str = Path(..., min_length=1, max_length=256),
         body: AnalyzeRequest = ...,
+        auth_user: AuthUser | None = Depends(get_optional_auth_user),
+        settings: Settings = Depends(get_settings),
+        accounts: UserAccountsStore | None = Depends(get_user_accounts_store),
         job_store: JobStore = Depends(get_job_store),
     ) -> dict[str, Any]:
+        if auth_user is not None:
+            await sync_phone_if_needed(auth_user, accounts)
+        user_id = await resolve_user_id(body.user_id, auth_user, settings=settings)
         job_ids = await job_store.enqueue_analyze_scan(
-            user_id=body.user_id,
+            user_id=user_id,
             video_id=video_id,
             scan_id=body.scan_id,
             uid=body.uid,
@@ -193,6 +471,36 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             agent_response=agent_response,
         )
 
+    @app.get("/v1/check-first/{video_uuid:path}")
+    async def get_check_first_by_uuid(
+        video_uuid: str = Path(..., min_length=1),
+        cf_store: CheckFirstStore | None = Depends(get_check_first_store),
+    ) -> CheckFirstResponse:
+        if cf_store is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="check_first is not enabled",
+            )
+        row = await cf_store.get_by_video_uuid(video_uuid, increment_search=False)
+        if not row:
+            raise HTTPException(status_code=404, detail="video not found in check_first")
+        return row_to_check_first_response(row)
+
+    @app.get("/v1/check-first")
+    async def get_check_first_by_url(
+        url: str = Query(..., min_length=1),
+        cf_store: CheckFirstStore | None = Depends(get_check_first_store),
+    ) -> CheckFirstResponse:
+        if cf_store is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="check_first is not enabled",
+            )
+        row = await cf_store.get_by_url(url, increment_search=False)
+        if not row:
+            raise HTTPException(status_code=404, detail="video not found in check_first")
+        return row_to_check_first_response(row)
+
     @app.get("/v1/videos/{video_id}/results")
     async def video_results(
         video_id: str,
@@ -223,6 +531,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             job_ids=job_ids,
         )
 
+    app.dependency_overrides[get_settings] = lambda: settings
     return app
 
 

@@ -13,28 +13,27 @@ interface VerdictCardProps {
 export function VerdictCard({ status, onReset }: VerdictCardProps) {
   const config = {
     real: {
-      color: "text-emerald-400",
-      bgGlow: "bg-emerald-500/10",
-      border: "border-emerald-500/30",
-      icon: <CheckCircle2 className="w-16 h-16 text-emerald-400" />,
+      color: "text-verdict-real",
+      surface: "border-verdict-real/30 bg-verdict-real/10",
+      icon: <CheckCircle2 className="h-16 w-16 text-verdict-real" />,
       title: "Verdict: Real",
       description: "No strong deepfake signal was found in the analyzed video.",
     },
     deepfake: {
-      color: "text-rose-500",
-      bgGlow: "bg-rose-500/10",
-      border: "border-rose-500/30",
-      icon: <AlertTriangle className="w-16 h-16 text-rose-500" />,
+      color: "text-verdict-fake",
+      surface: "border-verdict-fake/30 bg-verdict-fake/10",
+      icon: <AlertTriangle className="h-16 w-16 text-verdict-fake" />,
       title: "Verdict: Deepfake",
-      description: "The video contains visual patterns commonly linked with synthetic or manipulated content.",
+      description:
+        "The video contains visual patterns commonly linked with synthetic or manipulated content.",
     },
     unsure: {
-      color: "text-amber-400",
-      bgGlow: "bg-amber-400/10",
-      border: "border-amber-400/30",
-      icon: <HelpCircle className="w-16 h-16 text-amber-400" />,
+      color: "text-verdict-unsure",
+      surface: "border-verdict-unsure/30 bg-verdict-unsure/10",
+      icon: <HelpCircle className="h-16 w-16 text-verdict-unsure" />,
       title: "Verdict: Not Sure",
-      description: "The system could not make a confident decision. Please treat this video carefully.",
+      description:
+        "The system could not make a confident decision. Please treat this video carefully.",
     },
   };
 
@@ -42,41 +41,33 @@ export function VerdictCard({ status, onReset }: VerdictCardProps) {
 
   return (
     <motion.div
-      initial={{ opacity: 0, scale: 0.95, y: 20 }}
+      initial={{ opacity: 0, scale: 0.98, y: 12 }}
       animate={{ opacity: 1, scale: 1, y: 0 }}
-      className={`relative overflow-hidden rounded-2xl border ${current.border} ${current.bgGlow} p-8 text-center backdrop-blur-md max-w-lg mx-auto w-full shadow-2xl`}
+      transition={{ duration: 0.2, ease: [0.16, 1, 0.3, 1] }}
+      className={`relative mx-auto w-full max-w-lg overflow-hidden rounded-2xl border p-8 text-center shadow-lg ${current.surface}`}
     >
       <motion.div
-        initial={{ scale: 0 }}
-        animate={{ scale: 1 }}
-        transition={{ type: "spring", delay: 0.2 }}
-        className="flex justify-center mb-6"
+        initial={{ scale: 0.9, opacity: 0 }}
+        animate={{ scale: 1, opacity: 1 }}
+        transition={{ duration: 0.2, delay: 0.05 }}
+        className="mb-6 flex justify-center"
       >
-        <div className={`p-4 rounded-full bg-slate-900/50 backdrop-blur-xl border ${current.border}`}>
-          {current.icon}
-        </div>
+        <div className={`rounded-full border p-4 ${current.surface}`}>{current.icon}</div>
       </motion.div>
-      
-      <h2 className={`text-3xl font-bold mb-4 ${current.color}`}>
-        {current.title}
-      </h2>
-      
-      <p className="text-slate-300 text-lg mb-8">
-        {current.description}
-      </p>
 
-      {status === "unsure" && (
-        <p className="text-slate-400 text-sm mb-8 px-4">
-          Not Sure does not mean fake. It means the system did not find enough confidence to make a strong verdict.
+      <h2 className={`mb-4 text-3xl font-bold ${current.color}`}>{current.title}</h2>
+
+      <p className="mb-8 text-lg text-muted-foreground">{current.description}</p>
+
+      {status === "unsure" ? (
+        <p className="mb-8 px-4 text-sm text-muted-foreground">
+          Not Sure does not mean fake. It means the system did not find enough confidence to make a
+          strong verdict.
         </p>
-      )}
+      ) : null}
 
-      <Button
-        onClick={onReset}
-        variant="outline"
-        className="border-slate-700 hover:bg-slate-800 text-slate-300"
-      >
-        <RotateCcw className="w-4 h-4 mr-2" />
+      <Button onClick={onReset} variant="outline">
+        <RotateCcw className="mr-2 h-4 w-4" />
         Analyze Another Video
       </Button>
     </motion.div>
