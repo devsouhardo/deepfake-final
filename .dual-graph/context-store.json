@@ -1,5 +1,37 @@
 [
   {
+    "id": "mem:1780049046729",
+    "kind": "decision",
+    "content": "Updated CLAUDE.md with extension Shorts support, frame dimensions, USE_BACKEND_ORCHESTRATOR, veriRealEnabled toggle, verification TTL, context recovery, VITE_ONBOARDING_URL env var, use-onboarding-session hook, extension onboarding flow, and frame deduplication invariants",
+    "tags": [
+      "updated",
+      "claude",
+      "extension",
+      "shorts",
+      "support",
+      "frame",
+      "dimensions",
+      "use_backend_orchestrator"
+    ],
+    "files": [
+      "CLAUDE.md"
+    ],
+    "file_path": "CLAUDE.md",
+    "symbol_id": "",
+    "symbol_hash": "",
+    "created_at": "2026-05-29T10:04:06.729979+00:00",
+    "created_epoch": 1780049046,
+    "updated_at": "2026-05-29T10:04:06.729989+00:00",
+    "stale": false,
+    "stale_reason": "",
+    "observed_queries": [],
+    "evidence": {
+      "window_sec": 120,
+      "recent_action_kinds": [],
+      "recent_queries": []
+    }
+  },
+  {
     "id": "mem:1780049046730",
     "kind": "edit_observation",
     "content": "Edited during active session",
@@ -42,39 +74,7 @@
     }
   },
   {
-    "id": "mem:1780049046729",
-    "kind": "decision",
-    "content": "Updated CLAUDE.md with extension Shorts support, frame dimensions, USE_BACKEND_ORCHESTRATOR, veriRealEnabled toggle, verification TTL, context recovery, VITE_ONBOARDING_URL env var, use-onboarding-session hook, extension onboarding flow, and frame deduplication invariants",
-    "tags": [
-      "updated",
-      "claude",
-      "extension",
-      "shorts",
-      "support",
-      "frame",
-      "dimensions",
-      "use_backend_orchestrator"
-    ],
-    "files": [
-      "CLAUDE.md"
-    ],
-    "file_path": "CLAUDE.md",
-    "symbol_id": "",
-    "symbol_hash": "",
-    "created_at": "2026-05-29T10:04:06.729979+00:00",
-    "created_epoch": 1780049046,
-    "updated_at": "2026-05-29T10:04:06.729989+00:00",
-    "stale": false,
-    "stale_reason": "",
-    "observed_queries": [],
-    "evidence": {
-      "window_sec": 120,
-      "recent_action_kinds": [],
-      "recent_queries": []
-    }
-  },
-  {
-    "id": "mem:1780049548272",
+    "id": "mem:1780049548271",
     "kind": "edit_observation",
     "content": "Edited during active session",
     "tags": [
@@ -88,47 +88,14 @@
       "scripts"
     ],
     "files": [
-      "frontend/README.md"
+      "extension/README.md"
     ],
-    "file_path": "frontend/README.md",
+    "file_path": "extension/README.md",
     "symbol_id": "",
     "symbol_hash": "",
-    "created_at": "2026-05-29T10:12:28.272369+00:00",
+    "created_at": "2026-05-29T10:12:28.271086+00:00",
     "created_epoch": 1780049548,
-    "updated_at": "2026-05-29T10:12:28.272388+00:00",
-    "stale": false,
-    "stale_reason": "",
-    "observed_queries": [],
-    "evidence": {
-      "source": "graph_register_edit",
-      "recent_action_kinds": [],
-      "recent_queries": [],
-      "edited": true
-    }
-  },
-  {
-    "id": "mem:1780049548270",
-    "kind": "edit_observation",
-    "content": "Edited during active session",
-    "tags": [
-      "fixed",
-      "all",
-      "readmes",
-      "removed",
-      "non",
-      "existent",
-      "setup",
-      "scripts"
-    ],
-    "files": [
-      "agent/README.md"
-    ],
-    "file_path": "agent/README.md",
-    "symbol_id": "",
-    "symbol_hash": "",
-    "created_at": "2026-05-29T10:12:28.270066+00:00",
-    "created_epoch": 1780049548,
-    "updated_at": "2026-05-29T10:12:28.270082+00:00",
+    "updated_at": "2026-05-29T10:12:28.271099+00:00",
     "stale": false,
     "stale_reason": "",
     "observed_queries": [],
@@ -174,7 +141,7 @@
     }
   },
   {
-    "id": "mem:1780049548271",
+    "id": "mem:1780049548270",
     "kind": "edit_observation",
     "content": "Edited during active session",
     "tags": [
@@ -188,14 +155,47 @@
       "scripts"
     ],
     "files": [
-      "extension/README.md"
+      "agent/README.md"
     ],
-    "file_path": "extension/README.md",
+    "file_path": "agent/README.md",
     "symbol_id": "",
     "symbol_hash": "",
-    "created_at": "2026-05-29T10:12:28.271086+00:00",
+    "created_at": "2026-05-29T10:12:28.270066+00:00",
     "created_epoch": 1780049548,
-    "updated_at": "2026-05-29T10:12:28.271099+00:00",
+    "updated_at": "2026-05-29T10:12:28.270082+00:00",
+    "stale": false,
+    "stale_reason": "",
+    "observed_queries": [],
+    "evidence": {
+      "source": "graph_register_edit",
+      "recent_action_kinds": [],
+      "recent_queries": [],
+      "edited": true
+    }
+  },
+  {
+    "id": "mem:1780049548272",
+    "kind": "edit_observation",
+    "content": "Edited during active session",
+    "tags": [
+      "fixed",
+      "all",
+      "readmes",
+      "removed",
+      "non",
+      "existent",
+      "setup",
+      "scripts"
+    ],
+    "files": [
+      "frontend/README.md"
+    ],
+    "file_path": "frontend/README.md",
+    "symbol_id": "",
+    "symbol_hash": "",
+    "created_at": "2026-05-29T10:12:28.272369+00:00",
+    "created_epoch": 1780049548,
+    "updated_at": "2026-05-29T10:12:28.272388+00:00",
     "stale": false,
     "stale_reason": "",
     "observed_queries": [],
@@ -278,38 +278,6 @@
     }
   },
   {
-    "id": "mem:1780053037392",
-    "kind": "decision",
-    "content": "Add loop detection after isNearMediaEnd sleep; skip final frame capture if video looped; remove spurious scheduleNextCapture before finalizeFrameCaptureSession",
-    "tags": [
-      "add",
-      "loop",
-      "detection",
-      "after",
-      "isnearmediaend",
-      "sleep",
-      "skip",
-      "final"
-    ],
-    "files": [
-      "extension/src/content/main.ts::captureFrameTick"
-    ],
-    "file_path": "extension/src/content/main.ts",
-    "symbol_id": "extension/src/content/main.ts::captureFrameTick",
-    "symbol_hash": "",
-    "created_at": "2026-05-29T11:10:37.392988+00:00",
-    "created_epoch": 1780053037,
-    "updated_at": "2026-05-29T11:20:39.217068+00:00",
-    "stale": true,
-    "stale_reason": "symbol removed",
-    "observed_queries": [],
-    "evidence": {
-      "window_sec": 120,
-      "recent_action_kinds": [],
-      "recent_queries": []
-    }
-  },
-  {
     "id": "mem:1780053037395",
     "kind": "edit_observation",
     "content": "Edited during active session",
@@ -340,6 +308,38 @@
       "recent_action_kinds": [],
       "recent_queries": [],
       "edited": true
+    }
+  },
+  {
+    "id": "mem:1780053037392",
+    "kind": "decision",
+    "content": "Add loop detection after isNearMediaEnd sleep; skip final frame capture if video looped; remove spurious scheduleNextCapture before finalizeFrameCaptureSession",
+    "tags": [
+      "add",
+      "loop",
+      "detection",
+      "after",
+      "isnearmediaend",
+      "sleep",
+      "skip",
+      "final"
+    ],
+    "files": [
+      "extension/src/content/main.ts::captureFrameTick"
+    ],
+    "file_path": "extension/src/content/main.ts",
+    "symbol_id": "extension/src/content/main.ts::captureFrameTick",
+    "symbol_hash": "",
+    "created_at": "2026-05-29T11:10:37.392988+00:00",
+    "created_epoch": 1780053037,
+    "updated_at": "2026-05-29T11:20:39.217068+00:00",
+    "stale": true,
+    "stale_reason": "symbol removed",
+    "observed_queries": [],
+    "evidence": {
+      "window_sec": 120,
+      "recent_action_kinds": [],
+      "recent_queries": []
     }
   },
   {
@@ -422,6 +422,315 @@
       "source": "graph_read",
       "anchor_mode": "file",
       "session_epoch": 1780052540
+    }
+  },
+  {
+    "id": "mem:1780053860400",
+    "kind": "query_association",
+    "content": "Queried during: BatchAnalyzer init settings gemini client",
+    "tags": [
+      "batchanalyzer",
+      "init",
+      "settings",
+      "gemini",
+      "client"
+    ],
+    "files": [
+      "agent/src/deepfake_grid_analyzer/analyzer.py"
+    ],
+    "file_path": "agent/src/deepfake_grid_analyzer/analyzer.py",
+    "symbol_id": "",
+    "symbol_hash": "",
+    "created_at": "2026-05-29T11:24:20.400414+00:00",
+    "created_epoch": 1780053860,
+    "updated_at": "2026-05-29T11:24:20.400475+00:00",
+    "stale": false,
+    "stale_reason": "",
+    "observed_queries": [
+      "BatchAnalyzer init settings gemini client"
+    ],
+    "evidence": {
+      "source": "graph_read",
+      "anchor_mode": "file",
+      "session_epoch": 1780052540
+    }
+  },
+  {
+    "id": "mem:1780053997709",
+    "kind": "edit_observation",
+    "content": "Edited during active session",
+    "tags": [
+      "cache",
+      "genai",
+      "client",
+      "per",
+      "batchanalyzer",
+      "audioanalyzer",
+      "instance",
+      "pass"
+    ],
+    "files": [
+      "agent/src/deepfake_grid_analyzer/gemini_client.py"
+    ],
+    "file_path": "agent/src/deepfake_grid_analyzer/gemini_client.py",
+    "symbol_id": "",
+    "symbol_hash": "",
+    "created_at": "2026-05-29T11:26:37.709194+00:00",
+    "created_epoch": 1780053997,
+    "updated_at": "2026-05-29T11:26:37.709209+00:00",
+    "stale": false,
+    "stale_reason": "",
+    "observed_queries": [],
+    "evidence": {
+      "source": "graph_register_edit",
+      "recent_action_kinds": [],
+      "recent_queries": [],
+      "edited": true
+    }
+  },
+  {
+    "id": "mem:1780053997706",
+    "kind": "decision",
+    "content": "Cache genai.Client per BatchAnalyzer/AudioAnalyzer instance; pass as optional param to analyze_grids_with_gemini and analyze_audio_with_gemini to avoid connection setup on every call",
+    "tags": [
+      "cache",
+      "genai",
+      "client",
+      "per",
+      "batchanalyzer",
+      "audioanalyzer",
+      "instance",
+      "pass"
+    ],
+    "files": [
+      "agent/src/deepfake_grid_analyzer/gemini_client.py",
+      "agent/src/deepfake_grid_analyzer/analyzer.py"
+    ],
+    "file_path": "agent/src/deepfake_grid_analyzer/gemini_client.py",
+    "symbol_id": "",
+    "symbol_hash": "",
+    "created_at": "2026-05-29T11:26:37.706699+00:00",
+    "created_epoch": 1780053997,
+    "updated_at": "2026-05-29T11:26:37.706711+00:00",
+    "stale": false,
+    "stale_reason": "",
+    "observed_queries": [],
+    "evidence": {
+      "window_sec": 120,
+      "recent_action_kinds": [],
+      "recent_queries": []
+    }
+  },
+  {
+    "id": "mem:1780053997715",
+    "kind": "edit_observation",
+    "content": "Edited during active session",
+    "tags": [
+      "cache",
+      "genai",
+      "client",
+      "per",
+      "batchanalyzer",
+      "audioanalyzer",
+      "instance",
+      "pass"
+    ],
+    "files": [
+      "agent/src/deepfake_grid_analyzer/analyzer.py"
+    ],
+    "file_path": "agent/src/deepfake_grid_analyzer/analyzer.py",
+    "symbol_id": "",
+    "symbol_hash": "",
+    "created_at": "2026-05-29T11:26:37.715022+00:00",
+    "created_epoch": 1780053997,
+    "updated_at": "2026-05-29T11:26:37.715038+00:00",
+    "stale": false,
+    "stale_reason": "",
+    "observed_queries": [],
+    "evidence": {
+      "source": "graph_register_edit",
+      "recent_action_kinds": [],
+      "recent_queries": [],
+      "edited": true
+    }
+  },
+  {
+    "id": "mem:1780054219380",
+    "kind": "query_association",
+    "content": "Queried during: deepfake red seekbar overlay markers update",
+    "tags": [
+      "deepfake",
+      "red",
+      "seekbar",
+      "overlay",
+      "markers"
+    ],
+    "files": [
+      "extension/src/content/seekbar-markers.ts"
+    ],
+    "file_path": "extension/src/content/seekbar-markers.ts",
+    "symbol_id": "",
+    "symbol_hash": "",
+    "created_at": "2026-05-29T11:30:19.380403+00:00",
+    "created_epoch": 1780054219,
+    "updated_at": "2026-05-29T11:30:19.380427+00:00",
+    "stale": false,
+    "stale_reason": "",
+    "observed_queries": [
+      "deepfake red seekbar overlay markers update"
+    ],
+    "evidence": {
+      "source": "graph_read",
+      "anchor_mode": "file",
+      "session_epoch": 1780052540
+    }
+  },
+  {
+    "id": "mem:1780054286599",
+    "kind": "edit_observation",
+    "content": "Edited after query: seekbar markers deepfake overlay red entire bar",
+    "tags": [
+      "replace",
+      "subtle",
+      "deepfake",
+      "tint",
+      "full",
+      "width",
+      "semi",
+      "transparent",
+      "remove",
+      "specific"
+    ],
+    "files": [
+      "extension/src/content/seekbar-markers.ts"
+    ],
+    "file_path": "extension/src/content/seekbar-markers.ts",
+    "symbol_id": "",
+    "symbol_hash": "",
+    "created_at": "2026-05-29T11:31:26.599458+00:00",
+    "created_epoch": 1780054286,
+    "updated_at": "2026-05-29T11:36:15.260828+00:00",
+    "stale": false,
+    "stale_reason": "",
+    "observed_queries": [
+      "seekbar markers deepfake overlay red entire bar"
+    ],
+    "evidence": {
+      "source": "graph_register_edit",
+      "recent_action_kinds": [
+        "continue_retrieve",
+        "retrieve",
+        "register_edit"
+      ],
+      "recent_queries": [
+        "seekbar markers deepfake overlay red entire bar"
+      ],
+      "edited": true
+    }
+  },
+  {
+    "id": "mem:1780054286596",
+    "kind": "decision",
+    "content": "Replace subtle deepfake tint with full-width semi-transparent red segment (z-index 1); specific markers render on top",
+    "tags": [
+      "replace",
+      "subtle",
+      "deepfake",
+      "tint",
+      "full",
+      "width",
+      "semi",
+      "transparent"
+    ],
+    "files": [
+      "extension/src/content/seekbar-markers.ts"
+    ],
+    "file_path": "extension/src/content/seekbar-markers.ts",
+    "symbol_id": "",
+    "symbol_hash": "",
+    "created_at": "2026-05-29T11:31:26.596660+00:00",
+    "created_epoch": 1780054286,
+    "updated_at": "2026-05-29T11:31:26.596674+00:00",
+    "stale": false,
+    "stale_reason": "",
+    "observed_queries": [
+      "seekbar markers deepfake overlay red entire bar"
+    ],
+    "evidence": {
+      "window_sec": 120,
+      "recent_action_kinds": [
+        "continue_retrieve",
+        "retrieve"
+      ],
+      "recent_queries": [
+        "seekbar markers deepfake overlay red entire bar"
+      ]
+    }
+  },
+  {
+    "id": "mem:1780054387935",
+    "kind": "decision",
+    "content": "Remove specific deepfake segment markers; only full-width red bar shown on deepfake detection; bumped opacity to 0.85",
+    "tags": [
+      "remove",
+      "specific",
+      "deepfake",
+      "segment",
+      "markers",
+      "only",
+      "full",
+      "width"
+    ],
+    "files": [
+      "extension/src/content/seekbar-markers.ts"
+    ],
+    "file_path": "extension/src/content/seekbar-markers.ts",
+    "symbol_id": "",
+    "symbol_hash": "",
+    "created_at": "2026-05-29T11:33:07.935595+00:00",
+    "created_epoch": 1780054387,
+    "updated_at": "2026-05-29T11:33:07.935634+00:00",
+    "stale": false,
+    "stale_reason": "",
+    "observed_queries": [],
+    "evidence": {
+      "window_sec": 120,
+      "recent_action_kinds": [
+        "register_edit"
+      ],
+      "recent_queries": []
+    }
+  },
+  {
+    "id": "mem:1780054575257",
+    "kind": "decision",
+    "content": "Early return after full-width deepfake bar \u2014 no authentic or processing segments rendered when deepfake detected",
+    "tags": [
+      "early",
+      "return",
+      "after",
+      "full",
+      "width",
+      "deepfake",
+      "bar",
+      "authentic"
+    ],
+    "files": [
+      "extension/src/content/seekbar-markers.ts"
+    ],
+    "file_path": "extension/src/content/seekbar-markers.ts",
+    "symbol_id": "",
+    "symbol_hash": "",
+    "created_at": "2026-05-29T11:36:15.257512+00:00",
+    "created_epoch": 1780054575,
+    "updated_at": "2026-05-29T11:36:15.257524+00:00",
+    "stale": false,
+    "stale_reason": "",
+    "observed_queries": [],
+    "evidence": {
+      "window_sec": 120,
+      "recent_action_kinds": [],
+      "recent_queries": []
     }
   }
 ]

@@ -225,6 +225,75 @@
       "meta": {
         "text": "latency batch processing worker polling"
       }
+    },
+    {
+      "id": "query:batchanalyzer init settings gemini client",
+      "type": "query",
+      "meta": {
+        "text": "BatchAnalyzer init settings gemini client"
+      }
+    },
+    {
+      "id": "agent/src/deepfake_grid_analyzer/analyzer.py",
+      "type": "file"
+    },
+    {
+      "id": "action:edit:1780053997",
+      "type": "action",
+      "meta": {
+        "summary": "Cache genai.Client per BatchAnalyzer/AudioAnalyzer instance; pass as optional param to analyze_grids_with_gemini and analyze_audio_with_gemini to avoid connection setup on every call"
+      }
+    },
+    {
+      "id": "query:seekbar markers deepfake overlay red entire bar",
+      "type": "query",
+      "meta": {
+        "text": "seekbar markers deepfake overlay red entire bar"
+      }
+    },
+    {
+      "id": "extension/src/content/seekbar-markers.ts",
+      "type": "file"
+    },
+    {
+      "id": "extension/src/shared/types.ts",
+      "type": "file"
+    },
+    {
+      "id": "backend/src/deepfake_backend/check_first_logic.py",
+      "type": "file"
+    },
+    {
+      "id": "backend/src/deepfake_backend/contracts.py",
+      "type": "file"
+    },
+    {
+      "id": "query:deepfake red seekbar overlay markers",
+      "type": "query",
+      "meta": {
+        "text": "deepfake red seekbar overlay markers update"
+      }
+    },
+    {
+      "id": "action:edit:1780054286",
+      "type": "action",
+      "meta": {
+        "summary": "Replace subtle deepfake tint with full-width semi-transparent red segment (z-index 1); specific markers render on top"
+      }
+    },
+    {
+      "id": "action:edit:1780054387",
+      "type": "action",
+      "meta": {
+        "summary": "Remove specific deepfake segment markers; only full-width red bar shown on deepfake detection; bumped opacity to 0.85"
+      }
+    },
+    {
+      "id": "action:edit:1780054575",
+      "type": "action",
+      "meta": {
+        "summary": "Early return after full-width deepfake bar \u2014 no authentic or processing segments rendered when deepfake detected"
+      }
     }
   ],
   "edges": [
@@ -542,6 +611,84 @@
       "meta": {
         "mode": "full"
       }
+    },
+    {
+      "from": "query:batchanalyzer init settings gemini client",
+      "to": "agent/src/deepfake_grid_analyzer/analyzer.py",
+      "rel": "read",
+      "ts": 1780053860,
+      "meta": {
+        "mode": "full"
+      }
+    },
+    {
+      "from": "action:edit:1780053997",
+      "to": "agent/src/deepfake_grid_analyzer/gemini_client.py",
+      "rel": "edited",
+      "ts": 1780053997
+    },
+    {
+      "from": "action:edit:1780053997",
+      "to": "agent/src/deepfake_grid_analyzer/analyzer.py",
+      "rel": "edited",
+      "ts": 1780053997
+    },
+    {
+      "from": "query:seekbar markers deepfake overlay red entire bar",
+      "to": "extension/src/content/seekbar-markers.ts",
+      "rel": "retrieved",
+      "ts": 1780054215
+    },
+    {
+      "from": "query:seekbar markers deepfake overlay red entire bar",
+      "to": "extension/src/shared/types.ts",
+      "rel": "retrieved",
+      "ts": 1780054215
+    },
+    {
+      "from": "query:seekbar markers deepfake overlay red entire bar",
+      "to": "backend/src/deepfake_backend/check_first_logic.py",
+      "rel": "retrieved",
+      "ts": 1780054215
+    },
+    {
+      "from": "query:seekbar markers deepfake overlay red entire bar",
+      "to": "agent/src/deepfake_grid_analyzer/server.py",
+      "rel": "retrieved",
+      "ts": 1780054215
+    },
+    {
+      "from": "query:seekbar markers deepfake overlay red entire bar",
+      "to": "backend/src/deepfake_backend/contracts.py",
+      "rel": "retrieved",
+      "ts": 1780054215
+    },
+    {
+      "from": "query:deepfake red seekbar overlay markers",
+      "to": "extension/src/content/seekbar-markers.ts",
+      "rel": "read",
+      "ts": 1780054219,
+      "meta": {
+        "mode": "full"
+      }
+    },
+    {
+      "from": "action:edit:1780054286",
+      "to": "extension/src/content/seekbar-markers.ts",
+      "rel": "edited",
+      "ts": 1780054286
+    },
+    {
+      "from": "action:edit:1780054387",
+      "to": "extension/src/content/seekbar-markers.ts",
+      "rel": "edited",
+      "ts": 1780054387
+    },
+    {
+      "from": "action:edit:1780054575",
+      "to": "extension/src/content/seekbar-markers.ts",
+      "rel": "edited",
+      "ts": 1780054575
     }
   ],
   "files": {
@@ -659,8 +806,9 @@
       "cached_content": "from __future__ import annotations\n\nfrom pathlib import Path\nimport re\n\nfrom google import genai\nfrom google.genai import types\nfrom tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential\n\nfrom .config import Settings\nfrom .gemini_prompt import DEEPFAKE_PROMPT\nfrom .gri",
       "cached_chars": 11560,
       "cached_tokens_est": 2890,
-      "last_action": "read",
-      "last_ts": 1780053645
+      "last_action": "edited",
+      "last_ts": "2026-05-29T11:26:37.706134+00:00",
+      "edited_count": 1
     },
     "agent/src/deepfake_grid_analyzer/server.py": {
       "query_terms": [
@@ -675,6 +823,36 @@
       "cached_tokens_est": 1635,
       "last_action": "read",
       "last_ts": 1780053646
+    },
+    "agent/src/deepfake_grid_analyzer/analyzer.py": {
+      "query_terms": [
+        "batchanalyzer",
+        "init",
+        "settings",
+        "gemini",
+        "client"
+      ],
+      "cached_content": "from __future__ import annotations\n\nimport base64\nimport mimetypes\nfrom pathlib import Path\nfrom typing import Callable, ContextManager\n\nfrom .config import Settings, get_settings\nfrom .contracts import (\n    AudioAnalysisRequest,\n    AudioAnalysisResponse,\n    BatchAnalysisRequest,\n    BatchAnalysi",
+      "cached_chars": 3865,
+      "cached_tokens_est": 966,
+      "last_action": "edited",
+      "last_ts": "2026-05-29T11:26:37.706164+00:00",
+      "edited_count": 1
+    },
+    "extension/src/content/seekbar-markers.ts": {
+      "query_terms": [
+        "deepfake",
+        "red",
+        "seekbar",
+        "overlay",
+        "markers"
+      ],
+      "cached_content": "import type { FrameMarker, FrameMarkerKind } from '../shared/types';\n\nconst OVERLAY_ID = 'veri-real-seekbar-overlay';\nconst STYLE_ID = 'veri-real-seekbar-style';\n\n/** Merge markers into one bar when gaps are at most this (seconds); ties ~1 Hz runs and 4 fps bursts into continuous segments. */\nconst ",
+      "cached_chars": 13872,
+      "cached_tokens_est": 3468,
+      "last_action": "edited",
+      "last_ts": "2026-05-29T11:36:15.256748+00:00",
+      "edited_count": 3
     }
   },
   "actions": [
@@ -801,6 +979,50 @@
         "kind": "continue_retrieve",
         "query": "agent reply latency speed Gemini batch processing time"
       }
+    },
+    {
+      "ts": 1780053997,
+      "kind": "register_edit",
+      "payload": {
+        "kind": "register_edit"
+      }
+    },
+    {
+      "ts": 1780054215,
+      "kind": "retrieve",
+      "payload": {
+        "kind": "retrieve",
+        "query": "seekbar markers deepfake overlay red entire bar"
+      }
+    },
+    {
+      "ts": 1780054215,
+      "kind": "continue_retrieve",
+      "payload": {
+        "kind": "continue_retrieve",
+        "query": "seekbar markers deepfake overlay red entire bar"
+      }
+    },
+    {
+      "ts": 1780054286,
+      "kind": "register_edit",
+      "payload": {
+        "kind": "register_edit"
+      }
+    },
+    {
+      "ts": 1780054387,
+      "kind": "register_edit",
+      "payload": {
+        "kind": "register_edit"
+      }
+    },
+    {
+      "ts": 1780054575,
+      "kind": "register_edit",
+      "payload": {
+        "kind": "register_edit"
+      }
     }
   ],
   "decisions": [
@@ -835,6 +1057,39 @@
       "summary": "Add loop detection after isNearMediaEnd sleep; skip final frame capture if video looped; remove spurious scheduleNextCapture before finalizeFrameCaptureSession",
       "files": [
         "extension/src/content/main.ts::captureFrameTick"
+      ],
+      "scope": "file"
+    },
+    {
+      "ts": 1780053997,
+      "summary": "Cache genai.Client per BatchAnalyzer/AudioAnalyzer instance; pass as optional param to analyze_grids_with_gemini and analyze_audio_with_gemini to avoid connection setup on every call",
+      "files": [
+        "agent/src/deepfake_grid_analyzer/gemini_client.py",
+        "agent/src/deepfake_grid_analyzer/analyzer.py"
+      ],
+      "scope": "global"
+    },
+    {
+      "ts": 1780054286,
+      "summary": "Replace subtle deepfake tint with full-width semi-transparent red segment (z-index 1); specific markers render on top",
+      "files": [
+        "extension/src/content/seekbar-markers.ts"
+      ],
+      "scope": "file"
+    },
+    {
+      "ts": 1780054387,
+      "summary": "Remove specific deepfake segment markers; only full-width red bar shown on deepfake detection; bumped opacity to 0.85",
+      "files": [
+        "extension/src/content/seekbar-markers.ts"
+      ],
+      "scope": "file"
+    },
+    {
+      "ts": 1780054575,
+      "summary": "Early return after full-width deepfake bar \u2014 no authentic or processing segments rendered when deepfake detected",
+      "files": [
+        "extension/src/content/seekbar-markers.ts"
       ],
       "scope": "file"
     }
