@@ -128,16 +128,12 @@ function injectSeekbarStyles(): void {
       transform: scaleY(1) translateY(0);
     }
 
-    #veri-real-seekbar-overlay.veri-real-seekbar-overlay--tint::before {
-      content: '';
-      position: absolute;
-      left: 0;
-      right: 0;
-      top: 0;
-      bottom: 0;
-      background: rgba(200, 24, 90, 0.14);
-      pointer-events: none;
+    .veri-real-seekbar-segment--deepfake-full {
+      background: linear-gradient(180deg, #d81b60 0%, #c2185b 55%, #ad1457 100%);
+      opacity: 0.85;
       z-index: 1;
+      border: none;
+      border-radius: 0;
     }
 
     .veri-real-seekbar-segment {
@@ -440,7 +436,6 @@ export function updateSeekbarOverlay(
   const overlayRoot = ul;
 
   const hasDeepfake = markers.some((m) => m.kind === 'deepfake');
-  overlayRoot.classList.toggle('veri-real-seekbar-overlay--tint', hasDeepfake);
 
   overlayRoot.replaceChildren();
 
@@ -455,6 +450,14 @@ export function updateSeekbarOverlay(
     li.style.width = `${widthPct}%`;
     overlayRoot.appendChild(li);
   };
+
+  if (hasDeepfake) {
+    appendSegmentLi(
+      { kind: 'deepfake', start_seconds: 0, end_seconds: duration },
+      'veri-real-seekbar-segment veri-real-seekbar-segment--deepfake-full'
+    );
+    return;
+  }
 
   for (const seg of segments) {
     if (seg.kind !== 'authentic') {
@@ -478,10 +481,4 @@ export function updateSeekbarOverlay(
     }
   }
 
-  for (const seg of segments) {
-    if (seg.kind !== 'deepfake') {
-      continue;
-    }
-    appendSegmentLi(seg, 'veri-real-seekbar-segment veri-real-seekbar-segment--deepfake');
-  }
 }
