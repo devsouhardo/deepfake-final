@@ -2198,6 +2198,7 @@ async function captureFrameTick(session: FrameCaptureSession, tickStart = perfor
       }
 
       const remainingMs = getRemainingDurationMs(media);
+      const timeBeforeSleep = media.currentTime;
       if (remainingMs !== null && remainingMs > 0) {
         await sleep(remainingMs);
       }
@@ -2211,32 +2212,32 @@ async function captureFrameTick(session: FrameCaptureSession, tickStart = perfor
         return;
       }
 
-      const finalCaptured = captureVideoFrameDataUrl(media);
-      if (finalCaptured) {
-        const finalFrame: CapturedFrame = {
-          sequence_id: ++session.sequence,
-          timestamp_seconds: Number(media.currentTime.toFixed(3)),
-          captured_at: new Date().toISOString(),
-          mime_type: finalCaptured.mimeType,
-          size_bytes: finalCaptured.sizeBytes,
-          data_url: finalCaptured.dataUrl
-        };
+      // Skip final-frame capture if the video looped during the sleep (currentTime reset to ~0).
+      const didLoop = media.currentTime < timeBeforeSleep - 1;
+      if (!didLoop) {
+        const finalCaptured = captureVideoFrameDataUrl(media);
+        if (finalCaptured) {
+          const finalFrame: CapturedFrame = {
+            sequence_id: ++session.sequence,
+            timestamp_seconds: Number(media.currentTime.toFixed(3)),
+            captured_at: new Date().toISOString(),
+            mime_type: finalCaptured.mimeType,
+            size_bytes: finalCaptured.sizeBytes,
+            data_url: finalCaptured.dataUrl
+          };
 
-        session.capturedFrames.push(finalFrame);
-        session.pendingFrames.push(finalFrame);
+          session.capturedFrames.push(finalFrame);
+          session.pendingFrames.push(finalFrame);
 
-        console.log('[VERI-Real] Captured final frame near video end:', {
-          video_id: session.metadata.video_id,
-          sequence_id: finalFrame.sequence_id,
-          timestamp: finalFrame.timestamp_seconds,
-          size_bytes: finalFrame.size_bytes
-        });
+          console.log('[VERI-Real] Captured final frame near video end:', {
+            video_id: session.metadata.video_id,
+            sequence_id: finalFrame.sequence_id,
+            timestamp: finalFrame.timestamp_seconds,
+            size_bytes: finalFrame.size_bytes
+          });
 
-        if (!session.stopped && activeFrameCaptureSession === session) {
-          scheduleNextCapture(session, nextTickDelay());
+          await flushCapturedFrames(session);
         }
-
-        await flushCapturedFrames(session);
       }
 
       if (!session.sendAuthorized) {

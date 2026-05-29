@@ -244,5 +244,184 @@
         "verify CLAUDE.md accuracy against actual code"
       ]
     }
+  },
+  {
+    "id": "mem:1780052720509",
+    "kind": "query_association",
+    "content": "Queried during: video end loop restart frame capture",
+    "tags": [
+      "video",
+      "end",
+      "loop",
+      "restart",
+      "frame",
+      "capture"
+    ],
+    "files": [
+      "extension/src/content/main.ts::FrameCaptureSession"
+    ],
+    "file_path": "extension/src/content/main.ts",
+    "symbol_id": "extension/src/content/main.ts::FrameCaptureSession",
+    "symbol_hash": "d5135327",
+    "created_at": "2026-05-29T11:05:20.509844+00:00",
+    "created_epoch": 1780052720,
+    "updated_at": "2026-05-29T11:05:20.509864+00:00",
+    "stale": false,
+    "stale_reason": "",
+    "observed_queries": [
+      "video end loop restart frame capture"
+    ],
+    "evidence": {
+      "source": "graph_read",
+      "anchor_mode": "symbol",
+      "session_epoch": 1780052540
+    }
+  },
+  {
+    "id": "mem:1780053037392",
+    "kind": "decision",
+    "content": "Add loop detection after isNearMediaEnd sleep; skip final frame capture if video looped; remove spurious scheduleNextCapture before finalizeFrameCaptureSession",
+    "tags": [
+      "add",
+      "loop",
+      "detection",
+      "after",
+      "isnearmediaend",
+      "sleep",
+      "skip",
+      "final"
+    ],
+    "files": [
+      "extension/src/content/main.ts::captureFrameTick"
+    ],
+    "file_path": "extension/src/content/main.ts",
+    "symbol_id": "extension/src/content/main.ts::captureFrameTick",
+    "symbol_hash": "",
+    "created_at": "2026-05-29T11:10:37.392988+00:00",
+    "created_epoch": 1780053037,
+    "updated_at": "2026-05-29T11:20:39.217068+00:00",
+    "stale": true,
+    "stale_reason": "symbol removed",
+    "observed_queries": [],
+    "evidence": {
+      "window_sec": 120,
+      "recent_action_kinds": [],
+      "recent_queries": []
+    }
+  },
+  {
+    "id": "mem:1780053037395",
+    "kind": "edit_observation",
+    "content": "Edited during active session",
+    "tags": [
+      "add",
+      "loop",
+      "detection",
+      "after",
+      "isnearmediaend",
+      "sleep",
+      "skip",
+      "final"
+    ],
+    "files": [
+      "extension/src/content/main.ts::captureFrameTick"
+    ],
+    "file_path": "extension/src/content/main.ts",
+    "symbol_id": "extension/src/content/main.ts::captureFrameTick",
+    "symbol_hash": "",
+    "created_at": "2026-05-29T11:10:37.395715+00:00",
+    "created_epoch": 1780053037,
+    "updated_at": "2026-05-29T11:20:39.217029+00:00",
+    "stale": true,
+    "stale_reason": "symbol removed",
+    "observed_queries": [],
+    "evidence": {
+      "source": "graph_register_edit",
+      "recent_action_kinds": [],
+      "recent_queries": [],
+      "edited": true
+    }
+  },
+  {
+    "id": "mem:1780053639218",
+    "kind": "stale_marker",
+    "content": "Marked stale because symbol removed",
+    "tags": [],
+    "files": [
+      "extension/src/content/main.ts::captureFrameTick"
+    ],
+    "file_path": "extension/src/content/main.ts",
+    "symbol_id": "extension/src/content/main.ts::captureFrameTick",
+    "symbol_hash": "",
+    "created_at": "2026-05-29T11:20:39.217051+00:00",
+    "created_epoch": 1780053639,
+    "updated_at": "2026-05-29T11:20:39.217081+00:00",
+    "stale": true,
+    "stale_reason": "symbol removed",
+    "observed_queries": [],
+    "evidence": {
+      "source_kind": "decision"
+    }
+  },
+  {
+    "id": "mem:1780053645195",
+    "kind": "query_association",
+    "content": "Queried during: latency retry timeout model",
+    "tags": [
+      "latency",
+      "retry",
+      "timeout",
+      "model"
+    ],
+    "files": [
+      "agent/src/deepfake_grid_analyzer/gemini_client.py"
+    ],
+    "file_path": "agent/src/deepfake_grid_analyzer/gemini_client.py",
+    "symbol_id": "",
+    "symbol_hash": "",
+    "created_at": "2026-05-29T11:20:45.194890+00:00",
+    "created_epoch": 1780053645,
+    "updated_at": "2026-05-29T11:20:45.194923+00:00",
+    "stale": false,
+    "stale_reason": "",
+    "observed_queries": [
+      "latency retry timeout model"
+    ],
+    "evidence": {
+      "source": "graph_read",
+      "anchor_mode": "file",
+      "session_epoch": 1780052540
+    }
+  },
+  {
+    "id": "mem:1780053646094",
+    "kind": "query_association",
+    "content": "Queried during: latency batch processing worker polling",
+    "tags": [
+      "latency",
+      "batch",
+      "processing",
+      "worker",
+      "polling"
+    ],
+    "files": [
+      "agent/src/deepfake_grid_analyzer/server.py"
+    ],
+    "file_path": "agent/src/deepfake_grid_analyzer/server.py",
+    "symbol_id": "",
+    "symbol_hash": "",
+    "created_at": "2026-05-29T11:20:46.094886+00:00",
+    "created_epoch": 1780053646,
+    "updated_at": "2026-05-29T11:20:46.094921+00:00",
+    "stale": false,
+    "stale_reason": "",
+    "observed_queries": [
+      "latency batch processing worker polling"
+    ],
+    "evidence": {
+      "source": "graph_read",
+      "anchor_mode": "file",
+      "session_epoch": 1780052540
+    }
   }
 ]

@@ -139,6 +139,92 @@
     {
       "id": "extension/src/background/service-worker.ts",
       "type": "file"
+    },
+    {
+      "id": "query:video end loop frame capture restart batches extension",
+      "type": "query",
+      "meta": {
+        "text": "video end loop frame capture restart batches extension"
+      }
+    },
+    {
+      "id": "extension/src/content/main.ts::FrameCaptureSession",
+      "type": "file"
+    },
+    {
+      "id": "extension/src/shared/types.ts::CapturedFrame",
+      "type": "file"
+    },
+    {
+      "id": "frontend/src/lib/extension-handoff.ts",
+      "type": "file"
+    },
+    {
+      "id": "backend/src/deepfake_backend/redis_store.py",
+      "type": "file"
+    },
+    {
+      "id": "backend/src/deepfake_backend/storage.py",
+      "type": "file"
+    },
+    {
+      "id": "query:video end loop restart frame capture",
+      "type": "query",
+      "meta": {
+        "text": "video end loop restart frame capture"
+      }
+    },
+    {
+      "id": "action:edit:1780053037",
+      "type": "action",
+      "meta": {
+        "summary": "Add loop detection after isNearMediaEnd sleep; skip final frame capture if video looped; remove spurious scheduleNextCapture before finalizeFrameCaptureSession"
+      }
+    },
+    {
+      "id": "extension/src/content/main.ts::captureFrameTick",
+      "type": "file"
+    },
+    {
+      "id": "query:agent reply latency speed gemini batch processing time",
+      "type": "query",
+      "meta": {
+        "text": "agent reply latency speed Gemini batch processing time"
+      }
+    },
+    {
+      "id": "agent/src/deepfake_grid_analyzer/server.py",
+      "type": "file"
+    },
+    {
+      "id": "agent/src/deepfake_grid_analyzer/gemini_client.py",
+      "type": "file"
+    },
+    {
+      "id": "backend/src/deepfake_backend/check_first_logic.py::batch_time_range_from_manifest",
+      "type": "file"
+    },
+    {
+      "id": "extension/src/background/service-worker.ts::AgentBatchAnalysisResponse",
+      "type": "file"
+    },
+    {
+      "id": "extension/src/content/analysis-status-pill.ts::formatAgentBatchPillFact",
+      "type": "file"
+    },
+    {
+      "id": "query:latency retry timeout model",
+      "type": "query",
+      "meta": {
+        "text": "latency retry timeout model"
+      }
+    },
+    {
+      "id": "query:latency batch processing worker polling",
+      "type": "query",
+      "meta": {
+        "text": "latency batch processing worker polling"
+      }
     }
   ],
   "edges": [
@@ -363,6 +449,99 @@
       "meta": {
         "mode": "head"
       }
+    },
+    {
+      "from": "query:video end loop frame capture restart batches extension",
+      "to": "extension/src/content/main.ts::FrameCaptureSession",
+      "rel": "retrieved",
+      "ts": 1780052711
+    },
+    {
+      "from": "query:video end loop frame capture restart batches extension",
+      "to": "extension/src/shared/types.ts::CapturedFrame",
+      "rel": "retrieved",
+      "ts": 1780052711
+    },
+    {
+      "from": "query:video end loop frame capture restart batches extension",
+      "to": "frontend/src/lib/extension-handoff.ts",
+      "rel": "retrieved",
+      "ts": 1780052711
+    },
+    {
+      "from": "query:video end loop frame capture restart batches extension",
+      "to": "backend/src/deepfake_backend/redis_store.py",
+      "rel": "retrieved",
+      "ts": 1780052711
+    },
+    {
+      "from": "query:video end loop frame capture restart batches extension",
+      "to": "backend/src/deepfake_backend/storage.py",
+      "rel": "retrieved",
+      "ts": 1780052711
+    },
+    {
+      "from": "query:video end loop restart frame capture",
+      "to": "extension/src/content/main.ts::FrameCaptureSession",
+      "rel": "read",
+      "ts": 1780052720,
+      "meta": {
+        "mode": "symbol_excerpt"
+      }
+    },
+    {
+      "from": "action:edit:1780053037",
+      "to": "extension/src/content/main.ts::captureFrameTick",
+      "rel": "edited",
+      "ts": 1780053037
+    },
+    {
+      "from": "query:agent reply latency speed gemini batch processing time",
+      "to": "agent/src/deepfake_grid_analyzer/server.py",
+      "rel": "retrieved",
+      "ts": 1780053639
+    },
+    {
+      "from": "query:agent reply latency speed gemini batch processing time",
+      "to": "agent/src/deepfake_grid_analyzer/gemini_client.py",
+      "rel": "retrieved",
+      "ts": 1780053639
+    },
+    {
+      "from": "query:agent reply latency speed gemini batch processing time",
+      "to": "backend/src/deepfake_backend/check_first_logic.py::batch_time_range_from_manifest",
+      "rel": "retrieved",
+      "ts": 1780053639
+    },
+    {
+      "from": "query:agent reply latency speed gemini batch processing time",
+      "to": "extension/src/background/service-worker.ts::AgentBatchAnalysisResponse",
+      "rel": "retrieved",
+      "ts": 1780053639
+    },
+    {
+      "from": "query:agent reply latency speed gemini batch processing time",
+      "to": "extension/src/content/analysis-status-pill.ts::formatAgentBatchPillFact",
+      "rel": "retrieved",
+      "ts": 1780053639
+    },
+    {
+      "from": "query:latency retry timeout model",
+      "to": "agent/src/deepfake_grid_analyzer/gemini_client.py",
+      "rel": "read",
+      "ts": 1780053645,
+      "meta": {
+        "mode": "full"
+      }
+    },
+    {
+      "from": "query:latency batch processing worker polling",
+      "to": "agent/src/deepfake_grid_analyzer/server.py",
+      "rel": "read",
+      "ts": 1780053646,
+      "meta": {
+        "mode": "full"
+      }
     }
   ],
   "files": {
@@ -449,6 +628,53 @@
       "cached_tokens_est": 5000,
       "last_action": "read",
       "last_ts": 1780050200
+    },
+    "extension/src/content/main.ts::FrameCaptureSession": {
+      "query_terms": [
+        "video",
+        "end",
+        "loop",
+        "restart",
+        "frame",
+        "capture"
+      ],
+      "cached_content": "type FrameCaptureSession = {\n  scanId: string;\n  sessionKey: string;\n  contentIdentity: string;\n  media: HTMLVideoElement;\n  metadata: VideoMetadataPayload;\n  startedAtMs: number;\n  sequence: number;\n  batchIndex: number;\n  capturedFrames: CapturedFrame[];\n  pendingFrames: CapturedFrame[];\n  capture",
+      "cached_chars": 453,
+      "cached_tokens_est": 113,
+      "last_action": "read",
+      "last_ts": 1780052720
+    },
+    "extension/src/content/main.ts::captureFrameTick": {
+      "last_action": "edited",
+      "last_ts": "2026-05-29T11:10:37.392139+00:00",
+      "edited_count": 1
+    },
+    "agent/src/deepfake_grid_analyzer/gemini_client.py": {
+      "query_terms": [
+        "latency",
+        "retry",
+        "timeout",
+        "model"
+      ],
+      "cached_content": "from __future__ import annotations\n\nfrom pathlib import Path\nimport re\n\nfrom google import genai\nfrom google.genai import types\nfrom tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential\n\nfrom .config import Settings\nfrom .gemini_prompt import DEEPFAKE_PROMPT\nfrom .gri",
+      "cached_chars": 11560,
+      "cached_tokens_est": 2890,
+      "last_action": "read",
+      "last_ts": 1780053645
+    },
+    "agent/src/deepfake_grid_analyzer/server.py": {
+      "query_terms": [
+        "latency",
+        "batch",
+        "processing",
+        "worker",
+        "polling"
+      ],
+      "cached_content": "from __future__ import annotations\n\nimport json\nfrom email import policy\nfrom email.parser import BytesParser\nfrom http import HTTPStatus\nfrom http.server import BaseHTTPRequestHandler, ThreadingHTTPServer\nfrom typing import ClassVar\n\nfrom .analyzer import AudioAnalyzer, BatchAnalyzer\nfrom .contract",
+      "cached_chars": 6540,
+      "cached_tokens_est": 1635,
+      "last_action": "read",
+      "last_ts": 1780053646
     }
   },
   "actions": [
@@ -536,6 +762,45 @@
         "kind": "continue_retrieve",
         "query": "extension clicks analysis button redirects to account trial check gate error"
       }
+    },
+    {
+      "ts": 1780052711,
+      "kind": "retrieve",
+      "payload": {
+        "kind": "retrieve",
+        "query": "video end loop frame capture restart batches extension"
+      }
+    },
+    {
+      "ts": 1780052711,
+      "kind": "continue_retrieve",
+      "payload": {
+        "kind": "continue_retrieve",
+        "query": "video end loop frame capture restart batches extension"
+      }
+    },
+    {
+      "ts": 1780053037,
+      "kind": "register_edit",
+      "payload": {
+        "kind": "register_edit"
+      }
+    },
+    {
+      "ts": 1780053639,
+      "kind": "retrieve",
+      "payload": {
+        "kind": "retrieve",
+        "query": "agent reply latency speed Gemini batch processing time"
+      }
+    },
+    {
+      "ts": 1780053639,
+      "kind": "continue_retrieve",
+      "payload": {
+        "kind": "continue_retrieve",
+        "query": "agent reply latency speed Gemini batch processing time"
+      }
     }
   ],
   "decisions": [
@@ -562,6 +827,14 @@
       "summary": "Added missing NEXT_PUBLIC_EXTENSION_ID (required for extension session handoff) and optional NEXT_PUBLIC_EXTENSION_STORE_URL and NEXT_PUBLIC_ANALYSIS_API_URL to frontend env vars",
       "files": [
         "CLAUDE.md"
+      ],
+      "scope": "file"
+    },
+    {
+      "ts": 1780053037,
+      "summary": "Add loop detection after isNearMediaEnd sleep; skip final frame capture if video looped; remove spurious scheduleNextCapture before finalizeFrameCaptureSession",
+      "files": [
+        "extension/src/content/main.ts::captureFrameTick"
       ],
       "scope": "file"
     }

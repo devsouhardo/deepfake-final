@@ -1,222 +1,214 @@
 {
   "entries": {
-    "extension clicks analysis button redirects account trial check|tf=5|te=12": {
-      "created_epoch": 1780050174,
+    "agent reply latency speed gemini batch processing time|tf=5|te=12": {
+      "created_epoch": 1780053639,
       "files": [
-        "backend/src/deepfake_backend/account_gates.py",
-        "frontend/src/app/account/page.tsx",
-        "backend/tests/test_stripe_checkout.py",
-        "extension/src/shared/types.ts::CheckStartGateCode",
-        "backend/tests/test_check_start.py"
+        "agent/src/deepfake_grid_analyzer/server.py",
+        "agent/src/deepfake_grid_analyzer/gemini_client.py",
+        "backend/src/deepfake_backend/check_first_logic.py::batch_time_range_from_manifest",
+        "extension/src/background/service-worker.ts::AgentBatchAnalysisResponse",
+        "extension/src/content/analysis-status-pill.ts::formatAgentBatchPillFact"
       ],
       "mtimes_ns": {
-        "backend/src/deepfake_backend/account_gates.py": 1780041308854861606,
-        "frontend/src/app/account/page.tsx": 1780041308876364347,
-        "backend/tests/test_stripe_checkout.py": 1780041308862362968,
-        "extension/src/shared/types.ts::CheckStartGateCode": 1780041308870088935,
-        "backend/tests/test_check_start.py": 1780041308861991530
+        "agent/src/deepfake_grid_analyzer/server.py": 1778908359975792761,
+        "agent/src/deepfake_grid_analyzer/gemini_client.py": 1780041308850611426,
+        "backend/src/deepfake_backend/check_first_logic.py::batch_time_range_from_manifest": 1780041308855867048,
+        "extension/src/background/service-worker.ts::AgentBatchAnalysisResponse": 1780041308867317092,
+        "extension/src/content/analysis-status-pill.ts::formatAgentBatchPillFact": 1778575924441671679
       },
       "result": {
         "ok": true,
-        "query": "extension clicks analysis button redirects to account trial check gate error",
+        "query": "agent reply latency speed Gemini batch processing time",
         "graph_files": [
           {
-            "id": "backend/src/deepfake_backend/account_gates.py",
+            "id": "agent/src/deepfake_grid_analyzer/server.py",
             "kind": "file",
-            "path": "backend/src/deepfake_backend/account_gates.py",
+            "path": "agent/src/deepfake_grid_analyzer/server.py",
             "ext": ".py",
-            "size": 2717,
+            "size": 6540,
             "keywords": [
-              "gateerror",
-              "gate",
+              "deepfakeagenthttpserver",
+              "deepfake",
+              "agent",
+              "http",
+              "server",
+              "deepfakeagentrequesthandler",
+              "request",
+              "handler",
+              "run_server",
+              "run",
+              "parse_multipart_batch_request",
+              "parse",
+              "multipart",
+              "batch"
+            ],
+            "summary": "from __future__ import annotations. Contains 4 functions/classes: DeepfakeAgentHTTPServer, DeepfakeAgentRequestHandler, run_server, parse_multipart_batch_request.",
+            "file_hash": "a395c8d7",
+            "_score": 22,
+            "_role": "code",
+            "_intent": "general"
+          },
+          {
+            "id": "agent/src/deepfake_grid_analyzer/gemini_client.py",
+            "kind": "file",
+            "path": "agent/src/deepfake_grid_analyzer/gemini_client.py",
+            "ext": ".py",
+            "size": 11560,
+            "keywords": [
+              "geminianalysiserror",
+              "gemini",
+              "analysis",
               "error",
-              "assert_account_gates",
-              "assert",
-              "account",
-              "gates",
-              "evaluate_account_gates",
-              "evaluate"
+              "geminiresponseformaterror",
+              "response",
+              "format",
+              "analyze_grids_with_gemini",
+              "analyze",
+              "grids",
+              "with",
+              "analyze_audio_with_gemini",
+              "audio"
             ],
-            "summary": "from __future__ import annotations. Contains 3 functions/classes: GateError, assert_account_gates, evaluate_account_gates.",
-            "file_hash": "f818a505",
-            "_score": 29,
+            "summary": "from __future__ import annotations. Contains 4 functions/classes: GeminiAnalysisError, GeminiResponseFormatError, analyze_grids_with_gemini, analyze_audio_with_gemini.",
+            "file_hash": "e4e8c092",
+            "_score": 20,
             "_role": "code",
-            "_intent": "debug"
+            "_intent": "general"
           },
           {
-            "id": "frontend/src/app/account/page.tsx",
-            "kind": "file",
-            "path": "frontend/src/app/account/page.tsx",
-            "ext": ".tsx",
-            "size": 8490,
-            "keywords": [
-              "accountpage",
-              "account",
-              "page"
-            ],
-            "summary": "\"use client\";. Contains 5 functions/classes: billingActionFor, primaryCtaLabel, formatTrialEnd, AccountPage, ....",
-            "file_hash": "c6b8a438",
-            "_score": 27,
-            "_role": "code",
-            "_intent": "debug"
-          },
-          {
-            "id": "backend/tests/test_stripe_checkout.py",
-            "kind": "file",
-            "path": "backend/tests/test_stripe_checkout.py",
-            "ext": ".py",
-            "size": 5464,
-            "keywords": [
-              "fakeaccountsstore",
-              "fake",
-              "accounts",
-              "store",
-              "fakejobstore",
-              "job",
-              "checkout_client",
-              "checkout",
-              "client",
-              "test_checkout_session_returns_stripe_url",
-              "test",
-              "session",
-              "returns",
-              "stripe",
-              "url",
-              "test_checkout_session_missing_price_id",
-              "missing",
-              "price",
-              "portal_client",
-              "portal",
-              "test_portal_session_returns_stripe_url",
-              "test_portal_session_missing_customer",
-              "customer"
-            ],
-            "summary": "from __future__ import annotations. Contains 5 functions/classes: FakeAccountsStore, FakeJobStore, checkout_client, test_checkout_session_returns_stripe_url, ....",
-            "file_hash": "a197aff2",
-            "_score": 26,
-            "_role": "test",
-            "_intent": "debug"
-          },
-          {
-            "id": "extension/src/shared/types.ts::CheckStartGateCode",
+            "id": "backend/src/deepfake_backend/check_first_logic.py::batch_time_range_from_manifest",
             "kind": "symbol",
-            "path": "extension/src/shared/types.ts",
-            "ext": ".ts",
-            "size": 16,
+            "path": "backend/src/deepfake_backend/check_first_logic.py",
+            "ext": ".py",
+            "size": 7,
             "keywords": [
-              "checkstartgatecode",
-              "check",
-              "start",
-              "gate",
-              "code"
+              "batch_time_range_from_manifest",
+              "batch",
+              "time",
+              "range",
+              "from",
+              "manifest"
             ],
-            "symbol_type": "model",
-            "name": "CheckStartGateCode",
-            "line_start": 124,
-            "line_end": 139,
-            "body_hash": "7f809465",
+            "symbol_type": "use_case",
+            "name": "batch_time_range_from_manifest",
+            "line_start": 54,
+            "line_end": 60,
+            "body_hash": "37124963",
             "confidence": "high",
             "exported": true,
-            "_score": 24,
+            "_score": 20,
             "_role": "code",
-            "_intent": "debug"
+            "_intent": "general"
           },
           {
-            "id": "backend/tests/test_check_start.py",
-            "kind": "file",
-            "path": "backend/tests/test_check_start.py",
-            "ext": ".py",
-            "size": 5074,
+            "id": "extension/src/background/service-worker.ts::AgentBatchAnalysisResponse",
+            "kind": "symbol",
+            "path": "extension/src/background/service-worker.ts",
+            "ext": ".ts",
+            "size": 11,
             "keywords": [
-              "fakejobstore",
-              "fake",
-              "job",
-              "store",
-              "fakeaccountsstore",
-              "accounts",
-              "fakesessionsstore",
-              "sessions",
-              "fakecheckfirststore",
-              "check",
-              "first",
-              "client",
-              "test_check_start_partial",
-              "test",
-              "start",
-              "partial",
-              "test_check_start_deepfake_shortcut",
-              "deepfake",
-              "shortcut",
-              "test_check_start_requires_auth",
-              "requires",
-              "auth"
+              "agentbatchanalysisresponse",
+              "agent",
+              "batch",
+              "analysis",
+              "response"
             ],
-            "summary": "from __future__ import annotations. Contains 5 functions/classes: FakeJobStore, FakeAccountsStore, FakeSessionsStore, FakeCheckFirstStore, ....",
-            "file_hash": "11403ab8",
-            "_score": 23,
-            "_role": "test",
-            "_intent": "debug"
+            "symbol_type": "model",
+            "name": "AgentBatchAnalysisResponse",
+            "line_start": 40,
+            "line_end": 50,
+            "body_hash": "a8c21a0e",
+            "confidence": "high",
+            "exported": false,
+            "_score": 20,
+            "_role": "code",
+            "_intent": "general"
+          },
+          {
+            "id": "extension/src/content/analysis-status-pill.ts::formatAgentBatchPillFact",
+            "kind": "symbol",
+            "path": "extension/src/content/analysis-status-pill.ts",
+            "ext": ".ts",
+            "size": 17,
+            "keywords": [
+              "formatagentbatchpillfact",
+              "format",
+              "agent",
+              "batch",
+              "pill",
+              "fact"
+            ],
+            "symbol_type": "use_case",
+            "name": "formatAgentBatchPillFact",
+            "line_start": 365,
+            "line_end": 381,
+            "body_hash": "b317fb03",
+            "confidence": "high",
+            "exported": true,
+            "_score": 20,
+            "_role": "code",
+            "_intent": "general"
           }
         ],
         "graph_edges": [
           {
-            "from": "backend/src/deepfake_backend/account_gates.py",
-            "to": "backend/src/deepfake_backend/account_gates.py::GateError",
-            "rel": "contains"
-          },
-          {
-            "from": "extension/src/shared/types.ts",
-            "to": "extension/src/shared/types.ts::CheckStartGateCode",
-            "rel": "contains"
-          },
-          {
-            "from": "backend/src/deepfake_backend/account_gates.py",
+            "from": "agent/src/deepfake_grid_analyzer/gemini_client.py",
             "to": ".config",
             "rel": "imports"
           },
           {
-            "from": "backend/src/deepfake_backend/account_gates.py",
+            "from": "agent/src/deepfake_grid_analyzer/gemini_client.py",
+            "to": ".gemini_prompt",
+            "rel": "imports"
+          },
+          {
+            "from": "agent/src/deepfake_grid_analyzer/gemini_client.py",
+            "to": ".grids",
+            "rel": "imports"
+          },
+          {
+            "from": "agent/src/deepfake_grid_analyzer/gemini_client.py",
+            "to": ".parser",
+            "rel": "imports"
+          },
+          {
+            "from": "agent/src/deepfake_grid_analyzer/gemini_client.py",
             "to": "__future__",
             "rel": "imports"
           },
           {
-            "from": "backend/src/deepfake_backend/account_gates.py",
-            "to": "datetime",
+            "from": "agent/src/deepfake_grid_analyzer/gemini_client.py",
+            "to": "google",
             "rel": "imports"
           },
           {
-            "from": "backend/src/deepfake_backend/account_gates.py",
-            "to": "fastapi",
+            "from": "agent/src/deepfake_grid_analyzer/gemini_client.py",
+            "to": "google.genai",
             "rel": "imports"
           },
           {
-            "from": "backend/src/deepfake_backend/account_gates.py",
-            "to": "typing",
+            "from": "agent/src/deepfake_grid_analyzer/gemini_client.py",
+            "to": "pathlib",
             "rel": "imports"
           },
           {
-            "from": "frontend/src/app/account/page.tsx",
-            "to": "@/components/onboarding/form-error",
+            "from": "agent/src/deepfake_grid_analyzer/gemini_client.py",
+            "to": "re",
             "rel": "imports"
           },
           {
-            "from": "frontend/src/app/account/page.tsx",
-            "to": "@/components/ui/button",
+            "from": "agent/src/deepfake_grid_analyzer/gemini_client.py",
+            "to": "tenacity",
             "rel": "imports"
           },
           {
-            "from": "frontend/src/app/account/page.tsx",
-            "to": "@/lib/onboarding-errors",
+            "from": "agent/src/deepfake_grid_analyzer/server.py",
+            "to": ".s3_batch",
             "rel": "imports"
           },
           {
-            "from": "backend/src/deepfake_backend/account_gates.py",
-            "to": "backend/src/deepfake_backend/account_gates.py::assert_account_gates",
-            "rel": "contains"
-          },
-          {
-            "from": "backend/src/deepfake_backend/account_gates.py",
-            "to": "backend/src/deepfake_backend/account_gates.py::evaluate_account_gates",
+            "from": "agent/src/deepfake_grid_analyzer/gemini_client.py",
+            "to": "agent/src/deepfake_grid_analyzer/gemini_client.py::GeminiAnalysisError",
             "rel": "contains"
           }
         ],
