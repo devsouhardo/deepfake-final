@@ -213,7 +213,7 @@ async function getAuthenticatedUserId(): Promise<string | null> {
 
 async function authorizedBackendFetch(url: string, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers);
-  if (init?.body && !headers.has('Content-Type')) {
+  if (init?.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
 
@@ -1025,20 +1025,21 @@ async function handleAudioAnalysis(
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 130000);
   try {
+    const binaryStr = atob(payload.audio_base64);
+    const bytes = new Uint8Array(binaryStr.length);
+    for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i);
+    const audioBlob = new Blob([bytes], { type: payload.mime_type.split(';')[0].trim() });
+
     if (USE_BACKEND_ORCHESTRATOR) {
+      const form = new FormData();
+      form.append('audio', audioBlob, 'audio.webm');
+      form.append('scan_id', payload.scan_id);
+      form.append('mime_type', payload.mime_type);
+      if (payload.duration_seconds != null) form.append('duration_seconds', String(payload.duration_seconds));
+      if (payload.uid) form.append('uid', payload.uid);
       const res = await authorizedBackendFetch(
         `${BACKEND_BASE}/v1/videos/${encodeURIComponent(payload.video_id)}/audio`,
-        {
-          method: 'POST',
-          body: JSON.stringify({
-            scan_id: payload.scan_id,
-            audio_base64: payload.audio_base64,
-            mime_type: payload.mime_type,
-            duration_seconds: payload.duration_seconds,
-            uid: payload.uid
-          }),
-          signal: controller.signal
-        }
+        { method: 'POST', body: form, signal: controller.signal }
       );
       const text = await res.text();
       if (!res.ok) {
@@ -1048,16 +1049,15 @@ async function handleAudioAnalysis(
       const verdict = data.verdict === 'deepfake' ? 'deepfake' : 'authentic';
       return { verdict, confidence: data.confidence ?? null };
     } else {
+      const form = new FormData();
+      form.append('audio', audioBlob, 'audio.webm');
+      form.append('request_id', `${payload.scan_id}:audio`);
+      form.append('video_uuid', payload.video_uuid);
+      form.append('mime_type', payload.mime_type);
+      if (payload.duration_seconds != null) form.append('duration_seconds', String(payload.duration_seconds));
       const res = await fetch(`${AGENT_BASE}/v1/analyze/audio`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          request_id: `${payload.scan_id}:audio`,
-          video_uuid: payload.video_uuid,
-          audio_base64: payload.audio_base64,
-          mime_type: payload.mime_type,
-          duration_seconds: payload.duration_seconds
-        }),
+        body: form,
         signal: controller.signal
       });
       const text = await res.text();

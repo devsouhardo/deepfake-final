@@ -77,7 +77,7 @@ class BatchAnalysisResponse:
 class AudioAnalysisRequest:
     request_id: str
     video_uuid: str
-    audio_base64: str
+    audio_bytes: bytes
     mime_type: str
     duration_seconds: float | None = None
 
@@ -261,7 +261,7 @@ def parse_audio_request(payload: Any) -> AudioAnalysisRequest:
     video_uuid = _require_str(data, "video_uuid")
     audio_base64 = _require_str(data, "audio_base64")
     mime_type = _require_str(data, "mime_type")
-    _decode_base64(audio_base64, field="audio_base64")
+    audio_bytes = _decode_base64(audio_base64, field="audio_base64")
 
     duration_seconds = data.get("duration_seconds")
     if duration_seconds is not None:
@@ -272,7 +272,74 @@ def parse_audio_request(payload: Any) -> AudioAnalysisRequest:
     return AudioAnalysisRequest(
         request_id=request_id,
         video_uuid=video_uuid,
-        audio_base64=audio_base64,
+        audio_bytes=audio_bytes,
+        mime_type=mime_type,
+        duration_seconds=duration_seconds,
+    )
+
+
+def parse_multipart_audio_request(raw_body: bytes, content_type: str) -> AudioAnalysisRequest:
+    from email import policy as email_policy
+    from email.parser import BytesParser
+
+    message_bytes = (
+        f"Content-Type: {content_type}\r\n"
+        "MIME-Version: 1.0\r\n"
+        "\r\n"
+    ).encode("utf-8") + raw_body
+    message = BytesParser(policy=email_policy.default).parsebytes(message_bytes)
+    if not message.is_multipart():
+        raise ValidationError("multipart audio request must contain form-data parts")
+
+    fields: dict[str, str] = {}
+    audio_bytes: bytes | None = None
+    seen: set[str] = set()
+
+    for part in message.iter_parts():
+        name = part.get_param("name", header="content-disposition")
+        if not name:
+            raise ValidationError("multipart part is missing a form-data name")
+        if name in seen:
+            raise ValidationError(f"duplicate multipart field: {name}")
+        seen.add(name)
+        payload_bytes = part.get_payload(decode=True) or b""
+        if name == "audio":
+            audio_bytes = payload_bytes
+        else:
+            try:
+                fields[name] = payload_bytes.decode("utf-8").strip()
+            except UnicodeDecodeError as exc:
+                raise ValidationError(f"multipart field {name} must be UTF-8 text") from exc
+
+    if audio_bytes is None:
+        raise ValidationError("multipart audio request must include audio part")
+    if not audio_bytes:
+        raise ValidationError("audio part must not be empty")
+
+    request_id = fields.get("request_id", "").strip()
+    if not request_id:
+        raise ValidationError("request_id must be a non-empty string")
+    video_uuid = fields.get("video_uuid", "").strip()
+    if not video_uuid:
+        raise ValidationError("video_uuid must be a non-empty string")
+    mime_type = fields.get("mime_type", "").strip()
+    if not mime_type:
+        raise ValidationError("mime_type must be a non-empty string")
+
+    duration_seconds: float | None = None
+    raw_dur = fields.get("duration_seconds")
+    if raw_dur is not None:
+        try:
+            duration_seconds = float(raw_dur)
+            if duration_seconds < 0:
+                raise ValueError
+        except ValueError as exc:
+            raise ValidationError("duration_seconds must be a non-negative number") from exc
+
+    return AudioAnalysisRequest(
+        request_id=request_id,
+        video_uuid=video_uuid,
+        audio_bytes=audio_bytes,
         mime_type=mime_type,
         duration_seconds=duration_seconds,
     )

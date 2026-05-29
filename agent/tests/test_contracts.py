@@ -140,6 +140,7 @@ def test_parse_audio_request_accepts_valid_payload() -> None:
     request = parse_audio_request(payload)
 
     assert request.video_uuid == "video_123"
+    assert request.audio_bytes == b"audio"
     assert request.duration_seconds == 4.2
 
 
