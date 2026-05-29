@@ -8,7 +8,9 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Path, Query, Request, status
+import httpx
+from fastapi import Body, Depends, FastAPI, HTTPException, Path, Query, Request, status
+from pydantic import BaseModel
 from fastapi.middleware.cors import CORSMiddleware
 
 from .account_gates import evaluate_account_gates
@@ -37,6 +39,14 @@ from .user_accounts_store import UserAccountsStore
 from .user_video_checks_store import UserVideoChecksStore
 
 logger = logging.getLogger(__name__)
+
+
+class AudioAnalyzeBody(BaseModel):
+    scan_id: str
+    audio_base64: str
+    mime_type: str
+    duration_seconds: float | None = None
+    uid: str | None = None
 
 
 def get_job_store(request: Request) -> JobStore:
@@ -530,6 +540,49 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             suspicious_frame_numbers=suspicious,
             job_ids=job_ids,
         )
+
+    @app.post("/v1/videos/{video_id}/audio")
+    async def analyze_audio(
+        video_id: str = Path(..., min_length=1, max_length=256),
+        body: AudioAnalyzeBody = Body(...),
+        auth_user: AuthUser | None = Depends(get_optional_auth_user),
+        settings: Settings = Depends(get_settings),
+        cf_store: CheckFirstStore | None = Depends(get_check_first_store),
+    ) -> dict[str, Any]:
+        video_uuid = video_uuid_from_job(video_id=video_id, uid=body.uid)
+        async with httpx.AsyncClient(
+            base_url=settings.agent_base_url.rstrip("/"), timeout=130.0
+        ) as client:
+            resp = await client.post(
+                "/v1/analyze/audio",
+                json={
+                    "request_id": f"{body.scan_id}:audio",
+                    "video_uuid": video_uuid,
+                    "audio_base64": body.audio_base64,
+                    "mime_type": body.mime_type,
+                    "duration_seconds": body.duration_seconds,
+                },
+            )
+        if not resp.is_success:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail=f"Agent audio analysis failed: {resp.text}",
+            )
+        data = resp.json()
+        verdict: str = data.get("verdict", "authentic")
+        confidence = data.get("confidence")
+        if cf_store is not None:
+            await cf_store.update_audio_result(
+                video_uuid=video_uuid,
+                verdict="Deepfake" if verdict == "deepfake" else "Real",
+                confidence=float(confidence) if confidence is not None else None,
+            )
+        return {
+            "ok": True,
+            "verdict": verdict,
+            "confidence": confidence,
+            "audio_deepfake": verdict == "deepfake",
+        }
 
     app.dependency_overrides[get_settings] = lambda: settings
     return app

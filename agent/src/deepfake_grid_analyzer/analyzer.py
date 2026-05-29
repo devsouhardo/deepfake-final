@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import base64
-import mimetypes
 from pathlib import Path
 from typing import Callable, ContextManager
 
@@ -101,12 +100,8 @@ class AudioAnalyzer:
         )
 
     def analyze(self, request: AudioAnalysisRequest) -> AudioAnalysisResponse:
-        with self._workspace_factory() as workspace_root:
-            workspace = Path(workspace_root)
-            suffix = mimetypes.guess_extension(request.mime_type) or ".bin"
-            audio_path = workspace / f"audio{suffix}"
-            audio_path.write_bytes(_decode_base64(request.audio_base64))
-            result = analyze_audio_with_gemini(audio_path, request.mime_type, self._settings, client=self._gemini_client)
+        audio_bytes = _decode_base64(request.audio_base64)
+        result = analyze_audio_with_gemini(audio_bytes, request.mime_type, self._settings, client=self._gemini_client)
 
         return AudioAnalysisResponse(
             request_id=request.request_id,

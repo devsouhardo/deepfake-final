@@ -1,4 +1,5 @@
 import type {
+  AudioAnalysisRequestMessage,
   CheckFirstLookupMessage,
   CheckFirstRecord,
   CheckStartPayload,
@@ -327,6 +328,22 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
     return true;
   }
   
+  if (message.type === 'AUDIO_ANALYSIS_REQUEST') {
+    void (async () => {
+      try {
+        const result = await handleAudioAnalysis(message.payload);
+        sendResponse({ ok: true, ...result });
+      } catch (err) {
+        console.warn('[VERI-Real] Audio analysis failed:', err);
+        sendResponse({
+          ok: false,
+          error: err instanceof Error ? err.message : String(err)
+        });
+      }
+    })();
+    return true;
+  }
+
   if (message.type !== 'VERIFY_MEDIA') {
     return false;
   }
@@ -999,6 +1016,65 @@ function videoAgentStateToVerifyResult(state: VideoAgentAnalysisState): VerifyRe
     source: 'agent',
     isDeepfake: undefined
   };
+}
+
+async function handleAudioAnalysis(
+  payload: AudioAnalysisRequestMessage['payload']
+): Promise<{ verdict: 'deepfake' | 'authentic'; confidence: number | null }> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 130000);
+  try {
+    if (USE_BACKEND_ORCHESTRATOR) {
+      const res = await authorizedBackendFetch(
+        `${BACKEND_BASE}/v1/videos/${encodeURIComponent(payload.video_id)}/audio`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            scan_id: payload.scan_id,
+            audio_base64: payload.audio_base64,
+            mime_type: payload.mime_type,
+            duration_seconds: payload.duration_seconds,
+            uid: payload.uid
+          }),
+          signal: controller.signal
+        }
+      );
+      const text = await res.text();
+      if (!res.ok) {
+        throw new Error(`Backend audio status ${res.status}: ${text}`);
+      }
+      const data = JSON.parse(text) as { verdict: string; confidence: number | null };
+      const verdict = data.verdict === 'deepfake' ? 'deepfake' : 'authentic';
+      return { verdict, confidence: data.confidence ?? null };
+    } else {
+      const res = await fetch(`${AGENT_BASE}/v1/analyze/audio`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          request_id: `${payload.scan_id}:audio`,
+          video_uuid: payload.video_uuid,
+          audio_base64: payload.audio_base64,
+          mime_type: payload.mime_type,
+          duration_seconds: payload.duration_seconds
+        }),
+        signal: controller.signal
+      });
+      const text = await res.text();
+      if (!res.ok) {
+        throw new Error(`Agent audio status ${res.status}: ${text}`);
+      }
+      const data = JSON.parse(text) as { verdict: string; confidence?: number };
+      const verdict = data.verdict === 'deepfake' ? 'deepfake' : 'authentic';
+      return { verdict, confidence: data.confidence ?? null };
+    }
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('Audio analysis request timed out.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
+  }
 }
 
 async function forwardMetadataToBackend(payload: VideoMetadataPayload): Promise<void> {

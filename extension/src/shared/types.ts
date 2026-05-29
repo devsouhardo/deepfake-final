@@ -150,13 +150,38 @@ export type CheckStartServiceResponse =
       error?: string;
     };
 
+export interface AudioAnalysisRequestMessage {
+  type: 'AUDIO_ANALYSIS_REQUEST';
+  payload: {
+    scan_id: string;
+    video_id: string;
+    video_uuid: string;
+    audio_base64: string;
+    mime_type: string;
+    duration_seconds: number;
+    uid: string | null;
+  };
+}
+
+export interface AudioAnalysisResultMessage {
+  type: 'AUDIO_ANALYSIS_RESULT';
+  payload: {
+    scan_id: string;
+    video_id: string;
+    verdict: 'deepfake' | 'authentic';
+    confidence: number | null;
+  };
+}
+
 export type RuntimeMessage =
   | VerifyMediaMessage
   | VideoMetadataMessage
   | VideoFramesBatchMessage
   | CheckFirstLookupMessage
   | CheckStartMessage
-  | SupabaseSessionMessage;
+  | SupabaseSessionMessage
+  | AudioAnalysisRequestMessage
+  | AudioAnalysisResultMessage;
 
 export interface VerifyResult {
   trustLevel: TrustLevel;
