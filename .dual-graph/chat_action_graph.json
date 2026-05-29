@@ -1,0 +1,569 @@
+{
+  "nodes": [
+    {
+      "id": "query:claude",
+      "type": "query",
+      "meta": {
+        "text": "update CLAUDE.md"
+      }
+    },
+    {
+      "id": "extension/src/background/service-worker.ts::buildAgentBatchFormData",
+      "type": "file"
+    },
+    {
+      "id": "frontend/src/hooks/use-onboarding-guard.ts::GuardState",
+      "type": "file"
+    },
+    {
+      "id": "frontend/src/hooks/use-onboarding-session.ts::useOnboardingSession",
+      "type": "file"
+    },
+    {
+      "id": "agent/src/deepfake_grid_analyzer/analyzer.py::AudioAnalyzer",
+      "type": "file"
+    },
+    {
+      "id": "agent/src/deepfake_grid_analyzer/cli.py::BatchPostResult",
+      "type": "file"
+    },
+    {
+      "id": "query:(empty)",
+      "type": "query",
+      "meta": {
+        "text": ""
+      }
+    },
+    {
+      "id": "extension/src/content/main.ts",
+      "type": "file"
+    },
+    {
+      "id": "action:edit:1780049046",
+      "type": "action",
+      "meta": {
+        "summary": "Updated CLAUDE.md with extension Shorts support, frame dimensions, USE_BACKEND_ORCHESTRATOR, veriRealEnabled toggle, verification TTL, context recovery, VITE_ONBOARDING_URL env var, use-onboarding-session hook, extension onboarding flow, and frame deduplication invariants"
+      }
+    },
+    {
+      "id": "CLAUDE.md",
+      "type": "file"
+    },
+    {
+      "id": "query:readme files remove outdated false info",
+      "type": "query",
+      "meta": {
+        "text": "fix README files remove outdated false info"
+      }
+    },
+    {
+      "id": "agent/src/deepfake_grid_analyzer/contracts.py::VectorMatchInfo",
+      "type": "file"
+    },
+    {
+      "id": "extension/src/content/seekbar-markers.ts::removeProcessingBatch",
+      "type": "file"
+    },
+    {
+      "id": "agent/tests/test_gemini_client.py::_FakeFiles",
+      "type": "file"
+    },
+    {
+      "id": "action:edit:1780049548",
+      "type": "action",
+      "meta": {
+        "summary": "Fixed all READMEs: removed non-existent setup scripts, Vector DB/CLIP references, wrong sampling schedule, wrong port, wrong npm commands, outdated extension badge descriptions, outdated frontend mock-analysis description and wrong env vars"
+      }
+    },
+    {
+      "id": "agent/README.md",
+      "type": "file"
+    },
+    {
+      "id": "extension/README.md",
+      "type": "file"
+    },
+    {
+      "id": "frontend/README.md",
+      "type": "file"
+    },
+    {
+      "id": "query:verify claude accuracy against actual code",
+      "type": "query",
+      "meta": {
+        "text": "verify CLAUDE.md accuracy against actual code"
+      }
+    },
+    {
+      "id": "backend/src/deepfake_backend/storage.py::decode_image_base64",
+      "type": "file"
+    },
+    {
+      "id": "extension/src/shared/types.ts::CheckStartGateCode",
+      "type": "file"
+    },
+    {
+      "id": "extension/src/content/main.ts::verifyMedia",
+      "type": "file"
+    },
+    {
+      "id": "action:edit:1780049845",
+      "type": "action",
+      "meta": {
+        "summary": "Added missing NEXT_PUBLIC_EXTENSION_ID (required for extension session handoff) and optional NEXT_PUBLIC_EXTENSION_STORE_URL and NEXT_PUBLIC_ANALYSIS_API_URL to frontend env vars"
+      }
+    },
+    {
+      "id": "query:extension clicks analysis button redirects account trial check",
+      "type": "query",
+      "meta": {
+        "text": "extension clicks analysis button redirects to account trial check gate error"
+      }
+    },
+    {
+      "id": "backend/src/deepfake_backend/account_gates.py",
+      "type": "file"
+    },
+    {
+      "id": "frontend/src/app/account/page.tsx",
+      "type": "file"
+    },
+    {
+      "id": "backend/tests/test_stripe_checkout.py",
+      "type": "file"
+    },
+    {
+      "id": "backend/tests/test_check_start.py",
+      "type": "file"
+    },
+    {
+      "id": "extension/src/background/service-worker.ts",
+      "type": "file"
+    }
+  ],
+  "edges": [
+    {
+      "from": "query:claude",
+      "to": "extension/src/background/service-worker.ts::buildAgentBatchFormData",
+      "rel": "retrieved",
+      "ts": 1780048830
+    },
+    {
+      "from": "query:claude",
+      "to": "frontend/src/hooks/use-onboarding-guard.ts::GuardState",
+      "rel": "retrieved",
+      "ts": 1780048830
+    },
+    {
+      "from": "query:claude",
+      "to": "frontend/src/hooks/use-onboarding-session.ts::useOnboardingSession",
+      "rel": "retrieved",
+      "ts": 1780048830
+    },
+    {
+      "from": "query:claude",
+      "to": "agent/src/deepfake_grid_analyzer/analyzer.py::AudioAnalyzer",
+      "rel": "retrieved",
+      "ts": 1780048830
+    },
+    {
+      "from": "query:claude",
+      "to": "agent/src/deepfake_grid_analyzer/cli.py::BatchPostResult",
+      "rel": "retrieved",
+      "ts": 1780048830
+    },
+    {
+      "from": "query:(empty)",
+      "to": "extension/src/background/service-worker.ts::buildAgentBatchFormData",
+      "rel": "read",
+      "ts": 1780048889,
+      "meta": {
+        "mode": "symbol_excerpt"
+      }
+    },
+    {
+      "from": "query:(empty)",
+      "to": "frontend/src/hooks/use-onboarding-guard.ts::GuardState",
+      "rel": "read",
+      "ts": 1780048891,
+      "meta": {
+        "mode": "symbol_excerpt"
+      }
+    },
+    {
+      "from": "query:(empty)",
+      "to": "frontend/src/hooks/use-onboarding-session.ts::useOnboardingSession",
+      "rel": "read",
+      "ts": 1780048892,
+      "meta": {
+        "mode": "symbol_excerpt"
+      }
+    },
+    {
+      "from": "query:(empty)",
+      "to": "extension/src/content/main.ts",
+      "rel": "read",
+      "ts": 1780048893,
+      "meta": {
+        "mode": "head"
+      }
+    },
+    {
+      "from": "action:edit:1780049046",
+      "to": "CLAUDE.md",
+      "rel": "edited",
+      "ts": 1780049046
+    },
+    {
+      "from": "query:readme files remove outdated false info",
+      "to": "agent/src/deepfake_grid_analyzer/contracts.py::VectorMatchInfo",
+      "rel": "retrieved",
+      "ts": 1780049115
+    },
+    {
+      "from": "query:readme files remove outdated false info",
+      "to": "extension/src/content/seekbar-markers.ts::removeProcessingBatch",
+      "rel": "retrieved",
+      "ts": 1780049115
+    },
+    {
+      "from": "query:readme files remove outdated false info",
+      "to": "agent/tests/test_gemini_client.py::_FakeFiles",
+      "rel": "retrieved",
+      "ts": 1780049115
+    },
+    {
+      "from": "query:readme files remove outdated false info",
+      "to": "frontend/src/hooks/use-onboarding-guard.ts::GuardState",
+      "rel": "retrieved",
+      "ts": 1780049115
+    },
+    {
+      "from": "query:readme files remove outdated false info",
+      "to": "frontend/src/hooks/use-onboarding-session.ts::useOnboardingSession",
+      "rel": "retrieved",
+      "ts": 1780049115
+    },
+    {
+      "from": "action:edit:1780049548",
+      "to": "agent/README.md",
+      "rel": "edited",
+      "ts": 1780049548
+    },
+    {
+      "from": "action:edit:1780049548",
+      "to": "extension/README.md",
+      "rel": "edited",
+      "ts": 1780049548
+    },
+    {
+      "from": "action:edit:1780049548",
+      "to": "frontend/README.md",
+      "rel": "edited",
+      "ts": 1780049548
+    },
+    {
+      "from": "query:verify claude accuracy against actual code",
+      "to": "backend/src/deepfake_backend/storage.py::decode_image_base64",
+      "rel": "retrieved",
+      "ts": 1780049782
+    },
+    {
+      "from": "query:verify claude accuracy against actual code",
+      "to": "extension/src/shared/types.ts::CheckStartGateCode",
+      "rel": "retrieved",
+      "ts": 1780049782
+    },
+    {
+      "from": "query:verify claude accuracy against actual code",
+      "to": "CLAUDE.md",
+      "rel": "retrieved",
+      "ts": 1780049782
+    },
+    {
+      "from": "query:verify claude accuracy against actual code",
+      "to": "extension/src/background/service-worker.ts::buildAgentBatchFormData",
+      "rel": "retrieved",
+      "ts": 1780049782
+    },
+    {
+      "from": "query:verify claude accuracy against actual code",
+      "to": "extension/src/content/main.ts::verifyMedia",
+      "rel": "retrieved",
+      "ts": 1780049782
+    },
+    {
+      "from": "query:(empty)",
+      "to": "extension/src/shared/types.ts::CheckStartGateCode",
+      "rel": "read",
+      "ts": 1780049787,
+      "meta": {
+        "mode": "symbol_excerpt"
+      }
+    },
+    {
+      "from": "action:edit:1780049845",
+      "to": "CLAUDE.md",
+      "rel": "edited",
+      "ts": 1780049845
+    },
+    {
+      "from": "query:extension clicks analysis button redirects account trial check",
+      "to": "backend/src/deepfake_backend/account_gates.py",
+      "rel": "retrieved",
+      "ts": 1780050174
+    },
+    {
+      "from": "query:extension clicks analysis button redirects account trial check",
+      "to": "frontend/src/app/account/page.tsx",
+      "rel": "retrieved",
+      "ts": 1780050174
+    },
+    {
+      "from": "query:extension clicks analysis button redirects account trial check",
+      "to": "backend/tests/test_stripe_checkout.py",
+      "rel": "retrieved",
+      "ts": 1780050174
+    },
+    {
+      "from": "query:extension clicks analysis button redirects account trial check",
+      "to": "extension/src/shared/types.ts::CheckStartGateCode",
+      "rel": "retrieved",
+      "ts": 1780050174
+    },
+    {
+      "from": "query:extension clicks analysis button redirects account trial check",
+      "to": "backend/tests/test_check_start.py",
+      "rel": "retrieved",
+      "ts": 1780050174
+    },
+    {
+      "from": "query:(empty)",
+      "to": "backend/src/deepfake_backend/account_gates.py",
+      "rel": "read",
+      "ts": 1780050180,
+      "meta": {
+        "mode": "full"
+      }
+    },
+    {
+      "from": "query:(empty)",
+      "to": "frontend/src/app/account/page.tsx",
+      "rel": "read",
+      "ts": 1780050182,
+      "meta": {
+        "mode": "full"
+      }
+    },
+    {
+      "from": "query:(empty)",
+      "to": "extension/src/background/service-worker.ts",
+      "rel": "read",
+      "ts": 1780050200,
+      "meta": {
+        "mode": "head"
+      }
+    }
+  ],
+  "files": {
+    "extension/src/background/service-worker.ts::buildAgentBatchFormData": {
+      "query_terms": [],
+      "cached_content": "function buildAgentBatchFormData(payload: VideoFramesBatchPayload): FormData {\n  const form = new FormData();\n  const metadata = {\n    request_id: `${payload.scan_id}:batch:${payload.batch_index}`,\n    uid: `youtube:${payload.video_id}`,\n    video_total_seconds: payload.video_total_seconds,\n    batc",
+      "cached_chars": 591,
+      "cached_tokens_est": 147,
+      "last_action": "read",
+      "last_ts": 1780048889
+    },
+    "frontend/src/hooks/use-onboarding-guard.ts::GuardState": {
+      "query_terms": [],
+      "cached_content": "type GuardState = {\n  loading: boolean;\n  hasSession: boolean;\n  account: UserAccount | null;\n  error: string | null;\n};",
+      "cached_chars": 120,
+      "cached_tokens_est": 30,
+      "last_action": "read",
+      "last_ts": 1780048891
+    },
+    "frontend/src/hooks/use-onboarding-session.ts::useOnboardingSession": {
+      "query_terms": [],
+      "cached_content": "export function useOnboardingSession() {\n  const router = useRouter();\n  const searchParams = useSearchParams();\n  const supabase = useMemo(() => createClient(), []);\n\n  const [session, setSession] = useState<Session | null>(null);\n  const [account, setAccount] = useState<UserAccount | null>(null);\n",
+      "cached_chars": 3352,
+      "cached_tokens_est": 838,
+      "last_action": "read",
+      "last_ts": 1780048892
+    },
+    "extension/src/content/main.ts": {
+      "query_terms": [],
+      "cached_content": "import type {\n  CapturedFrame,\n  CheckFirstRecord,\n  CheckStartServiceResponse,\n  CheckedRange,\n  FrameMarker,\n  RuntimeMessage,\n  VerifyMediaMessage,\n  VerifyResult,\n  VideoFramesBatchMessage,\n  VideoMetadataMessage,\n  VideoMetadataPayload\n} from '../shared/types';\nimport {\n  addProcessingBatch,\n  ",
+      "cached_chars": 20000,
+      "cached_tokens_est": 5000,
+      "last_action": "read",
+      "last_ts": 1780048893
+    },
+    "CLAUDE.md": {
+      "last_action": "edited",
+      "last_ts": "2026-05-29T10:17:25.149087+00:00",
+      "edited_count": 2
+    },
+    "agent/README.md": {
+      "last_action": "edited",
+      "last_ts": "2026-05-29T10:12:28.268457+00:00",
+      "edited_count": 1
+    },
+    "extension/README.md": {
+      "last_action": "edited",
+      "last_ts": "2026-05-29T10:12:28.268484+00:00",
+      "edited_count": 1
+    },
+    "frontend/README.md": {
+      "last_action": "edited",
+      "last_ts": "2026-05-29T10:12:28.268495+00:00",
+      "edited_count": 1
+    },
+    "extension/src/shared/types.ts::CheckStartGateCode": {
+      "query_terms": [],
+      "cached_content": "export type CheckStartGateCode =\n  | 'phone_required'\n  | 'card_required'\n  | 'payment_required'\n  | 'daily_limit'\n  | 'unauthorized'\n  | string;\n\nexport type CheckStartServiceResponse =\n  | {\n      ok: true;\n      video_uuid: string;\n      found?: boolean;\n      record?: CheckFirstRecord;\n      ver",
+      "cached_chars": 331,
+      "cached_tokens_est": 82,
+      "last_action": "read",
+      "last_ts": 1780049787
+    },
+    "backend/src/deepfake_backend/account_gates.py": {
+      "query_terms": [],
+      "cached_content": "from __future__ import annotations\n\nfrom datetime import UTC, datetime\nfrom typing import Any\n\nfrom fastapi import HTTPException, status\n\nfrom .config import Settings\n\n\nclass GateError(HTTPException):\n    def __init__(self, code: str, message: str) -> None:\n        super().__init__(\n            stat",
+      "cached_chars": 2717,
+      "cached_tokens_est": 679,
+      "last_action": "read",
+      "last_ts": 1780050180
+    },
+    "frontend/src/app/account/page.tsx": {
+      "query_terms": [],
+      "cached_content": "\"use client\";\n\nimport { useCallback, useEffect, useState } from \"react\";\nimport Link from \"next/link\";\nimport { useRouter, useSearchParams } from \"next/navigation\";\nimport { BackendUnreachable } from \"@/components/onboarding/backend-unreachable\";\nimport { FormError } from \"@/components/onboarding/fo",
+      "cached_chars": 8488,
+      "cached_tokens_est": 2122,
+      "last_action": "read",
+      "last_ts": 1780050182
+    },
+    "extension/src/background/service-worker.ts": {
+      "query_terms": [],
+      "cached_content": "import type {\n  CheckFirstLookupMessage,\n  CheckFirstRecord,\n  CheckStartPayload,\n  CheckStartServiceResponse,\n  DeepfakeCacheEntry,\n  FrameMarker,\n  RuntimeMessage,\n  SupabaseSessionPayload,\n  VerifyMediaMessage,\n  VerifyResult,\n  VideoFramesBatchPayload,\n  VideoMetadataPayload\n} from '../shared/ty",
+      "cached_chars": 20000,
+      "cached_tokens_est": 5000,
+      "last_action": "read",
+      "last_ts": 1780050200
+    }
+  },
+  "actions": [
+    {
+      "ts": 1780048830,
+      "kind": "retrieve",
+      "payload": {
+        "kind": "retrieve",
+        "query": "update CLAUDE.md"
+      }
+    },
+    {
+      "ts": 1780048830,
+      "kind": "continue_retrieve",
+      "payload": {
+        "kind": "continue_retrieve",
+        "query": "update CLAUDE.md"
+      }
+    },
+    {
+      "ts": 1780049046,
+      "kind": "register_edit",
+      "payload": {
+        "kind": "register_edit"
+      }
+    },
+    {
+      "ts": 1780049115,
+      "kind": "retrieve",
+      "payload": {
+        "kind": "retrieve",
+        "query": "fix README files remove outdated false info"
+      }
+    },
+    {
+      "ts": 1780049115,
+      "kind": "continue_retrieve",
+      "payload": {
+        "kind": "continue_retrieve",
+        "query": "fix README files remove outdated false info"
+      }
+    },
+    {
+      "ts": 1780049548,
+      "kind": "register_edit",
+      "payload": {
+        "kind": "register_edit"
+      }
+    },
+    {
+      "ts": 1780049782,
+      "kind": "retrieve",
+      "payload": {
+        "kind": "retrieve",
+        "query": "verify CLAUDE.md accuracy against actual code"
+      }
+    },
+    {
+      "ts": 1780049782,
+      "kind": "continue_retrieve",
+      "payload": {
+        "kind": "continue_retrieve",
+        "query": "verify CLAUDE.md accuracy against actual code"
+      }
+    },
+    {
+      "ts": 1780049845,
+      "kind": "register_edit",
+      "payload": {
+        "kind": "register_edit"
+      }
+    },
+    {
+      "ts": 1780050174,
+      "kind": "retrieve",
+      "payload": {
+        "kind": "retrieve",
+        "query": "extension clicks analysis button redirects to account trial check gate error"
+      }
+    },
+    {
+      "ts": 1780050174,
+      "kind": "continue_retrieve",
+      "payload": {
+        "kind": "continue_retrieve",
+        "query": "extension clicks analysis button redirects to account trial check gate error"
+      }
+    }
+  ],
+  "decisions": [
+    {
+      "ts": 1780049046,
+      "summary": "Updated CLAUDE.md with extension Shorts support, frame dimensions, USE_BACKEND_ORCHESTRATOR, veriRealEnabled toggle, verification TTL, context recovery, VITE_ONBOARDING_URL env var, use-onboarding-session hook, extension onboarding flow, and frame deduplication invariants",
+      "files": [
+        "CLAUDE.md"
+      ],
+      "scope": "file"
+    },
+    {
+      "ts": 1780049548,
+      "summary": "Fixed all READMEs: removed non-existent setup scripts, Vector DB/CLIP references, wrong sampling schedule, wrong port, wrong npm commands, outdated extension badge descriptions, outdated frontend mock-analysis description and wrong env vars",
+      "files": [
+        "agent/README.md",
+        "extension/README.md",
+        "frontend/README.md"
+      ],
+      "scope": "global"
+    },
+    {
+      "ts": 1780049845,
+      "summary": "Added missing NEXT_PUBLIC_EXTENSION_ID (required for extension session handoff) and optional NEXT_PUBLIC_EXTENSION_STORE_URL and NEXT_PUBLIC_ANALYSIS_API_URL to frontend env vars",
+      "files": [
+        "CLAUDE.md"
+      ],
+      "scope": "file"
+    }
+  ]
+}

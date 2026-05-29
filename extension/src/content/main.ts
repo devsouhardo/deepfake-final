@@ -163,7 +163,7 @@ function getVideoTotalSeconds(durationSeconds: number): number {
   return Math.max(1, Math.round(durationSeconds));
 }
 
-function scheduleNextCapture(session: FrameCaptureSession): void {
+function scheduleNextCapture(session: FrameCaptureSession, delayMs = FRAME_CAPTURE_INTERVAL_MS): void {
   if (activeFrameCaptureSession !== session || session.stopped || session.captureComplete) {
     return;
   }
@@ -174,8 +174,8 @@ function scheduleNextCapture(session: FrameCaptureSession): void {
 
   session.captureTimerId = window.setTimeout(() => {
     session.captureTimerId = null;
-    void captureFrameTick(session);
-  }, FRAME_CAPTURE_INTERVAL_MS);
+    void captureFrameTick(session, performance.now());
+  }, delayMs);
 }
 
 function getFrameCaptureCompletionKey(metadata: VideoMetadataPayload): string | null {
@@ -1637,6 +1637,46 @@ async function captureVideoFrameBlob(media: HTMLVideoElement): Promise<Blob | nu
   }
 }
 
+function captureVideoFrameDataUrl(media: HTMLVideoElement): { dataUrl: string; mimeType: string; sizeBytes: number } | null {
+  try {
+    const width = media.videoWidth;
+    const height = media.videoHeight;
+    if (!width || !height) {
+      return null;
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = FRAME_CAPTURE_WIDTH;
+    canvas.height = FRAME_CAPTURE_HEIGHT;
+
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      return null;
+    }
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const scale = Math.min(canvas.width / width, canvas.height / height);
+    const drawWidth = Math.round(width * scale);
+    const drawHeight = Math.round(height * scale);
+    const left = Math.round((canvas.width - drawWidth) / 2);
+    const top = Math.round((canvas.height - drawHeight) / 2);
+    ctx.drawImage(media, left, top, drawWidth, drawHeight);
+
+    const mimeType = 'image/jpeg';
+    const dataUrl = canvas.toDataURL(mimeType, FRAME_CAPTURE_JPEG_QUALITY);
+    const base64 = dataUrl.split(',')[1] ?? '';
+    const sizeBytes = Math.floor(base64.length * 0.75);
+    return { dataUrl, mimeType, sizeBytes };
+  } catch (err) {
+    console.warn('[VERI-Real] Failed to capture frame data URL:', err);
+    return null;
+  }
+}
+
 async function blobToDataUrl(blob: Blob): Promise<string> {
   return await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -2108,12 +2148,13 @@ async function finalizeFrameCaptureSession(session: FrameCaptureSession, reason:
   stopFrameCaptureSession(reason);
 }
 
-async function captureFrameTick(session: FrameCaptureSession): Promise<void> {
+async function captureFrameTick(session: FrameCaptureSession, tickStart = performance.now()): Promise<void> {
   if (activeFrameCaptureSession !== session || session.stopped || session.inFlight) {
     return;
   }
 
   session.inFlight = true;
+  const nextTickDelay = (): number => Math.max(0, FRAME_CAPTURE_INTERVAL_MS - (performance.now() - tickStart));
 
   try {
     const media = session.media;
@@ -2170,16 +2211,15 @@ async function captureFrameTick(session: FrameCaptureSession): Promise<void> {
         return;
       }
 
-      const finalBlob = await captureVideoFrameBlob(media);
-      if (finalBlob) {
-        const finalDataUrl = await blobToDataUrl(finalBlob);
+      const finalCaptured = captureVideoFrameDataUrl(media);
+      if (finalCaptured) {
         const finalFrame: CapturedFrame = {
           sequence_id: ++session.sequence,
           timestamp_seconds: Number(media.currentTime.toFixed(3)),
           captured_at: new Date().toISOString(),
-          mime_type: finalBlob.type || 'image/jpeg',
-          size_bytes: finalBlob.size,
-          data_url: finalDataUrl
+          mime_type: finalCaptured.mimeType,
+          size_bytes: finalCaptured.sizeBytes,
+          data_url: finalCaptured.dataUrl
         };
 
         session.capturedFrames.push(finalFrame);
@@ -2193,7 +2233,7 @@ async function captureFrameTick(session: FrameCaptureSession): Promise<void> {
         });
 
         if (!session.stopped && activeFrameCaptureSession === session) {
-          scheduleNextCapture(session);
+          scheduleNextCapture(session, nextTickDelay());
         }
 
         await flushCapturedFrames(session);
@@ -2208,26 +2248,25 @@ async function captureFrameTick(session: FrameCaptureSession): Promise<void> {
       return;
     }
 
-    const blob = await captureVideoFrameBlob(media);
-    if (!blob) {
+    const captured = captureVideoFrameDataUrl(media);
+    if (!captured) {
       return;
     }
 
-    const dataUrl = await blobToDataUrl(blob);
     const frame: CapturedFrame = {
       sequence_id: ++session.sequence,
       timestamp_seconds: Number(media.currentTime.toFixed(3)),
       captured_at: new Date().toISOString(),
-      mime_type: blob.type || 'image/jpeg',
-      size_bytes: blob.size,
-      data_url: dataUrl
+      mime_type: captured.mimeType,
+      size_bytes: captured.sizeBytes,
+      data_url: captured.dataUrl
     };
 
     session.capturedFrames.push(frame);
     session.pendingFrames.push(frame);
 
     if (!session.stopped && activeFrameCaptureSession === session) {
-      scheduleNextCapture(session);
+      scheduleNextCapture(session, nextTickDelay());
     }
 
     await flushCapturedFrames(session);
@@ -2246,7 +2285,7 @@ async function captureFrameTick(session: FrameCaptureSession): Promise<void> {
     session.inFlight = false;
 
     if (!session.stopped && activeFrameCaptureSession === session && session.captureTimerId === null) {
-      scheduleNextCapture(session);
+      scheduleNextCapture(session, nextTickDelay());
     }
   }
 }
@@ -2292,7 +2331,7 @@ function startFrameCaptureSession(
   };
 
   activeFrameCaptureSession = session;
-  void captureFrameTick(session);
+  void captureFrameTick(session, performance.now());
 
   console.log('[VERI-Real] Started frame capture session:', {
     scan_id: session.scanId,

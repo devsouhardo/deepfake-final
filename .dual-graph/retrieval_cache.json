@@ -1,0 +1,232 @@
+{
+  "entries": {
+    "extension clicks analysis button redirects account trial check|tf=5|te=12": {
+      "created_epoch": 1780050174,
+      "files": [
+        "backend/src/deepfake_backend/account_gates.py",
+        "frontend/src/app/account/page.tsx",
+        "backend/tests/test_stripe_checkout.py",
+        "extension/src/shared/types.ts::CheckStartGateCode",
+        "backend/tests/test_check_start.py"
+      ],
+      "mtimes_ns": {
+        "backend/src/deepfake_backend/account_gates.py": 1780041308854861606,
+        "frontend/src/app/account/page.tsx": 1780041308876364347,
+        "backend/tests/test_stripe_checkout.py": 1780041308862362968,
+        "extension/src/shared/types.ts::CheckStartGateCode": 1780041308870088935,
+        "backend/tests/test_check_start.py": 1780041308861991530
+      },
+      "result": {
+        "ok": true,
+        "query": "extension clicks analysis button redirects to account trial check gate error",
+        "graph_files": [
+          {
+            "id": "backend/src/deepfake_backend/account_gates.py",
+            "kind": "file",
+            "path": "backend/src/deepfake_backend/account_gates.py",
+            "ext": ".py",
+            "size": 2717,
+            "keywords": [
+              "gateerror",
+              "gate",
+              "error",
+              "assert_account_gates",
+              "assert",
+              "account",
+              "gates",
+              "evaluate_account_gates",
+              "evaluate"
+            ],
+            "summary": "from __future__ import annotations. Contains 3 functions/classes: GateError, assert_account_gates, evaluate_account_gates.",
+            "file_hash": "f818a505",
+            "_score": 29,
+            "_role": "code",
+            "_intent": "debug"
+          },
+          {
+            "id": "frontend/src/app/account/page.tsx",
+            "kind": "file",
+            "path": "frontend/src/app/account/page.tsx",
+            "ext": ".tsx",
+            "size": 8490,
+            "keywords": [
+              "accountpage",
+              "account",
+              "page"
+            ],
+            "summary": "\"use client\";. Contains 5 functions/classes: billingActionFor, primaryCtaLabel, formatTrialEnd, AccountPage, ....",
+            "file_hash": "c6b8a438",
+            "_score": 27,
+            "_role": "code",
+            "_intent": "debug"
+          },
+          {
+            "id": "backend/tests/test_stripe_checkout.py",
+            "kind": "file",
+            "path": "backend/tests/test_stripe_checkout.py",
+            "ext": ".py",
+            "size": 5464,
+            "keywords": [
+              "fakeaccountsstore",
+              "fake",
+              "accounts",
+              "store",
+              "fakejobstore",
+              "job",
+              "checkout_client",
+              "checkout",
+              "client",
+              "test_checkout_session_returns_stripe_url",
+              "test",
+              "session",
+              "returns",
+              "stripe",
+              "url",
+              "test_checkout_session_missing_price_id",
+              "missing",
+              "price",
+              "portal_client",
+              "portal",
+              "test_portal_session_returns_stripe_url",
+              "test_portal_session_missing_customer",
+              "customer"
+            ],
+            "summary": "from __future__ import annotations. Contains 5 functions/classes: FakeAccountsStore, FakeJobStore, checkout_client, test_checkout_session_returns_stripe_url, ....",
+            "file_hash": "a197aff2",
+            "_score": 26,
+            "_role": "test",
+            "_intent": "debug"
+          },
+          {
+            "id": "extension/src/shared/types.ts::CheckStartGateCode",
+            "kind": "symbol",
+            "path": "extension/src/shared/types.ts",
+            "ext": ".ts",
+            "size": 16,
+            "keywords": [
+              "checkstartgatecode",
+              "check",
+              "start",
+              "gate",
+              "code"
+            ],
+            "symbol_type": "model",
+            "name": "CheckStartGateCode",
+            "line_start": 124,
+            "line_end": 139,
+            "body_hash": "7f809465",
+            "confidence": "high",
+            "exported": true,
+            "_score": 24,
+            "_role": "code",
+            "_intent": "debug"
+          },
+          {
+            "id": "backend/tests/test_check_start.py",
+            "kind": "file",
+            "path": "backend/tests/test_check_start.py",
+            "ext": ".py",
+            "size": 5074,
+            "keywords": [
+              "fakejobstore",
+              "fake",
+              "job",
+              "store",
+              "fakeaccountsstore",
+              "accounts",
+              "fakesessionsstore",
+              "sessions",
+              "fakecheckfirststore",
+              "check",
+              "first",
+              "client",
+              "test_check_start_partial",
+              "test",
+              "start",
+              "partial",
+              "test_check_start_deepfake_shortcut",
+              "deepfake",
+              "shortcut",
+              "test_check_start_requires_auth",
+              "requires",
+              "auth"
+            ],
+            "summary": "from __future__ import annotations. Contains 5 functions/classes: FakeJobStore, FakeAccountsStore, FakeSessionsStore, FakeCheckFirstStore, ....",
+            "file_hash": "11403ab8",
+            "_score": 23,
+            "_role": "test",
+            "_intent": "debug"
+          }
+        ],
+        "graph_edges": [
+          {
+            "from": "backend/src/deepfake_backend/account_gates.py",
+            "to": "backend/src/deepfake_backend/account_gates.py::GateError",
+            "rel": "contains"
+          },
+          {
+            "from": "extension/src/shared/types.ts",
+            "to": "extension/src/shared/types.ts::CheckStartGateCode",
+            "rel": "contains"
+          },
+          {
+            "from": "backend/src/deepfake_backend/account_gates.py",
+            "to": ".config",
+            "rel": "imports"
+          },
+          {
+            "from": "backend/src/deepfake_backend/account_gates.py",
+            "to": "__future__",
+            "rel": "imports"
+          },
+          {
+            "from": "backend/src/deepfake_backend/account_gates.py",
+            "to": "datetime",
+            "rel": "imports"
+          },
+          {
+            "from": "backend/src/deepfake_backend/account_gates.py",
+            "to": "fastapi",
+            "rel": "imports"
+          },
+          {
+            "from": "backend/src/deepfake_backend/account_gates.py",
+            "to": "typing",
+            "rel": "imports"
+          },
+          {
+            "from": "frontend/src/app/account/page.tsx",
+            "to": "@/components/onboarding/form-error",
+            "rel": "imports"
+          },
+          {
+            "from": "frontend/src/app/account/page.tsx",
+            "to": "@/components/ui/button",
+            "rel": "imports"
+          },
+          {
+            "from": "frontend/src/app/account/page.tsx",
+            "to": "@/lib/onboarding-errors",
+            "rel": "imports"
+          },
+          {
+            "from": "backend/src/deepfake_backend/account_gates.py",
+            "to": "backend/src/deepfake_backend/account_gates.py::assert_account_gates",
+            "rel": "contains"
+          },
+          {
+            "from": "backend/src/deepfake_backend/account_gates.py",
+            "to": "backend/src/deepfake_backend/account_gates.py::evaluate_account_gates",
+            "rel": "contains"
+          }
+        ],
+        "grep_hits": [],
+        "reuse_candidates": [],
+        "read_budget": {
+          "remaining_chars": 60000,
+          "reuse_gate_candidates": []
+        }
+      }
+    }
+  }
+}

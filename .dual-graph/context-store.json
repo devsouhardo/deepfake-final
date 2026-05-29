@@ -1,0 +1,248 @@
+[
+  {
+    "id": "mem:1780049046730",
+    "kind": "edit_observation",
+    "content": "Edited during active session",
+    "tags": [
+      "updated",
+      "claude",
+      "extension",
+      "shorts",
+      "support",
+      "frame",
+      "dimensions",
+      "use_backend_orchestrator",
+      "added",
+      "missing"
+    ],
+    "files": [
+      "CLAUDE.md"
+    ],
+    "file_path": "CLAUDE.md",
+    "symbol_id": "",
+    "symbol_hash": "",
+    "created_at": "2026-05-29T10:04:06.730888+00:00",
+    "created_epoch": 1780049046,
+    "updated_at": "2026-05-29T10:17:25.151088+00:00",
+    "stale": false,
+    "stale_reason": "",
+    "observed_queries": [
+      "verify CLAUDE.md accuracy against actual code"
+    ],
+    "evidence": {
+      "source": "graph_register_edit",
+      "recent_action_kinds": [
+        "continue_retrieve",
+        "retrieve"
+      ],
+      "recent_queries": [
+        "verify CLAUDE.md accuracy against actual code"
+      ],
+      "edited": true
+    }
+  },
+  {
+    "id": "mem:1780049046729",
+    "kind": "decision",
+    "content": "Updated CLAUDE.md with extension Shorts support, frame dimensions, USE_BACKEND_ORCHESTRATOR, veriRealEnabled toggle, verification TTL, context recovery, VITE_ONBOARDING_URL env var, use-onboarding-session hook, extension onboarding flow, and frame deduplication invariants",
+    "tags": [
+      "updated",
+      "claude",
+      "extension",
+      "shorts",
+      "support",
+      "frame",
+      "dimensions",
+      "use_backend_orchestrator"
+    ],
+    "files": [
+      "CLAUDE.md"
+    ],
+    "file_path": "CLAUDE.md",
+    "symbol_id": "",
+    "symbol_hash": "",
+    "created_at": "2026-05-29T10:04:06.729979+00:00",
+    "created_epoch": 1780049046,
+    "updated_at": "2026-05-29T10:04:06.729989+00:00",
+    "stale": false,
+    "stale_reason": "",
+    "observed_queries": [],
+    "evidence": {
+      "window_sec": 120,
+      "recent_action_kinds": [],
+      "recent_queries": []
+    }
+  },
+  {
+    "id": "mem:1780049548272",
+    "kind": "edit_observation",
+    "content": "Edited during active session",
+    "tags": [
+      "fixed",
+      "all",
+      "readmes",
+      "removed",
+      "non",
+      "existent",
+      "setup",
+      "scripts"
+    ],
+    "files": [
+      "frontend/README.md"
+    ],
+    "file_path": "frontend/README.md",
+    "symbol_id": "",
+    "symbol_hash": "",
+    "created_at": "2026-05-29T10:12:28.272369+00:00",
+    "created_epoch": 1780049548,
+    "updated_at": "2026-05-29T10:12:28.272388+00:00",
+    "stale": false,
+    "stale_reason": "",
+    "observed_queries": [],
+    "evidence": {
+      "source": "graph_register_edit",
+      "recent_action_kinds": [],
+      "recent_queries": [],
+      "edited": true
+    }
+  },
+  {
+    "id": "mem:1780049548270",
+    "kind": "edit_observation",
+    "content": "Edited during active session",
+    "tags": [
+      "fixed",
+      "all",
+      "readmes",
+      "removed",
+      "non",
+      "existent",
+      "setup",
+      "scripts"
+    ],
+    "files": [
+      "agent/README.md"
+    ],
+    "file_path": "agent/README.md",
+    "symbol_id": "",
+    "symbol_hash": "",
+    "created_at": "2026-05-29T10:12:28.270066+00:00",
+    "created_epoch": 1780049548,
+    "updated_at": "2026-05-29T10:12:28.270082+00:00",
+    "stale": false,
+    "stale_reason": "",
+    "observed_queries": [],
+    "evidence": {
+      "source": "graph_register_edit",
+      "recent_action_kinds": [],
+      "recent_queries": [],
+      "edited": true
+    }
+  },
+  {
+    "id": "mem:1780049548268",
+    "kind": "decision",
+    "content": "Fixed all READMEs: removed non-existent setup scripts, Vector DB/CLIP references, wrong sampling schedule, wrong port, wrong npm commands, outdated extension badge descriptions, outdated frontend mock-analysis description and wrong env vars",
+    "tags": [
+      "fixed",
+      "all",
+      "readmes",
+      "removed",
+      "non",
+      "existent",
+      "setup",
+      "scripts"
+    ],
+    "files": [
+      "agent/README.md",
+      "extension/README.md",
+      "frontend/README.md"
+    ],
+    "file_path": "agent/README.md",
+    "symbol_id": "",
+    "symbol_hash": "",
+    "created_at": "2026-05-29T10:12:28.268988+00:00",
+    "created_epoch": 1780049548,
+    "updated_at": "2026-05-29T10:12:28.268999+00:00",
+    "stale": false,
+    "stale_reason": "",
+    "observed_queries": [],
+    "evidence": {
+      "window_sec": 120,
+      "recent_action_kinds": [],
+      "recent_queries": []
+    }
+  },
+  {
+    "id": "mem:1780049548271",
+    "kind": "edit_observation",
+    "content": "Edited during active session",
+    "tags": [
+      "fixed",
+      "all",
+      "readmes",
+      "removed",
+      "non",
+      "existent",
+      "setup",
+      "scripts"
+    ],
+    "files": [
+      "extension/README.md"
+    ],
+    "file_path": "extension/README.md",
+    "symbol_id": "",
+    "symbol_hash": "",
+    "created_at": "2026-05-29T10:12:28.271086+00:00",
+    "created_epoch": 1780049548,
+    "updated_at": "2026-05-29T10:12:28.271099+00:00",
+    "stale": false,
+    "stale_reason": "",
+    "observed_queries": [],
+    "evidence": {
+      "source": "graph_register_edit",
+      "recent_action_kinds": [],
+      "recent_queries": [],
+      "edited": true
+    }
+  },
+  {
+    "id": "mem:1780049845149",
+    "kind": "decision",
+    "content": "Added missing NEXT_PUBLIC_EXTENSION_ID (required for extension session handoff) and optional NEXT_PUBLIC_EXTENSION_STORE_URL and NEXT_PUBLIC_ANALYSIS_API_URL to frontend env vars",
+    "tags": [
+      "added",
+      "missing",
+      "next_public_extension_id",
+      "required",
+      "extension",
+      "session",
+      "handoff",
+      "optional"
+    ],
+    "files": [
+      "CLAUDE.md"
+    ],
+    "file_path": "CLAUDE.md",
+    "symbol_id": "",
+    "symbol_hash": "",
+    "created_at": "2026-05-29T10:17:25.149504+00:00",
+    "created_epoch": 1780049845,
+    "updated_at": "2026-05-29T10:17:25.149513+00:00",
+    "stale": false,
+    "stale_reason": "",
+    "observed_queries": [
+      "verify CLAUDE.md accuracy against actual code"
+    ],
+    "evidence": {
+      "window_sec": 120,
+      "recent_action_kinds": [
+        "continue_retrieve",
+        "retrieve"
+      ],
+      "recent_queries": [
+        "verify CLAUDE.md accuracy against actual code"
+      ]
+    }
+  }
+]
