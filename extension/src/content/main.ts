@@ -16,6 +16,7 @@ import {
   addProcessingBatch,
   clearAllSeekbarMarkers,
   mergeSeekbarMarkers,
+  mergeSeekbarRanges,
   removeProcessingBatch,
   updateSeekbarOverlay
 } from './seekbar-markers';
@@ -789,14 +790,6 @@ async function requestCheckStart(
   }
 }
 
-function checkedRangesToFrameMarkers(ranges: CheckedRange[]): FrameMarker[] {
-  const markers: FrameMarker[] = [];
-  for (const range of ranges) {
-    markers.push({ timestamp_seconds: range.start_seconds, kind: 'authentic' });
-    markers.push({ timestamp_seconds: range.end_seconds, kind: 'authentic' });
-  }
-  return markers;
-}
 
 async function lookupCheckFirstFromBackend(
   metadata: VideoMetadataPayload,
@@ -851,9 +844,9 @@ function applyCheckFirstCachedState(
   const durationHint = metadata.duration_seconds;
   const record = lookup.record;
   if (record?.checked_ranges?.length) {
-    mergeSeekbarMarkers(
+    mergeSeekbarRanges(
       metadata.video_id,
-      checkedRangesToFrameMarkers(record.checked_ranges),
+      record.checked_ranges.map((r) => ({ kind: 'authentic' as const, start_seconds: r.start_seconds, end_seconds: r.end_seconds })),
       durationHint
     );
     updateSeekbarOverlay(metadata.video_id, extensionEnabled);

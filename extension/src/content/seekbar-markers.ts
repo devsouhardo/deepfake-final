@@ -7,6 +7,7 @@ const STYLE_ID = 'veri-real-seekbar-style';
 const MAX_MERGE_GAP_SECONDS = 1.85;
 
 const markersByVideoId = new Map<string, FrameMarker[]>();
+const rangesByVideoId = new Map<string, SeekbarSegment[]>();
 const durationByVideoId = new Map<string, number>();
 
 /** Per-video, per-scan in-flight frame batches (sent to agent, reply not yet applied). */
@@ -48,13 +49,14 @@ function clusterIntoRuns(sortedSameKind: FrameMarker[], maxGapSeconds: number): 
   return out;
 }
 
-function buildMergedSegments(markers: FrameMarker[]): SeekbarSegment[] {
+function buildMergedSegments(videoId: string, markers: FrameMarker[]): SeekbarSegment[] {
   const authentic = markers.filter((m) => m.kind === 'authentic').sort((a, b) => a.timestamp_seconds - b.timestamp_seconds);
   const deepfake = markers.filter((m) => m.kind === 'deepfake').sort((a, b) => a.timestamp_seconds - b.timestamp_seconds);
 
   const segments: SeekbarSegment[] = [
     ...clusterIntoRuns(authentic, MAX_MERGE_GAP_SECONDS),
-    ...clusterIntoRuns(deepfake, MAX_MERGE_GAP_SECONDS)
+    ...clusterIntoRuns(deepfake, MAX_MERGE_GAP_SECONDS),
+    ...(rangesByVideoId.get(videoId) ?? [])
   ];
 
   segments.sort((a, b) => a.start_seconds - b.start_seconds || a.end_seconds - b.end_seconds);
@@ -376,8 +378,28 @@ export function removeProcessingBatch(videoId: string, scanId: string, batchInde
   rerenderSeekbarOverlayFromCache();
 }
 
+export function mergeSeekbarRanges(
+  videoId: string,
+  ranges: Array<{ kind: FrameMarkerKind; start_seconds: number; end_seconds: number }>,
+  durationHintSeconds: number
+): void {
+  if (ranges.length === 0) return;
+  injectSeekbarStyles();
+  const existing = rangesByVideoId.get(videoId) ?? [];
+  rangesByVideoId.set(videoId, [...existing, ...ranges]);
+  const live = getLargestVideoDurationSeconds();
+  const hint = Math.max(
+    durationHintSeconds > 0 ? durationHintSeconds : 0,
+    live > 0 ? live : 0,
+    durationByVideoId.get(videoId) ?? 0,
+    1
+  );
+  durationByVideoId.set(videoId, hint);
+}
+
 export function clearAllSeekbarMarkers(): void {
   markersByVideoId.clear();
+  rangesByVideoId.clear();
   durationByVideoId.clear();
   processingBatchesByVideoId.clear();
   document.getElementById(OVERLAY_ID)?.remove();
@@ -406,7 +428,9 @@ export function updateSeekbarOverlay(
     processingByScan !== undefined &&
     [...processingByScan.values()].some((byBatch) => byBatch.size > 0);
 
-  if (markers.length === 0 && !hasProcessing) {
+  const hasRanges = (rangesByVideoId.get(currentVideoId)?.length ?? 0) > 0;
+
+  if (markers.length === 0 && !hasProcessing && !hasRanges) {
     document.getElementById(OVERLAY_ID)?.remove();
     return;
   }
@@ -440,7 +464,7 @@ export function updateSeekbarOverlay(
   overlayRoot.replaceChildren();
 
   const parentWidth = Math.max(parent.clientWidth, 1);
-  const segments = buildMergedSegments(markers);
+  const segments = buildMergedSegments(currentVideoId, markers);
 
   const appendSegmentLi = (seg: SeekbarSegment, className: string): void => {
     const li = document.createElement('li');

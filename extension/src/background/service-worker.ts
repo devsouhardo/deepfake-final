@@ -437,11 +437,11 @@ async function postCheckStart(payload: CheckStartPayload): Promise<CheckStartSer
       throw new Error(`check/start status ${res.status}: ${text}`);
     }
 
-    const record = raw as unknown as CheckFirstRecord;
+    const record = (raw.check_first ?? null) as CheckFirstRecord | null;
     const videoUuid =
       typeof raw.video_uuid === 'string'
         ? raw.video_uuid
-        : typeof record.video_uuid === 'string'
+        : typeof record?.video_uuid === 'string'
           ? record.video_uuid
           : payload.video_uuid;
 
@@ -453,15 +453,16 @@ async function postCheckStart(payload: CheckStartPayload): Promise<CheckStartSer
       return { ok: false, error: 'video_uuid mismatch' };
     }
 
-    const verifyResult = record.final_status || record.coverage_status || record.analysis_status
-      ? checkFirstToVerifyResult(record)
-      : undefined;
+    const verifyResult =
+      record && (record.final_status || record.coverage_status || record.analysis_status)
+        ? checkFirstToVerifyResult(record)
+        : undefined;
 
     return {
       ok: true,
       video_uuid: videoUuid,
-      found: Boolean(record.final_status || record.coverage_status === 'partial'),
-      record,
+      found: Boolean(record?.final_status || record?.coverage_status === 'partial'),
+      record: record ?? undefined,
       verifyResult
     };
   } catch (err) {
