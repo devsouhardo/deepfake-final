@@ -330,6 +330,14 @@ async function bootstrap(): Promise<void> {
     scheduleReposition();
   });
 
+  window.addEventListener('yt-navigate-finish', () => {
+    if (extensionEnabled) {
+      regularVideoScanState.currentVideoId = null;
+      regularVideoScanState.scanTriggered = false;
+      void reconcileRegularVideoScan();
+    }
+  });
+
   setInterval(() => {
     if (extensionEnabled) {
       reconcileShortsScanSession();
@@ -919,6 +927,15 @@ async function maybeVerifyMedia(media: MediaElement, force = false): Promise<voi
   if (media instanceof HTMLVideoElement && extracted?.platform === 'youtube') {
     const metadata = extractYouTubeMetadata(media);
     if (metadata) {
+      if (
+        activeFrameCaptureSession?.metadata.video_id === metadata.video_id &&
+        !activeFrameCaptureSession.stopped &&
+        !activeFrameCaptureSession.sendAuthorized
+      ) {
+        await authorizeRegularVideoFrameSending(activeFrameCaptureSession, media, metadata);
+        return;
+      }
+
       void sendVideoMetadataMessage(metadata);
 
       if (USE_BACKEND_ORCHESTRATOR) {
@@ -1372,6 +1389,83 @@ async function authorizeShortsFrameSending(
   scheduleReposition();
 
   void sendVideoMetadataMessage(session.metadata);
+  await flushCapturedFrames(session, { final: session.captureComplete });
+  return true;
+}
+
+async function authorizeRegularVideoFrameSending(
+  session: FrameCaptureSession,
+  media: HTMLVideoElement,
+  metadata: VideoMetadataPayload
+): Promise<boolean> {
+  if (USE_BACKEND_ORCHESTRATOR) {
+    const startOutcome = await requestCheckStart(media, metadata, 'youtube');
+    if (startOutcome === 'gated') {
+      const contentIdentity = session.contentIdentity;
+      upsertIdentityState(contentIdentity, {
+        status: 'error',
+        result: {
+          trustLevel: 'gray',
+          label: 'Setup required',
+          reason: 'Sign in and complete onboarding to check videos.',
+          source: 'account-gate'
+        },
+        startedAt: Date.now(),
+        requestId: nextVerificationRequestId,
+        lastMediaRef: media
+      });
+      syncActiveStateFromVisibleMedia(contentIdentity);
+      stopFrameCaptureSession('account-gate');
+      return false;
+    }
+    if (startOutcome && startOutcome !== 'skipped' && startOutcome.found && startOutcome.verifyResult) {
+      applyCheckFirstCachedState(media, metadata, session.contentIdentity, startOutcome);
+      if (startOutcome.verifyResult.skipFrameCapture) {
+        markFrameCaptureCompleted(metadata);
+        pushAnalysisPillFact('Loaded prior verification from database.');
+        stopFrameCaptureSession('check-first-cache');
+        return false;
+      }
+    }
+  } else {
+    const checkFirstLookup = await lookupCheckFirstFromBackend(metadata, 'youtube');
+    if (checkFirstLookup?.found && checkFirstLookup.verifyResult) {
+      applyCheckFirstCachedState(media, metadata, session.contentIdentity, checkFirstLookup);
+      if (checkFirstLookup.verifyResult.skipFrameCapture) {
+        markFrameCaptureCompleted(metadata);
+        pushAnalysisPillFact('Loaded prior verification from database.');
+        stopFrameCaptureSession('check-first-cache');
+        return false;
+      }
+    }
+  }
+
+  session.sendAuthorized = true;
+
+  const contentIdentity = session.contentIdentity;
+  const current = verificationByIdentity.get(contentIdentity);
+  const requestId = current?.requestId ?? nextVerificationRequestId++;
+  const pending = normalizeCardResult({
+    trustLevel: 'yellow',
+    label: 'Checking',
+    reason: 'Sending buffered frames to the agent for analysis.',
+    source: 'extension',
+    isDeepfake: undefined
+  });
+
+  hoveredMedia = media;
+  upsertIdentityState(contentIdentity, {
+    status: 'checking',
+    result: pending,
+    startedAt: current?.startedAt ?? Date.now(),
+    requestId,
+    lastMediaRef: media
+  });
+  syncActiveStateFromVisibleMedia(contentIdentity);
+  updateAllButtonDisabledStates();
+  scheduleReposition();
+
+  void sendVideoMetadataMessage(metadata);
   await flushCapturedFrames(session, { final: session.captureComplete });
   return true;
 }
@@ -1902,54 +1996,16 @@ async function reconcileRegularVideoScan(): Promise<void> {
 
   if (regularVideoScanState.scanTriggered || isFrameCaptureAlreadyCompleted(metadata)) return;
 
+  if (
+    activeFrameCaptureSession?.metadata.video_id === metadata.video_id &&
+    !activeFrameCaptureSession.stopped
+  ) {
+    regularVideoScanState.scanTriggered = true;
+    return;
+  }
+
   regularVideoScanState.scanTriggered = true;
-  void sendVideoMetadataMessage(metadata);
-
-  const contentIdentity = getMediaContentIdentity(media);
-
-  if (USE_BACKEND_ORCHESTRATOR) {
-    const startOutcome = await requestCheckStart(media, metadata, 'youtube');
-    if (startOutcome === 'gated') {
-      upsertIdentityState(contentIdentity, {
-        status: 'error',
-        result: {
-          trustLevel: 'gray',
-          label: 'Setup required',
-          reason: 'Sign in and complete onboarding to check videos.',
-          source: 'account-gate'
-        },
-        startedAt: Date.now(),
-        requestId: nextVerificationRequestId,
-        lastMediaRef: media
-      });
-      syncActiveStateFromVisibleMedia(contentIdentity);
-      return;
-    }
-    if (startOutcome && startOutcome !== 'skipped') {
-      if (startOutcome.found && startOutcome.verifyResult) {
-        applyCheckFirstCachedState(media, metadata, contentIdentity, startOutcome);
-        if (startOutcome.verifyResult.skipFrameCapture) {
-          markFrameCaptureCompleted(metadata);
-          pushAnalysisPillFact('Loaded prior verification from database.');
-          return;
-        }
-      }
-    }
-  } else {
-    const checkFirstLookup = await lookupCheckFirstFromBackend(metadata, 'youtube');
-    if (checkFirstLookup?.found && checkFirstLookup.verifyResult) {
-      applyCheckFirstCachedState(media, metadata, contentIdentity, checkFirstLookup);
-      if (checkFirstLookup.verifyResult.skipFrameCapture) {
-        markFrameCaptureCompleted(metadata);
-        pushAnalysisPillFact('Loaded prior verification from database.');
-        return;
-      }
-    }
-  }
-
-  if (!isFrameCaptureAlreadyCompleted(metadata)) {
-    startFrameCaptureSession(media, metadata);
-  }
+  startFrameCaptureSession(media, metadata, { sendAuthorized: false });
 }
 
 function createFrameCaptureScanId(metadata: VideoMetadataPayload): string {
