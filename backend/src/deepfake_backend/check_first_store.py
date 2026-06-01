@@ -506,6 +506,31 @@ class CheckFirstStore:
             )
 
 
+    async def update_audio_result(
+        self,
+        *,
+        video_uuid: str,
+        verdict: str,
+        confidence: float | None,
+    ) -> None:
+        now = datetime.now(tz=UTC)
+        async with self._pool.acquire() as conn:
+            await conn.execute(
+                """
+                UPDATE public.check_first
+                SET audio_verdict = $2,
+                    audio_confidence = $3,
+                    audio_analyzed_at = $4,
+                    last_checked_at = $4
+                WHERE video_uuid = $1
+                """,
+                video_uuid,
+                verdict,
+                confidence,
+                now,
+            )
+
+
 async def sync_check_first_after_job(
     job_store: Any,
     job_id: str,

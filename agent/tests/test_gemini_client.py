@@ -73,15 +73,12 @@ def test_analyze_grids_with_gemini_repairs_invalid_response(monkeypatch, tmp_pat
     assert image_part.inline_data.mime_type == "image/png"
 
 
-def test_analyze_audio_with_gemini_uses_one_line_audio_prompt(monkeypatch, tmp_path: Path) -> None:
-    audio_path = tmp_path / "audio.webm"
-    audio_path.write_bytes(b"audio")
-
+def test_analyze_audio_with_gemini_uses_one_line_audio_prompt(monkeypatch) -> None:
     fake_client = _FakeClient(["Yes - Confidence: 88%"])
     monkeypatch.setattr("deepfake_grid_analyzer.gemini_client.genai.Client", lambda api_key: fake_client)
 
     result = analyze_audio_with_gemini(
-        audio_path,
+        b"audio",
         "audio/webm",
         Settings(gemini_api_key="test-key", gemini_model="gemini-3.1-flash-lite-preview", request_timeout_seconds=90),
     )
@@ -93,15 +90,12 @@ def test_analyze_audio_with_gemini_uses_one_line_audio_prompt(monkeypatch, tmp_p
     assert "Respond with exactly one line and nothing else." in prompt
 
 
-def test_analyze_audio_with_gemini_falls_back_to_configured_model(monkeypatch, tmp_path: Path) -> None:
-    audio_path = tmp_path / "audio.webm"
-    audio_path.write_bytes(b"audio")
-
+def test_analyze_audio_with_gemini_falls_back_to_configured_model(monkeypatch) -> None:
     fake_client = _FakeClient([RuntimeError("primary unavailable"), "No - Confidence: 0%"])
     monkeypatch.setattr("deepfake_grid_analyzer.gemini_client.genai.Client", lambda api_key: fake_client)
 
     result = analyze_audio_with_gemini(
-        audio_path,
+        b"audio",
         "audio/webm",
         Settings(
             gemini_api_key="test-key",

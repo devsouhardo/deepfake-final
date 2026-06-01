@@ -1,4 +1,5 @@
 import type {
+  AudioAnalysisRequestMessage,
   CheckFirstLookupMessage,
   CheckFirstRecord,
   CheckStartPayload,
@@ -212,7 +213,7 @@ async function getAuthenticatedUserId(): Promise<string | null> {
 
 async function authorizedBackendFetch(url: string, init?: RequestInit): Promise<Response> {
   const headers = new Headers(init?.headers);
-  if (init?.body && !headers.has('Content-Type')) {
+  if (init?.body && !(init.body instanceof FormData) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
 
@@ -327,6 +328,22 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
     return true;
   }
   
+  if (message.type === 'AUDIO_ANALYSIS_REQUEST') {
+    void (async () => {
+      try {
+        const result = await handleAudioAnalysis(message.payload);
+        sendResponse({ ok: true, ...result });
+      } catch (err) {
+        console.warn('[VERI-Real] Audio analysis failed:', err);
+        sendResponse({
+          ok: false,
+          error: err instanceof Error ? err.message : String(err)
+        });
+      }
+    })();
+    return true;
+  }
+
   if (message.type !== 'VERIFY_MEDIA') {
     return false;
   }
@@ -420,11 +437,11 @@ async function postCheckStart(payload: CheckStartPayload): Promise<CheckStartSer
       throw new Error(`check/start status ${res.status}: ${text}`);
     }
 
-    const record = raw as unknown as CheckFirstRecord;
+    const record = (raw.check_first ?? null) as CheckFirstRecord | null;
     const videoUuid =
       typeof raw.video_uuid === 'string'
         ? raw.video_uuid
-        : typeof record.video_uuid === 'string'
+        : typeof record?.video_uuid === 'string'
           ? record.video_uuid
           : payload.video_uuid;
 
@@ -436,15 +453,16 @@ async function postCheckStart(payload: CheckStartPayload): Promise<CheckStartSer
       return { ok: false, error: 'video_uuid mismatch' };
     }
 
-    const verifyResult = record.final_status || record.coverage_status || record.analysis_status
-      ? checkFirstToVerifyResult(record)
-      : undefined;
+    const verifyResult =
+      record && (record.final_status || record.coverage_status || record.analysis_status)
+        ? checkFirstToVerifyResult(record)
+        : undefined;
 
     return {
       ok: true,
       video_uuid: videoUuid,
-      found: Boolean(record.final_status || record.coverage_status === 'partial'),
-      record,
+      found: Boolean(record?.final_status || record?.coverage_status === 'partial'),
+      record: record ?? undefined,
       verifyResult
     };
   } catch (err) {
@@ -999,6 +1017,65 @@ function videoAgentStateToVerifyResult(state: VideoAgentAnalysisState): VerifyRe
     source: 'agent',
     isDeepfake: undefined
   };
+}
+
+async function handleAudioAnalysis(
+  payload: AudioAnalysisRequestMessage['payload']
+): Promise<{ verdict: 'deepfake' | 'authentic'; confidence: number | null }> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), 130000);
+  try {
+    const binaryStr = atob(payload.audio_base64);
+    const bytes = new Uint8Array(binaryStr.length);
+    for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i);
+    const audioBlob = new Blob([bytes], { type: payload.mime_type.split(';')[0].trim() });
+
+    if (USE_BACKEND_ORCHESTRATOR) {
+      const form = new FormData();
+      form.append('audio', audioBlob, 'audio.webm');
+      form.append('scan_id', payload.scan_id);
+      form.append('mime_type', payload.mime_type);
+      if (payload.duration_seconds != null) form.append('duration_seconds', String(payload.duration_seconds));
+      if (payload.uid) form.append('uid', payload.uid);
+      const res = await authorizedBackendFetch(
+        `${BACKEND_BASE}/v1/videos/${encodeURIComponent(payload.video_id)}/audio`,
+        { method: 'POST', body: form, signal: controller.signal }
+      );
+      const text = await res.text();
+      if (!res.ok) {
+        throw new Error(`Backend audio status ${res.status}: ${text}`);
+      }
+      const data = JSON.parse(text) as { verdict: string; confidence: number | null };
+      const verdict = data.verdict === 'deepfake' ? 'deepfake' : 'authentic';
+      return { verdict, confidence: data.confidence ?? null };
+    } else {
+      const form = new FormData();
+      form.append('audio', audioBlob, 'audio.webm');
+      form.append('request_id', `${payload.scan_id}:audio`);
+      form.append('video_uuid', payload.video_uuid);
+      form.append('mime_type', payload.mime_type);
+      if (payload.duration_seconds != null) form.append('duration_seconds', String(payload.duration_seconds));
+      const res = await fetch(`${AGENT_BASE}/v1/analyze/audio`, {
+        method: 'POST',
+        body: form,
+        signal: controller.signal
+      });
+      const text = await res.text();
+      if (!res.ok) {
+        throw new Error(`Agent audio status ${res.status}: ${text}`);
+      }
+      const data = JSON.parse(text) as { verdict: string; confidence?: number };
+      const verdict = data.verdict === 'deepfake' ? 'deepfake' : 'authentic';
+      return { verdict, confidence: data.confidence ?? null };
+    }
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('Audio analysis request timed out.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
+  }
 }
 
 async function forwardMetadataToBackend(payload: VideoMetadataPayload): Promise<void> {

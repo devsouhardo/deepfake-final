@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
 import re
 
 from google import genai
@@ -259,7 +258,7 @@ def analyze_grids_with_gemini(
     reraise=True,
 )
 def analyze_audio_with_gemini(
-    audio_path: Path,
+    audio_bytes: bytes,
     mime_type: str,
     settings: Settings,
     *,
@@ -267,17 +266,15 @@ def analyze_audio_with_gemini(
 ) -> dict[str, object]:
     if not settings.gemini_api_key:
         raise GeminiAnalysisError("GEMINI_API_KEY is empty")
-    if not audio_path.exists():
-        raise GeminiAnalysisError("Audio file does not exist")
 
     client = client or genai.Client(api_key=settings.gemini_api_key)
-    uploaded_file = client.files.upload(file=str(audio_path))
+    base_mime = mime_type.split(";")[0].strip()
     response = _generate_content_with_fallback(
         client,
         settings,
         contents=[
             AUDIO_DEEPFAKE_PROMPT,
-            types.Part.from_uri(file_uri=uploaded_file.uri, mime_type=mime_type),
+            types.Part.from_bytes(data=audio_bytes, mime_type=base_mime),
         ],
         config=types.GenerateContentConfig(temperature=0.0, max_output_tokens=32),
     )

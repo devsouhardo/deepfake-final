@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import base64
-import mimetypes
 from pathlib import Path
 from typing import Callable, ContextManager
 
@@ -89,11 +87,9 @@ class AudioAnalyzer:
         *,
         settings: Settings | None = None,
         model_version: str = "gemini-v1",
-        workspace_factory: WorkspaceFactory | None = None,
     ) -> None:
         self._settings = settings or get_settings()
         self._model_version = model_version
-        self._workspace_factory = workspace_factory or temporary_workspace
         self._gemini_client = (
             genai.Client(api_key=self._settings.gemini_api_key)
             if self._settings.gemini_api_key
@@ -101,12 +97,7 @@ class AudioAnalyzer:
         )
 
     def analyze(self, request: AudioAnalysisRequest) -> AudioAnalysisResponse:
-        with self._workspace_factory() as workspace_root:
-            workspace = Path(workspace_root)
-            suffix = mimetypes.guess_extension(request.mime_type) or ".bin"
-            audio_path = workspace / f"audio{suffix}"
-            audio_path.write_bytes(_decode_base64(request.audio_base64))
-            result = analyze_audio_with_gemini(audio_path, request.mime_type, self._settings, client=self._gemini_client)
+        result = analyze_audio_with_gemini(request.audio_bytes, request.mime_type, self._settings, client=self._gemini_client)
 
         return AudioAnalysisResponse(
             request_id=request.request_id,
@@ -117,7 +108,3 @@ class AudioAnalyzer:
             model_version=self._model_version,
             status="ok",
         )
-
-
-def _decode_base64(value: str) -> bytes:
-    return base64.b64decode(value.encode("ascii"), validate=True)

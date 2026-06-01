@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+Guidance to Claude Code (claude.ai/code) for this repo.
 
 ## Monorepo layout
 
@@ -71,7 +71,7 @@ pnpm build  # production build
 
 ## Environment setup
 
-Copy `.env.example` → `.env` in each service directory. Required secrets:
+Copy `.env.example` → `.env` in each service dir. Required secrets:
 
 - **agent**: `GEMINI_API_KEY`
 - **backend**: `SUPABASE_S3_*` (frames bucket), `REDIS_URL`, `SUPABASE_URL` + `SUPABASE_JWT_SECRET` (auth), optionally `STRIPE_*` + `DATABASE_URL` for billing/accounts
@@ -96,7 +96,7 @@ Extension (YouTube)
   → Extension polls GET /v1/jobs/{id} → shows verdict overlay
 ```
 
-Alternatively, the extension can skip the backend entirely via `VITE_AGENT_BASE` (direct agent mode, no S3/Redis/check_first).
+Alternatively, extension can skip backend via `VITE_AGENT_BASE` (direct agent mode, no S3/Redis/check_first).
 
 ### Agent (`agent/src/deepfake_grid_analyzer/`)
 
@@ -110,13 +110,13 @@ Alternatively, the extension can skip the backend entirely via `VITE_AGENT_BASE`
 
 ### Backend (`backend/src/deepfake_backend/`)
 
-- `main.py` — FastAPI app factory; all routes defined inline; lifespan starts in-process workers
-- `redis_store.py` — `JobStore`: all Redis operations; `run_worker_loop` drives job processing
+- `main.py` — FastAPI app factory; all routes inline; lifespan starts in-process workers
+- `redis_store.py` — `JobStore`: all Redis ops; `run_worker_loop` drives job processing
 - `check_first_store.py` — global per-video verdict table (Postgres `public.check_first`)
 - `user_accounts_store.py` / `user_video_checks_store.py` — per-user data (optional, `USER_DB_ENABLED`)
 - `auth.py` — Supabase JWT verification (ES256 via JWKS or legacy HS256)
 - `account_gates.py` — enforces daily limits and access status checks
-- `billing/stripe_service.py` — Stripe Checkout, portal, and webhook handling
+- `billing/stripe_service.py` — Stripe Checkout, portal, webhook handling
 - `storage.py` — Supabase S3-compatible frame upload/delete via boto3
 - `config.py` — `Settings` (pydantic-settings); single source for all env vars
 
@@ -132,7 +132,7 @@ Redis key schema: all keys prefixed `df:`. Job keys: `df:job:{id}`. Quota keys: 
 - `lib/extension-handoff.ts` — posts session token to extension via `chrome.runtime.sendMessage`
 - Design tokens in `globals.css` follow `DESIGN.md`: single teal accent `#07c7aa`, dark navy bg, verdict colors only for Real/Deepfake/Not Sure
 
-Onboarding step order: `auth` → `phone` (optional, gated by `NEXT_PUBLIC_PHONE_VERIFICATION_REQUIRED`) → `billing` → `done`. `onboarding_status` field on the account drives which page the guard redirects to. When triggered from extension, `?source=extension` propagates through every redirect so `sendSessionToExtension` fires on completion.
+Onboarding step order: `auth` → `phone` (optional, gated by `NEXT_PUBLIC_PHONE_VERIFICATION_REQUIRED`) → `billing` → `done`. `onboarding_status` field on account drives which page guard redirects to. When triggered from extension, `?source=extension` propagates through every redirect so `sendSessionToExtension` fires on completion.
 
 ### Extension (`extension/src/`)
 
@@ -143,9 +143,9 @@ Onboarding step order: `auth` → `phone` (optional, gated by `NEXT_PUBLIC_PHONE
   - `chrome.storage.sync` key `veriRealEnabled` — global on/off toggle; toggling off stops all scans and clears all badges
   - Verification identity state: keyed by content identity string, TTL 10 min (`VERIFICATION_TTL_MS`), max 50 entries (`MAX_VERIFICATION_IDENTITIES`)
   - Context recovery: up to 3 attempts (`MAX_CONTEXT_RECOVERY_ATTEMPTS`) on extension context invalidation before giving up
-  - Opens `VITE_ONBOARDING_URL?source=extension` in new tab when backend returns a gate/auth error
+  - Opens `VITE_ONBOARDING_URL?source=extension` in new tab when backend returns gate/auth error
 - `content/analysis-status-pill.ts` — DOM overlay showing analysis status
-- `content/seekbar-markers.ts` — marks suspicious frames on the seekbar
+- `content/seekbar-markers.ts` — marks suspicious frames on seekbar
 - `background/service-worker.ts` — handles messages, stores session token, calls backend/agent; `buildAgentBatchFormData` constructs multipart form with `scan_id`, `batch_index`, `batch_start_frame`, `batch_end_frame`, per-frame metadata
 - `popup/App.tsx` — React popup UI
 - `shared/types.ts` — all shared TypeScript types across content/background/popup
@@ -162,94 +162,80 @@ Run in order against Supabase SQL Editor (`backend/migrations/`):
 
 ## Key invariants
 
-- **Agent is batch-level only.** Never makes uid-level or final video decisions — that's the backend's job.
-- **Frame numbers are global and 1-based**, never reset between batches within a scan.
+- **Agent is batch-level only.** Never makes uid-level or final video decisions — backend's job.
+- **Frame numbers are global and 1-based**, never reset between batches within scan.
 - **`check_first` is global** (not per-user). Any user's completed scan updates it for everyone.
-- **`USER_DB_ENABLED=false`** disables all account/billing routes (they return 503). Core frame analysis still works.
-- **`DELETE_FRAMES_AFTER_SUCCESS=true`** — S3 objects are deleted after successful agent response. Set false to keep frames for debugging.
+- **`USER_DB_ENABLED=false`** disables all account/billing routes (return 503). Core frame analysis still works.
+- **`DELETE_FRAMES_AFTER_SUCCESS=true`** — S3 objects deleted after successful agent response. Set false to keep frames for debugging.
 - Backend auth routes by JWT `alg` header: `HS256` tokens use `SUPABASE_JWT_SECRET`; all other algs (e.g. ES256 from Supabase JWT Signing Keys) use JWKS fetched from `SUPABASE_URL`.
-- **Extension on/off** is `chrome.storage.sync` key `veriRealEnabled` (boolean); toggling off calls `stopShortsScanSession` and `clearAllBadges` — do not bypass this with direct DOM manipulation.
-- **Extension onboarding flow**: `?source=extension` query param propagates through every onboarding redirect; `useOnboardingSession.fromExtension` is the canonical flag; `querySuffix` must be appended to all `router.replace` calls in onboarding pages.
-- **Frame capture deduplication**: `completedFrameCaptureKeys` map keyed by `youtube:{video_id}:{duration}` prevents re-scanning same video in a session.
+- **Extension on/off** is `chrome.storage.sync` key `veriRealEnabled` (boolean); toggling off calls `stopShortsScanSession` and `clearAllBadges` — do not bypass with direct DOM manipulation.
+- **Extension onboarding flow**: `?source=extension` propagates through every onboarding redirect; `useOnboardingSession.fromExtension` is canonical flag; `querySuffix` must append to all `router.replace` calls in onboarding pages.
+- **Frame capture deduplication**: `completedFrameCaptureKeys` map keyed by `youtube:{video_id}:{duration}` prevents re-scanning same video in session.
 
 <!-- dgc-policy-v11 -->
 # Dual-Graph Context Policy
 
-This project uses a local dual-graph MCP server for efficient context retrieval.
+Project uses local dual-graph MCP server for efficient context retrieval.
 
 ## MANDATORY: Always follow this order
 
 1. **Call `graph_continue` first** — before any file exploration, grep, or code reading.
 
-2. **If `graph_continue` returns `needs_project=true`**: call `graph_scan` with the
-   current project directory (`pwd`). Do NOT ask the user.
+2. **If `graph_continue` returns `needs_project=true`**: call `graph_scan` with current project dir (`pwd`). Do NOT ask user.
 
-3. **If `graph_continue` returns `skip=true`**: project has fewer than 5 files.
-   Do NOT do broad or recursive exploration. Read only specific files if their names
-   are mentioned, or ask the user what to work on.
+3. **If `graph_continue` returns `skip=true`**: project has fewer than 5 files. Do NOT do broad or recursive exploration. Read only specific files if names mentioned, or ask user what to work on.
 
 4. **Read `recommended_files`** using `graph_read` — **one call per file**.
-   - `graph_read` accepts a single `file` parameter (string). Call it separately for each
-     recommended file. Do NOT pass an array or batch multiple files into one call.
-   - `recommended_files` may contain `file::symbol` entries (e.g. `src/auth.ts::handleLogin`).
-     Pass them verbatim to `graph_read(file: "src/auth.ts::handleLogin")` — it reads only
-     that symbol's lines, not the full file.
-   - Example: if `recommended_files` is `["src/auth.ts::handleLogin", "src/db.ts"]`,
-     call `graph_read(file: "src/auth.ts::handleLogin")` and `graph_read(file: "src/db.ts")`
-     as two separate calls (they can be parallel).
+   - `graph_read` accepts single `file` parameter (string). Call separately for each recommended file. Do NOT pass array or batch multiple files into one call.
+   - `recommended_files` may contain `file::symbol` entries (e.g. `src/auth.ts::handleLogin`). Pass verbatim to `graph_read(file: "src/auth.ts::handleLogin")` — reads only that symbol's lines, not full file.
+   - Example: if `recommended_files` is `["src/auth.ts::handleLogin", "src/db.ts"]`, call `graph_read(file: "src/auth.ts::handleLogin")` and `graph_read(file: "src/db.ts")` as two separate calls (can be parallel).
 
-5. **Check `confidence` and obey the caps strictly:**
+5. **Check `confidence` and obey caps strictly:**
    - `confidence=high` -> Stop. Do NOT grep or explore further.
-   - `confidence=medium` -> If recommended files are insufficient, call `fallback_rg`
-     at most `max_supplementary_greps` time(s) with specific terms, then `graph_read`
-     at most `max_supplementary_files` additional file(s). Then stop.
-   - `confidence=low` -> Call `fallback_rg` at most `max_supplementary_greps` time(s),
-     then `graph_read` at most `max_supplementary_files` file(s). Then stop.
+   - `confidence=medium` -> If recommended files insufficient, call `fallback_rg` at most `max_supplementary_greps` time(s) with specific terms, then `graph_read` at most `max_supplementary_files` additional file(s). Then stop.
+   - `confidence=low` -> Call `fallback_rg` at most `max_supplementary_greps` time(s), then `graph_read` at most `max_supplementary_files` file(s). Then stop.
 
 ## Token Usage
 
-A `token-counter` MCP is available for tracking live token usage.
+`token-counter` MCP available for tracking live token usage.
 
-- To check how many tokens a large file or text will cost **before** reading it:
-  `count_tokens({text: "<content>"})`
-- To log actual usage after a task completes (if the user asks):
-  `log_usage({input_tokens: <est>, output_tokens: <est>, description: "<task>"})`
-- To show the user their running session cost:
-  `get_session_stats()`
+- Check tokens before reading large file/text: `count_tokens({text: "<content>"})`
+- Log actual usage after task (if user asks): `log_usage({input_tokens: <est>, output_tokens: <est>, description: "<task>"})`
+- Show running session cost: `get_session_stats()`
 
-Live dashboard URL is printed at startup next to "Token usage".
+Live dashboard URL printed at startup next to "Token usage".
 
 ## Rules
 
 - Do NOT use `rg`, `grep`, or bash file exploration before calling `graph_continue`.
 - Do NOT do broad/recursive exploration at any confidence level.
-- `max_supplementary_greps` and `max_supplementary_files` are hard caps - never exceed them.
+- `max_supplementary_greps` and `max_supplementary_files` are hard caps — never exceed.
 - Do NOT dump full chat history.
 - Do NOT call `graph_retrieve` more than once per turn.
-- After edits, call `graph_register_edit` with the changed files. Use `file::symbol` notation (e.g. `src/auth.ts::handleLogin`) when the edit targets a specific function, class, or hook.
+- After edits, call `graph_register_edit` with changed files. Use `file::symbol` notation (e.g. `src/auth.ts::handleLogin`) when edit targets specific function, class, or hook.
 
 ## Context Store
 
-Whenever you make a decision, identify a task, note a next step, fact, or blocker during a conversation, call `graph_add_memory`.
+When making decision, identifying task, noting next step, fact, or blocker, call `graph_add_memory`.
 
-**To add an entry:**
+**To add entry:**
 ```
 graph_add_memory(type="decision|task|next|fact|blocker", content="one sentence max 15 words", tags=["topic"], files=["relevant/file.ts"])
 ```
 
-**Do NOT write context-store.json directly** — always use `graph_add_memory`. It applies pruning and keeps the store healthy.
+**Do NOT write context-store.json directly** — always use `graph_add_memory`. Applies pruning, keeps store healthy.
 
 **Rules:**
 - Only log things worth remembering across sessions (not every minor detail)
 - `content` must be under 15 words
-- `files` lists the files this decision/task relates to (can be empty)
-- Log immediately when the item arises — not at session end
+- `files` lists files this decision/task relates to (can be empty)
+- Log immediately when item arises — not at session end
 
 ## Session End
 
-When the user signals they are done (e.g. "bye", "done", "wrap up", "end session"), proactively update `CONTEXT.md` in the project root with:
+When user signals done (e.g. "bye", "done", "wrap up", "end session"), update `CONTEXT.md` in project root with:
 - **Current Task**: one sentence on what was being worked on
 - **Key Decisions**: bullet list, max 3 items
 - **Next Steps**: bullet list, max 3 items
 
-Keep `CONTEXT.md` under 20 lines total. Do NOT summarize the full conversation — only what's needed to resume next session.
+Keep `CONTEXT.md` under 20 lines total. Do NOT summarize full conversation — only what's needed to resume next session.

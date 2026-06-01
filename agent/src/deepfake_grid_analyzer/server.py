@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import ClassVar
 
 from .analyzer import AudioAnalyzer, BatchAnalyzer
-from .contracts import ValidationError, parse_audio_request, parse_batch_request
+from .contracts import ValidationError, parse_audio_request, parse_batch_request, parse_multipart_audio_request
 from .s3_batch import parse_s3_batch_request
 
 
@@ -69,8 +69,12 @@ class DeepfakeAgentRequestHandler(BaseHTTPRequestHandler):
                 response = self.server.analyzer.analyze(request)
                 response_payload = response.to_dict()
             else:
-                payload = json.loads(raw_body.decode("utf-8"))
-                request = parse_audio_request(payload)
+                content_type = self.headers.get("Content-Type", "")
+                if content_type.lower().startswith("multipart/form-data"):
+                    request = parse_multipart_audio_request(raw_body, content_type)
+                else:
+                    payload = json.loads(raw_body.decode("utf-8"))
+                    request = parse_audio_request(payload)
                 response = self.server.audio_analyzer.analyze(request)
                 response_payload = response.to_dict()
         except json.JSONDecodeError:
