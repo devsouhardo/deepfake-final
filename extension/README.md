@@ -1,38 +1,35 @@
 # VERI-Real Browser Extension
 
-Manifest V3 Chrome extension built with React + TypeScript.
+Manifest V3 Chrome extension — TypeScript + Vite + @crxjs.
 
 ## Features
 
-- Scans all pages for on-screen `img` and `video` elements in real time.
-- Computes a deterministic media signature in the content script.
-- Re-checks media when source changes and on a timed interval for live content.
-- Uses bounded concurrency to reduce request spikes on media-dense pages.
-- Falls back to compressed frame snapshots when direct media URLs are unavailable.
-- Sends signatures and media URLs to the orchestrator (`/api/verify`) with media type metadata.
-- Overlays a trust badge on each media element:
-  - Green: blockchain match (`Verified Human`)
-  - Yellow: no chain match, but AI says likely human or unsupported source fallback
-  - Red: AI flags synthetic manipulation
+- YouTube deepfake detection: captures frames from regular videos and YouTube Shorts at constant 4 fps
+- 20-frame batches sent to backend or directly to agent
+- Real-time seekbar markers on suspicious frames
+- Analysis status pill showing current scan progress
+- On/off toggle persisted in `chrome.storage.sync` (`veriRealEnabled`)
 
-## Run
-
-1. Install dependencies.
-   ```bash
-   npm install
-   ```
-2. (Optional) configure API base URL.
-   ```bash
-   cp .env.example .env
-   ```
-3. Build the extension.
-   ```bash
-   npm run build
-   ```
-4. In Chrome, open `chrome://extensions`, enable Developer Mode, and load unpacked from `dist/`.
-
-## Dev mode
+## Run (development)
 
 ```bash
-npm run dev
+pnpm install
+cp .env.example .env
+pnpm dev    # Vite HMR build into dist/
 ```
+
+Load unpacked: Chrome → `chrome://extensions` → Developer Mode → Load unpacked → select `dist/`.
+
+## Build (production)
+
+```bash
+pnpm build
+```
+
+## Environment
+
+| Variable | Required | Description |
+|----------|----------|-------------|
+| `VITE_BACKEND_BASE` | One required | Backend API base URL — enables backend-orchestrated mode (S3 + Redis + check_first) |
+| `VITE_AGENT_BASE` | One required | Agent direct URL — skips backend, no S3/Redis/check_first |
+| `VITE_ONBOARDING_URL` | Optional | Onboarding page URL opened when user not authenticated (default: `http://localhost:3000/onboarding`) |

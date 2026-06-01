@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from pathlib import Path
 import re
 
 from google import genai
@@ -204,6 +203,7 @@ def analyze_grids_with_gemini(
     grid_images: list[GridImage],
     settings: Settings,
     *,
+    client: genai.Client | None = None,
     total_frames: int | None = None,
     frame_bounds: tuple[int, int] | None = None,
 ) -> AnalysisResult:
@@ -212,7 +212,7 @@ def analyze_grids_with_gemini(
     if not grid_images:
         raise GeminiAnalysisError("No grids to analyze")
 
-    client = genai.Client(api_key=settings.gemini_api_key)
+    client = client or genai.Client(api_key=settings.gemini_api_key)
 
     parts: list[types.Part | str] = [DEEPFAKE_PROMPT + _build_bounds_hint(total_frames, frame_bounds)]
     for grid_image in sorted(grid_images, key=lambda image: image.name):
@@ -257,20 +257,24 @@ def analyze_grids_with_gemini(
     retry=retry_if_exception_type((TimeoutError, ConnectionError, GeminiAnalysisError)),
     reraise=True,
 )
-def analyze_audio_with_gemini(audio_path: Path, mime_type: str, settings: Settings) -> dict[str, object]:
+def analyze_audio_with_gemini(
+    audio_bytes: bytes,
+    mime_type: str,
+    settings: Settings,
+    *,
+    client: genai.Client | None = None,
+) -> dict[str, object]:
     if not settings.gemini_api_key:
         raise GeminiAnalysisError("GEMINI_API_KEY is empty")
-    if not audio_path.exists():
-        raise GeminiAnalysisError("Audio file does not exist")
 
-    client = genai.Client(api_key=settings.gemini_api_key)
-    uploaded_file = client.files.upload(file=str(audio_path))
+    client = client or genai.Client(api_key=settings.gemini_api_key)
+    base_mime = mime_type.split(";")[0].strip()
     response = _generate_content_with_fallback(
         client,
         settings,
         contents=[
             AUDIO_DEEPFAKE_PROMPT,
-            types.Part.from_uri(file_uri=uploaded_file.uri, mime_type=mime_type),
+            types.Part.from_bytes(data=audio_bytes, mime_type=base_mime),
         ],
         config=types.GenerateContentConfig(temperature=0.0, max_output_tokens=32),
     )

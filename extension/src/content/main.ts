@@ -1,4 +1,5 @@
 import type {
+  AudioAnalysisRequestMessage,
   CapturedFrame,
   CheckFirstRecord,
   CheckStartServiceResponse,
@@ -15,6 +16,7 @@ import {
   addProcessingBatch,
   clearAllSeekbarMarkers,
   mergeSeekbarMarkers,
+  mergeSeekbarRanges,
   removeProcessingBatch,
   updateSeekbarOverlay
 } from './seekbar-markers';
@@ -133,7 +135,18 @@ type ShortsScanSession = {
   sendAuthorized: boolean;
 };
 
+type AudioCaptureSession = {
+  scanId: string;
+  videoId: string;
+  mediaRecorder: MediaRecorder;
+  chunks: Blob[];
+  mimeType: string;
+  startedAt: number;
+  stopped: boolean;
+};
+
 let activeFrameCaptureSession: FrameCaptureSession | null = null;
+let activeAudioCaptureSession: AudioCaptureSession | null = null;
 const shortsScanSession: ShortsScanSession = {
   active: false,
   startedByUser: false,
@@ -163,7 +176,7 @@ function getVideoTotalSeconds(durationSeconds: number): number {
   return Math.max(1, Math.round(durationSeconds));
 }
 
-function scheduleNextCapture(session: FrameCaptureSession): void {
+function scheduleNextCapture(session: FrameCaptureSession, delayMs = FRAME_CAPTURE_INTERVAL_MS): void {
   if (activeFrameCaptureSession !== session || session.stopped || session.captureComplete) {
     return;
   }
@@ -174,8 +187,8 @@ function scheduleNextCapture(session: FrameCaptureSession): void {
 
   session.captureTimerId = window.setTimeout(() => {
     session.captureTimerId = null;
-    void captureFrameTick(session);
-  }, FRAME_CAPTURE_INTERVAL_MS);
+    void captureFrameTick(session, performance.now());
+  }, delayMs);
 }
 
 function getFrameCaptureCompletionKey(metadata: VideoMetadataPayload): string | null {
@@ -777,14 +790,6 @@ async function requestCheckStart(
   }
 }
 
-function checkedRangesToFrameMarkers(ranges: CheckedRange[]): FrameMarker[] {
-  const markers: FrameMarker[] = [];
-  for (const range of ranges) {
-    markers.push({ timestamp_seconds: range.start_seconds, kind: 'authentic' });
-    markers.push({ timestamp_seconds: range.end_seconds, kind: 'authentic' });
-  }
-  return markers;
-}
 
 async function lookupCheckFirstFromBackend(
   metadata: VideoMetadataPayload,
@@ -839,9 +844,9 @@ function applyCheckFirstCachedState(
   const durationHint = metadata.duration_seconds;
   const record = lookup.record;
   if (record?.checked_ranges?.length) {
-    mergeSeekbarMarkers(
+    mergeSeekbarRanges(
       metadata.video_id,
-      checkedRangesToFrameMarkers(record.checked_ranges),
+      record.checked_ranges.map((r) => ({ kind: 'authentic' as const, start_seconds: r.start_seconds, end_seconds: r.end_seconds })),
       durationHint
     );
     updateSeekbarOverlay(metadata.video_id, extensionEnabled);
@@ -1637,6 +1642,46 @@ async function captureVideoFrameBlob(media: HTMLVideoElement): Promise<Blob | nu
   }
 }
 
+function captureVideoFrameDataUrl(media: HTMLVideoElement): { dataUrl: string; mimeType: string; sizeBytes: number } | null {
+  try {
+    const width = media.videoWidth;
+    const height = media.videoHeight;
+    if (!width || !height) {
+      return null;
+    }
+
+    const canvas = document.createElement('canvas');
+    canvas.width = FRAME_CAPTURE_WIDTH;
+    canvas.height = FRAME_CAPTURE_HEIGHT;
+
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    if (!ctx) {
+      return null;
+    }
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const scale = Math.min(canvas.width / width, canvas.height / height);
+    const drawWidth = Math.round(width * scale);
+    const drawHeight = Math.round(height * scale);
+    const left = Math.round((canvas.width - drawWidth) / 2);
+    const top = Math.round((canvas.height - drawHeight) / 2);
+    ctx.drawImage(media, left, top, drawWidth, drawHeight);
+
+    const mimeType = 'image/jpeg';
+    const dataUrl = canvas.toDataURL(mimeType, FRAME_CAPTURE_JPEG_QUALITY);
+    const base64 = dataUrl.split(',')[1] ?? '';
+    const sizeBytes = Math.floor(base64.length * 0.75);
+    return { dataUrl, mimeType, sizeBytes };
+  } catch (err) {
+    console.warn('[VERI-Real] Failed to capture frame data URL:', err);
+    return null;
+  }
+}
+
 async function blobToDataUrl(blob: Blob): Promise<string> {
   return await new Promise<string>((resolve, reject) => {
     const reader = new FileReader();
@@ -2054,6 +2099,9 @@ function applyFrameBatchRuntimeResponse(
         updateAllButtonDisabledStates();
         scheduleReposition();
       }
+      if (normalized.isDeepfake === false) {
+        sendAudioForAnalysis(session);
+      }
       if (normalized.isDeepfake === true && activeFrameCaptureSession?.scanId === session.scanId) {
         stopFrameCaptureSession('deepfake-detected');
       }
@@ -2086,12 +2134,15 @@ function applyFrameBatchRuntimeResponse(
   }
 }
 
-function stopFrameCaptureSession(reason: string): void {
+function stopFrameCaptureSession(reason: string, { keepAudio = false }: { keepAudio?: boolean } = {}): void {
   const session = activeFrameCaptureSession;
   if (!session) {
     return;
   }
 
+  if (!keepAudio) {
+    discardAudioCapture();
+  }
   session.stopped = true;
   clearFrameCaptureTimers(session);
   console.log('[VERI-Real] Stopped frame capture session:', {
@@ -2105,15 +2156,16 @@ function stopFrameCaptureSession(reason: string): void {
 async function finalizeFrameCaptureSession(session: FrameCaptureSession, reason: string): Promise<void> {
   await flushCapturedFrames(session, { final: true });
   markFrameCaptureCompleted(session.metadata);
-  stopFrameCaptureSession(reason);
+  stopFrameCaptureSession(reason, { keepAudio: true });
 }
 
-async function captureFrameTick(session: FrameCaptureSession): Promise<void> {
+async function captureFrameTick(session: FrameCaptureSession, tickStart = performance.now()): Promise<void> {
   if (activeFrameCaptureSession !== session || session.stopped || session.inFlight) {
     return;
   }
 
   session.inFlight = true;
+  const nextTickDelay = (): number => Math.max(0, FRAME_CAPTURE_INTERVAL_MS - (performance.now() - tickStart));
 
   try {
     const media = session.media;
@@ -2157,6 +2209,7 @@ async function captureFrameTick(session: FrameCaptureSession): Promise<void> {
       }
 
       const remainingMs = getRemainingDurationMs(media);
+      const timeBeforeSleep = media.currentTime;
       if (remainingMs !== null && remainingMs > 0) {
         await sleep(remainingMs);
       }
@@ -2170,33 +2223,32 @@ async function captureFrameTick(session: FrameCaptureSession): Promise<void> {
         return;
       }
 
-      const finalBlob = await captureVideoFrameBlob(media);
-      if (finalBlob) {
-        const finalDataUrl = await blobToDataUrl(finalBlob);
-        const finalFrame: CapturedFrame = {
-          sequence_id: ++session.sequence,
-          timestamp_seconds: Number(media.currentTime.toFixed(3)),
-          captured_at: new Date().toISOString(),
-          mime_type: finalBlob.type || 'image/jpeg',
-          size_bytes: finalBlob.size,
-          data_url: finalDataUrl
-        };
+      // Skip final-frame capture if the video looped during the sleep (currentTime reset to ~0).
+      const didLoop = media.currentTime < timeBeforeSleep - 1;
+      if (!didLoop) {
+        const finalCaptured = captureVideoFrameDataUrl(media);
+        if (finalCaptured) {
+          const finalFrame: CapturedFrame = {
+            sequence_id: ++session.sequence,
+            timestamp_seconds: Number(media.currentTime.toFixed(3)),
+            captured_at: new Date().toISOString(),
+            mime_type: finalCaptured.mimeType,
+            size_bytes: finalCaptured.sizeBytes,
+            data_url: finalCaptured.dataUrl
+          };
 
-        session.capturedFrames.push(finalFrame);
-        session.pendingFrames.push(finalFrame);
+          session.capturedFrames.push(finalFrame);
+          session.pendingFrames.push(finalFrame);
 
-        console.log('[VERI-Real] Captured final frame near video end:', {
-          video_id: session.metadata.video_id,
-          sequence_id: finalFrame.sequence_id,
-          timestamp: finalFrame.timestamp_seconds,
-          size_bytes: finalFrame.size_bytes
-        });
+          console.log('[VERI-Real] Captured final frame near video end:', {
+            video_id: session.metadata.video_id,
+            sequence_id: finalFrame.sequence_id,
+            timestamp: finalFrame.timestamp_seconds,
+            size_bytes: finalFrame.size_bytes
+          });
 
-        if (!session.stopped && activeFrameCaptureSession === session) {
-          scheduleNextCapture(session);
+          await flushCapturedFrames(session);
         }
-
-        await flushCapturedFrames(session);
       }
 
       if (!session.sendAuthorized) {
@@ -2208,26 +2260,25 @@ async function captureFrameTick(session: FrameCaptureSession): Promise<void> {
       return;
     }
 
-    const blob = await captureVideoFrameBlob(media);
-    if (!blob) {
+    const captured = captureVideoFrameDataUrl(media);
+    if (!captured) {
       return;
     }
 
-    const dataUrl = await blobToDataUrl(blob);
     const frame: CapturedFrame = {
       sequence_id: ++session.sequence,
       timestamp_seconds: Number(media.currentTime.toFixed(3)),
       captured_at: new Date().toISOString(),
-      mime_type: blob.type || 'image/jpeg',
-      size_bytes: blob.size,
-      data_url: dataUrl
+      mime_type: captured.mimeType,
+      size_bytes: captured.sizeBytes,
+      data_url: captured.dataUrl
     };
 
     session.capturedFrames.push(frame);
     session.pendingFrames.push(frame);
 
     if (!session.stopped && activeFrameCaptureSession === session) {
-      scheduleNextCapture(session);
+      scheduleNextCapture(session, nextTickDelay());
     }
 
     await flushCapturedFrames(session);
@@ -2246,9 +2297,167 @@ async function captureFrameTick(session: FrameCaptureSession): Promise<void> {
     session.inFlight = false;
 
     if (!session.stopped && activeFrameCaptureSession === session && session.captureTimerId === null) {
-      scheduleNextCapture(session);
+      scheduleNextCapture(session, nextTickDelay());
     }
   }
+}
+
+function startAudioCapture(scanId: string, videoId: string, media: HTMLVideoElement): void {
+  discardAudioCapture();
+  try {
+    const captureStream = (media as HTMLVideoElement & { captureStream?: () => MediaStream }).captureStream;
+    if (typeof captureStream !== 'function') {
+      return;
+    }
+    const stream = captureStream.call(media);
+    const audioTracks = stream.getAudioTracks();
+    if (audioTracks.length === 0) {
+      return;
+    }
+    const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+      ? 'audio/webm;codecs=opus'
+      : 'audio/webm';
+    const audioStream = new MediaStream(audioTracks);
+    const recorder = new MediaRecorder(audioStream, { mimeType });
+    const session: AudioCaptureSession = {
+      scanId,
+      videoId,
+      mediaRecorder: recorder,
+      chunks: [],
+      mimeType,
+      startedAt: Date.now(),
+      stopped: false
+    };
+    recorder.addEventListener('dataavailable', (e) => {
+      if (e.data.size > 0) {
+        session.chunks.push(e.data);
+      }
+    });
+    recorder.start();
+    activeAudioCaptureSession = session;
+    console.log('[VERI-Real] Starting audio capture:', { scanId, videoId, mimeType });
+  } catch (err) {
+    console.log('[VERI-Real] Audio capture unavailable (DRM or unsupported):', err instanceof Error ? err.message : String(err));
+  }
+}
+
+function discardAudioCapture(): void {
+  const session = activeAudioCaptureSession;
+  activeAudioCaptureSession = null;
+  if (!session || session.stopped) {
+    return;
+  }
+  session.stopped = true;
+  try {
+    if (session.mediaRecorder.state !== 'inactive') {
+      session.mediaRecorder.stop();
+    }
+  } catch {
+    // ignore
+  }
+  session.chunks = [];
+}
+
+function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
+  const audioSession = activeAudioCaptureSession;
+  if (!audioSession || audioSession.stopped || audioSession.scanId !== frameSession.scanId) {
+    return;
+  }
+  audioSession.stopped = true;
+  activeAudioCaptureSession = null;
+
+  const recorder = audioSession.mediaRecorder;
+  const durationSeconds = (Date.now() - audioSession.startedAt) / 1000;
+
+  void (async () => {
+    try {
+      let blob: Blob;
+      if (recorder.state !== 'inactive') {
+        blob = await new Promise<Blob>((resolve) => {
+          const onStop = () => {
+            recorder.removeEventListener('stop', onStop);
+            resolve(new Blob(audioSession.chunks, { type: audioSession.mimeType }));
+          };
+          recorder.addEventListener('stop', onStop);
+          recorder.stop();
+        });
+      } else {
+        blob = new Blob(audioSession.chunks, { type: audioSession.mimeType });
+      }
+
+      if (blob.size === 0) {
+        pushAnalysisPillFact('Audio check skipped.');
+        return;
+      }
+
+      const buffer = await blob.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      let binary = '';
+      for (let i = 0; i < bytes.byteLength; i++) {
+        binary += String.fromCharCode(bytes[i]);
+      }
+      const base64 = btoa(binary);
+
+      pushAnalysisPillFact('Sending audio for analysis…');
+      console.log('[VERI-Real] Sending audio for analysis:', {
+        video_id: audioSession.videoId,
+        scan_id: audioSession.scanId,
+        duration_seconds: durationSeconds,
+        size_bytes: blob.size
+      });
+
+      let response: { ok?: boolean; verdict?: string; confidence?: number | null; error?: string } | null = null;
+      try {
+        response = await chrome.runtime.sendMessage({
+          type: 'AUDIO_ANALYSIS_REQUEST',
+          payload: {
+            scan_id: audioSession.scanId,
+            video_id: audioSession.videoId,
+            video_uuid: `youtube:${audioSession.videoId}`,
+            audio_base64: base64,
+            mime_type: audioSession.mimeType,
+            duration_seconds: durationSeconds,
+            uid: `youtube:${audioSession.videoId}`
+          }
+        } satisfies AudioAnalysisRequestMessage);
+      } catch (err) {
+        console.warn('[VERI-Real] Audio analysis request failed:', err instanceof Error ? err.message : String(err));
+        return;
+      }
+
+      if (!response?.ok || response.verdict !== 'deepfake') {
+        return;
+      }
+
+      const contentIdentity = frameSession.contentIdentity;
+      const current = verificationByIdentity.get(contentIdentity);
+      const deepfakeResult: VerifyResult = {
+        trustLevel: 'red',
+        label: 'Audio Deepfake Found',
+        reason: 'Audio analysis detected deepfake manipulation in this video.',
+        confidence: typeof response.confidence === 'number' ? response.confidence : undefined,
+        source: 'audio',
+        isDeepfake: true
+      };
+      upsertIdentityState(contentIdentity, {
+        status: 'done',
+        result: deepfakeResult,
+        startedAt: current?.startedAt ?? Date.now(),
+        requestId: current?.requestId ?? nextVerificationRequestId++,
+        lastMediaRef: frameSession.media
+      });
+      mergeSeekbarMarkers(
+        audioSession.videoId,
+        [{ timestamp_seconds: 0, kind: 'deepfake' }],
+        frameSession.metadata.duration_seconds
+      );
+      updateSeekbarOverlay(audioSession.videoId, extensionEnabled);
+      pushAnalysisPillFact('Audio deepfake detected.');
+      syncActiveStateFromVisibleMedia(contentIdentity);
+    } catch (err) {
+      console.warn('[VERI-Real] Audio analysis failed:', err instanceof Error ? err.message : String(err));
+    }
+  })();
 }
 
 function startFrameCaptureSession(
@@ -2292,7 +2501,8 @@ function startFrameCaptureSession(
   };
 
   activeFrameCaptureSession = session;
-  void captureFrameTick(session);
+  startAudioCapture(session.scanId, metadata.video_id, media);
+  void captureFrameTick(session, performance.now());
 
   console.log('[VERI-Real] Started frame capture session:', {
     scan_id: session.scanId,
