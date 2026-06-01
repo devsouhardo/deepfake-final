@@ -156,6 +156,10 @@ const shortsScanSession: ShortsScanSession = {
   restarting: false,
   sendAuthorized: false
 };
+let regularVideoScanState: {
+  currentVideoId: string | null;
+  scanTriggered: boolean;
+} = { currentVideoId: null, scanTriggered: false };
 const completedFrameCaptureKeys = new Map<
   string,
   {
@@ -298,7 +302,7 @@ async function bootstrap(): Promise<void> {
       const currentScrollY = window.scrollY;
       if (shortsScanSession.active) {
         scheduleShortsScrollRestart();
-      } else if (currentScrollY > lastScrollY && activeFrameCaptureSession && !activeFrameCaptureSession.stopped) {
+      } else if (!isYouTubeWatchPage() && currentScrollY > lastScrollY && activeFrameCaptureSession && !activeFrameCaptureSession.stopped) {
         void flushCapturedFrames(activeFrameCaptureSession, { final: true }).finally(() => {
           stopFrameCaptureSession('scroll-down');
         });
@@ -330,6 +334,7 @@ async function bootstrap(): Promise<void> {
     if (extensionEnabled) {
       reconcileShortsScanSession();
       void ensureShortsBufferingForVisibleVideo();
+      void reconcileRegularVideoScan();
       updateUiVisibility();
       scheduleReposition();
     }
@@ -459,6 +464,22 @@ function getMediaContentIdentity(media: MediaElement): string {
 
 function isYouTubeShortsPage(): boolean {
   return window.location.hostname.includes('youtube.com') && window.location.pathname.startsWith('/shorts/');
+}
+
+function isYouTubeWatchPage(): boolean {
+  return (
+    window.location.hostname.includes('youtube.com') &&
+    window.location.pathname === '/watch' &&
+    new URLSearchParams(window.location.search).has('v')
+  );
+}
+
+function findMainWatchVideoElement(): HTMLVideoElement | null {
+  const container = document.querySelector('#movie_player, ytd-watch-flexy ytd-player');
+  if (!container) return null;
+  const video = container.querySelector('video') as HTMLVideoElement | null;
+  if (!video || video.ended || video.readyState < 1) return null;
+  return video;
 }
 
 function isYouTubeShortsVideo(media: MediaElement): media is HTMLVideoElement {
@@ -1861,6 +1882,76 @@ async function restartShortsScanForVisibleVideo(): Promise<void> {
   }
 }
 
+async function reconcileRegularVideoScan(): Promise<void> {
+  if (!isYouTubeWatchPage()) {
+    regularVideoScanState.currentVideoId = null;
+    regularVideoScanState.scanTriggered = false;
+    return;
+  }
+
+  const media = findMainWatchVideoElement();
+  if (!media) return;
+
+  const metadata = extractYouTubeMetadata(media);
+  if (!metadata) return;
+
+  if (metadata.video_id !== regularVideoScanState.currentVideoId) {
+    regularVideoScanState.currentVideoId = metadata.video_id;
+    regularVideoScanState.scanTriggered = false;
+  }
+
+  if (regularVideoScanState.scanTriggered || isFrameCaptureAlreadyCompleted(metadata)) return;
+
+  regularVideoScanState.scanTriggered = true;
+  void sendVideoMetadataMessage(metadata);
+
+  const contentIdentity = getMediaContentIdentity(media);
+
+  if (USE_BACKEND_ORCHESTRATOR) {
+    const startOutcome = await requestCheckStart(media, metadata, 'youtube');
+    if (startOutcome === 'gated') {
+      upsertIdentityState(contentIdentity, {
+        status: 'error',
+        result: {
+          trustLevel: 'gray',
+          label: 'Setup required',
+          reason: 'Sign in and complete onboarding to check videos.',
+          source: 'account-gate'
+        },
+        startedAt: Date.now(),
+        requestId: nextVerificationRequestId,
+        lastMediaRef: media
+      });
+      syncActiveStateFromVisibleMedia(contentIdentity);
+      return;
+    }
+    if (startOutcome && startOutcome !== 'skipped') {
+      if (startOutcome.found && startOutcome.verifyResult) {
+        applyCheckFirstCachedState(media, metadata, contentIdentity, startOutcome);
+        if (startOutcome.verifyResult.skipFrameCapture) {
+          markFrameCaptureCompleted(metadata);
+          pushAnalysisPillFact('Loaded prior verification from database.');
+          return;
+        }
+      }
+    }
+  } else {
+    const checkFirstLookup = await lookupCheckFirstFromBackend(metadata, 'youtube');
+    if (checkFirstLookup?.found && checkFirstLookup.verifyResult) {
+      applyCheckFirstCachedState(media, metadata, contentIdentity, checkFirstLookup);
+      if (checkFirstLookup.verifyResult.skipFrameCapture) {
+        markFrameCaptureCompleted(metadata);
+        pushAnalysisPillFact('Loaded prior verification from database.');
+        return;
+      }
+    }
+  }
+
+  if (!isFrameCaptureAlreadyCompleted(metadata)) {
+    startFrameCaptureSession(media, metadata);
+  }
+}
+
 function createFrameCaptureScanId(metadata: VideoMetadataPayload): string {
   const randomPart =
     typeof crypto.randomUUID === 'function'
@@ -2570,6 +2661,16 @@ function extractContentData(
 }
 
 function extractYouTubeUrl(media: MediaElement): string | null {
+  // On a watch page the main player always corresponds to the current URL.
+  // Skip DOM anchor traversal — recommendation sidebar links would otherwise
+  // resolve to the wrong video_id.
+  if (window.location.pathname === '/watch') {
+    const videoId = new URLSearchParams(window.location.search).get('v');
+    if (videoId) {
+      return `https://www.youtube.com/watch?v=${videoId}`;
+    }
+  }
+
   const candidates: Array<string | null | undefined> = [];
 
   // Search for YouTube video/shorts links in the parent hierarchy
@@ -2789,7 +2890,9 @@ function ensureCheckButton(media: MediaElement): HTMLButtonElement {
   btn.innerHTML = `<img src="${iconUrl}" alt="VERI-Real check" />`;
   btn.title = 'Check Deepfake';
   btn.style.display = 'none';
-  btn.addEventListener('click', () => {
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    e.preventDefault();
     const checkingIdentity = getCheckingIdentity();
     const mediaIdentity = getMediaContentIdentity(media);
     if (

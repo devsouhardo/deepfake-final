@@ -44,7 +44,7 @@
   "content_scripts": [
     {
       "js": [
-        "assets/main.ts-BPt44S1S.js"
+        "assets/main.ts-X_b-Hww0.js"
       ],
       "matches": [
         "https://x.com/*",
@@ -73,7 +73,7 @@
       ],
       "resources": [
         "icons/icon6.png",
-        "assets/main.ts-BPt44S1S.js"
+        "assets/main.ts-X_b-Hww0.js"
       ],
       "use_dynamic_url": false
     }
