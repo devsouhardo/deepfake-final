@@ -2870,75 +2870,33 @@ function isSelectedPlayingVideo(media: HTMLVideoElement): boolean {
   return true;
 }
 
-function applyCheckButtonPlacement(
-  _media: MediaElement,
-  button: HTMLButtonElement,
-  _container: HTMLElement
-): void {
-  button.classList.remove('is-home-thumbnail-left', 'is-shorts-action-stack');
+function applyCheckButtonPlacement(media: MediaElement, button: HTMLButtonElement): void {
+  if (!media.isConnected) return;
 
-  button.style.left = '';
-  button.style.right = '8px';
+  const rect = media.getBoundingClientRect();
+  const btnSize = 42;
+  const margin = 8;
+
+  const left = Math.min(rect.right - btnSize - margin, window.innerWidth - btnSize - margin);
+  const top = Math.max(rect.top + margin, margin);
+
+  button.style.left = `${left}px`;
+  button.style.top = `${top}px`;
+  button.style.right = '';
   button.style.bottom = '';
-
-  // YouTube videos: position at top-right corner, fully visible
-  if (window.location.hostname.includes('youtube.com')) {
-    button.style.top = '8px';
-    button.style.transform = '';
-  } else {
-    // Other platforms: position at right-middle
-    button.style.top = '50%';
-    button.style.transform = 'translateY(-50%)';
-  }
+  button.style.transform = '';
 }
 
-function findMappedButtonInContainer(
-  container: HTMLElement
-): { media: MediaElement; button: HTMLButtonElement } | null {
-  for (const [mappedMedia, mappedButton] of checkButtonsByMedia.entries()) {
-    if (!mappedButton.isConnected) {
-      continue;
-    }
-
-    if (mappedButton.parentElement === container) {
-      return { media: mappedMedia, button: mappedButton };
-    }
-  }
-
-  return null;
-}
 
 function ensureCheckButton(media: MediaElement): HTMLButtonElement {
-  const container = getCheckButtonContainer(media);
   const existing = checkButtonsByMedia.get(media);
   if (existing) {
-    if (existing.parentElement !== container) {
-      if (window.getComputedStyle(container).position === 'static') {
-        container.style.position = 'relative';
-      }
-      container.appendChild(existing);
-    }
-    applyCheckButtonPlacement(media, existing, container);
     return existing;
-  }
-
-  const existingInContainer = findMappedButtonInContainer(container);
-  if (existingInContainer) {
-    if (existingInContainer.media !== media) {
-      checkButtonsByMedia.delete(existingInContainer.media);
-      checkButtonsByMedia.set(media, existingInContainer.button);
-    }
-    applyCheckButtonPlacement(media, existingInContainer.button, container);
-    return existingInContainer.button;
   }
 
   const iconUrl = hasChromeRuntimeApi()
     ? chrome.runtime.getURL('icons/icon6.png')
     : 'data:image/gif;base64,R0lGODlhAQABAAAAACw=';
-
-  if (window.getComputedStyle(container).position === 'static') {
-    container.style.position = 'relative';
-  }
 
   const btn = document.createElement('button');
   btn.className = CLASS_CHECK_BUTTON;
@@ -2996,8 +2954,7 @@ function ensureCheckButton(media: MediaElement): HTMLButtonElement {
     }
   });
 
-  container.appendChild(btn);
-  applyCheckButtonPlacement(media, btn, container);
+  overlayRoot().appendChild(btn);
   checkButtonsByMedia.set(media, btn);
   return btn;
 }
@@ -3129,6 +3086,7 @@ function showCheckButton(media: MediaElement): void {
     return;
   }
 
+  applyCheckButtonPlacement(media, button);
   button.style.display = 'flex';
 }
 
@@ -3343,15 +3301,13 @@ function injectStyles(): void {
   style.id = 'veri-real-style';
   style.textContent = `
     .veri-real-check-button {
-      position: absolute;
+      position: fixed;
       display: none;
       pointer-events: auto;
       border: 0;
       border-radius: 50%;
       width: 42px;
       height: 42px;
-      right: 8px;
-      top: 8px;
       padding: 0;
       background: transparent;
       cursor: pointer;
@@ -3359,7 +3315,7 @@ function injectStyles(): void {
       align-items: center;
       justify-content: center;
       overflow: visible;
-      z-index: 2147483645;
+      z-index: 2147483647;
     }
 
     .veri-real-check-button.is-disabled {
