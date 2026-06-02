@@ -6,6 +6,7 @@ import type {
   CheckStartServiceResponse,
   DeepfakeCacheEntry,
   FrameMarker,
+  Platform,
   RuntimeMessage,
   SupabaseSessionPayload,
   VerifyMediaMessage,
@@ -382,8 +383,14 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
   return true; 
 });
 
-function buildVideoUuid(platform: 'youtube' | 'twitter', videoId: string): string {
+function buildVideoUuid(platform: Platform, videoId: string): string {
   return `${platform}:${videoId}`;
+}
+
+function platformDisplayName(platform: Platform): string {
+  if (platform === 'youtube') return 'YouTube';
+  if (platform === 'twitter') return 'Twitter';
+  return 'TikTok';
 }
 
 async function postCheckStart(payload: CheckStartPayload): Promise<CheckStartServiceResponse> {
@@ -677,7 +684,7 @@ async function postFrameBatchThroughBackend(
     scan_id: payload.scan_id,
     url: payload.url,
     page_url: payload.page_url,
-    uid: `youtube:${payload.video_id}`,
+    uid: buildVideoUuid(payload.platform, payload.video_id),
     video_total_seconds: payload.video_total_seconds,
     batch_index: payload.batch_index,
     batch_start_frame: payload.batch_start_frame,
@@ -685,7 +692,7 @@ async function postFrameBatchThroughBackend(
     is_final_batch: payload.is_final_batch,
     frame_count: payload.frame_count,
     enqueue: true,
-    platform_name: payload.platform_name ?? 'YouTube',
+    platform_name: payload.platform_name ?? platformDisplayName(payload.platform),
     channel_name: payload.channel_name ?? undefined,
     frames: payload.frames.map((frame) => ({
       sequence_id: frame.sequence_id,
@@ -803,7 +810,7 @@ function buildAgentBatchFormData(payload: VideoFramesBatchPayload): FormData {
   const form = new FormData();
   const metadata = {
     request_id: `${payload.scan_id}:batch:${payload.batch_index}`,
-    uid: `youtube:${payload.video_id}`,
+    uid: buildVideoUuid(payload.platform, payload.video_id),
     video_total_seconds: payload.video_total_seconds,
     batch_index: payload.batch_index,
     batch_start_frame: payload.batch_start_frame,
@@ -953,7 +960,7 @@ function updateVideoAgentAnalysisState(
   payload: VideoFramesBatchPayload,
   response: AgentBatchAnalysisResponse
 ): VerifyResult {
-  const key = payload.scan_id || `youtube:${payload.video_id}`;
+  const key = payload.scan_id || buildVideoUuid(payload.platform, payload.video_id);
   const state =
     videoAgentAnalysisState.get(key) ??
     {
@@ -1088,7 +1095,7 @@ async function forwardMetadataToBackend(payload: VideoMetadataPayload): Promise<
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         contentUrl: payload.url,
-        platform: 'youtube',
+        platform: payload.platform,
         metadata: payload
       }),
       signal: controller.signal
@@ -1348,7 +1355,7 @@ function preferredVerificationUrl(payload: VerifyMediaMessage['payload']): strin
 function inferPlatform(
   payload: VerifyMediaMessage['payload'],
   effectiveUrl: string
-): 'youtube' | 'twitter' {
+): Platform {
   const candidateUrls = [effectiveUrl, payload.pageUrl, payload.mediaUrl];
 
   for (const raw of candidateUrls) {
@@ -1361,6 +1368,13 @@ function inferPlatform(
         host === 'www.twitter.com'
       ) {
         return 'twitter';
+      }
+      if (
+        host === 'tiktok.com' ||
+        host === 'www.tiktok.com' ||
+        host === 'm.tiktok.com'
+      ) {
+        return 'tiktok';
       }
       if (
         host === 'youtube.com' ||
@@ -1390,7 +1404,10 @@ function isSupportedVideoPageUrl(raw: string): boolean {
       host === 'youtube.com' ||
       host === 'www.youtube.com' ||
       host === 'm.youtube.com' ||
-      host === 'youtu.be'
+      host === 'youtu.be' ||
+      host === 'tiktok.com' ||
+      host === 'www.tiktok.com' ||
+      host === 'm.tiktok.com'
     );
   } catch {
     return false;

@@ -1,4 +1,9 @@
 import type { FrameMarker, FrameMarkerKind } from '../shared/types';
+import { getActiveAdapter } from './platforms';
+
+function seekbarSupported(): boolean {
+  return getActiveAdapter()?.key === 'youtube';
+}
 
 const OVERLAY_ID = 'veri-real-seekbar-overlay';
 const STYLE_ID = 'veri-real-seekbar-style';
@@ -295,7 +300,7 @@ export function mergeSeekbarMarkers(
   newMarkers: FrameMarker[],
   durationHintSeconds: number
 ): void {
-  if (newMarkers.length === 0) {
+  if (!seekbarSupported() || newMarkers.length === 0) {
     return;
   }
 
@@ -332,6 +337,7 @@ export function addProcessingBatch(
   endSeconds: number,
   durationHintSeconds: number
 ): void {
+  if (!seekbarSupported()) return;
   injectSeekbarStyles();
   let byScan = processingBatchesByVideoId.get(videoId);
   if (!byScan) {
@@ -383,7 +389,7 @@ export function mergeSeekbarRanges(
   ranges: Array<{ kind: FrameMarkerKind; start_seconds: number; end_seconds: number }>,
   durationHintSeconds: number
 ): void {
-  if (ranges.length === 0) return;
+  if (!seekbarSupported() || ranges.length === 0) return;
   injectSeekbarStyles();
   const existing = rangesByVideoId.get(videoId) ?? [];
   rangesByVideoId.set(videoId, [...existing, ...ranges]);
@@ -412,7 +418,7 @@ export function updateSeekbarOverlay(
   lastOverlayVideoId = currentVideoId;
   lastOverlayExtensionEnabled = extensionEnabled;
 
-  if (!extensionEnabled) {
+  if (!extensionEnabled || !seekbarSupported()) {
     document.getElementById(OVERLAY_ID)?.remove();
     return;
   }

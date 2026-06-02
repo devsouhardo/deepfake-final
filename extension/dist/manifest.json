@@ -35,7 +35,10 @@
     "https://twitter.com/*",
     "https://www.youtube.com/*",
     "https://youtube.com/*",
-    "https://m.youtube.com/*"
+    "https://m.youtube.com/*",
+    "https://www.tiktok.com/*",
+    "https://tiktok.com/*",
+    "https://m.tiktok.com/*"
   ],
   "background": {
     "service_worker": "service-worker-loader.js",
@@ -44,14 +47,17 @@
   "content_scripts": [
     {
       "js": [
-        "assets/main.ts-9he7t1KL.js"
+        "assets/main.ts-B8jxEL1S.js"
       ],
       "matches": [
         "https://x.com/*",
         "https://twitter.com/*",
         "https://www.youtube.com/*",
         "https://youtube.com/*",
-        "https://m.youtube.com/*"
+        "https://m.youtube.com/*",
+        "https://www.tiktok.com/*",
+        "https://tiktok.com/*",
+        "https://m.tiktok.com/*"
       ],
       "run_at": "document_idle"
     }
@@ -65,15 +71,18 @@
   "web_accessible_resources": [
     {
       "matches": [
+        "https://m.tiktok.com/*",
         "https://m.youtube.com/*",
+        "https://tiktok.com/*",
         "https://twitter.com/*",
+        "https://www.tiktok.com/*",
         "https://www.youtube.com/*",
         "https://x.com/*",
         "https://youtube.com/*"
       ],
       "resources": [
         "icons/icon6.png",
-        "assets/main.ts-9he7t1KL.js"
+        "assets/main.ts-B8jxEL1S.js"
       ],
       "use_dynamic_url": false
     }

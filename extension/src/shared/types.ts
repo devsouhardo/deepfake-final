@@ -1,5 +1,7 @@
 export type TrustLevel = 'green' | 'yellow' | 'red' | 'gray';
 
+export type Platform = 'youtube' | 'twitter' | 'tiktok';
+
 export interface VerifyMediaMessage {
   type: 'VERIFY_MEDIA';
   payload: {
@@ -7,7 +9,7 @@ export interface VerifyMediaMessage {
     mediaUrl: string;
     effectiveUrl?: string;
     contentUrl?: string;
-    platform?: 'youtube' | 'twitter';
+    platform?: Platform;
     frameDataUrl?: string;
     signature: string;
     mediaType: 'img' | 'video';
@@ -18,6 +20,7 @@ export interface VerifyMediaMessage {
 export interface VideoMetadataPayload {
   url: string;
   video_id: string;
+  platform: Platform;
   duration_seconds: number;
   publish_date: string | null;
   channel_name: string | null;
@@ -43,6 +46,7 @@ export interface VideoFramesBatchPayload {
   scan_id: string;
   url: string;
   video_id: string;
+  platform: Platform;
   video_total_seconds: number;
   batch_index: number;
   batch_start_frame: number;
@@ -155,6 +159,7 @@ export interface AudioAnalysisRequestMessage {
   payload: {
     scan_id: string;
     video_id: string;
+    platform: Platform;
     video_uuid: string;
     audio_base64: string;
     mime_type: string;

@@ -34,7 +34,10 @@ export default defineManifest({
     'https://twitter.com/*',
     'https://www.youtube.com/*',
     'https://youtube.com/*',
-    'https://m.youtube.com/*'
+    'https://m.youtube.com/*',
+    'https://www.tiktok.com/*',
+    'https://tiktok.com/*',
+    'https://m.tiktok.com/*'
   ],
   background: {
     service_worker: 'src/background/service-worker.ts',
@@ -47,7 +50,10 @@ export default defineManifest({
         'https://twitter.com/*',
         'https://www.youtube.com/*',
         'https://youtube.com/*',
-        'https://m.youtube.com/*'
+        'https://m.youtube.com/*',
+        'https://www.tiktok.com/*',
+        'https://tiktok.com/*',
+        'https://m.tiktok.com/*'
       ],
       js: ['src/content/main.ts'],
       run_at: 'document_idle'
@@ -64,7 +70,10 @@ export default defineManifest({
         'https://twitter.com/*',
         'https://www.youtube.com/*',
         'https://youtube.com/*',
-        'https://m.youtube.com/*'
+        'https://m.youtube.com/*',
+        'https://www.tiktok.com/*',
+        'https://tiktok.com/*',
+        'https://m.tiktok.com/*'
       ]
     }
   ]

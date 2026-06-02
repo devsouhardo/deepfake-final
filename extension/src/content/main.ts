@@ -5,6 +5,7 @@ import type {
   CheckStartServiceResponse,
   CheckedRange,
   FrameMarker,
+  Platform,
   RuntimeMessage,
   VerifyMediaMessage,
   VerifyResult,
@@ -27,6 +28,7 @@ import {
   resetAnalysisPillSession,
   syncAnalysisStatusPill
 } from './analysis-status-pill';
+import { buildVideoUuid, getActiveAdapter, getAdapter } from './platforms';
 
 type MediaElement = HTMLImageElement | HTMLVideoElement;
 type VerificationStatus = 'checking' | 'done' | 'error';
@@ -110,6 +112,7 @@ type FrameCaptureSession = {
   scanId: string;
   sessionKey: string;
   contentIdentity: string;
+  platform: Platform;
   media: HTMLVideoElement;
   metadata: VideoMetadataPayload;
   startedAtMs: number;
@@ -128,6 +131,7 @@ type FrameCaptureSession = {
 type ShortsScanSession = {
   active: boolean;
   startedByUser: boolean;
+  platform: Platform | null;
   currentVideoId: string | null;
   currentScanId: string | null;
   scrollTimerId: number | null;
@@ -138,6 +142,7 @@ type ShortsScanSession = {
 type AudioCaptureSession = {
   scanId: string;
   videoId: string;
+  platform: Platform;
   mediaRecorder: MediaRecorder;
   chunks: Blob[];
   mimeType: string;
@@ -150,6 +155,7 @@ let activeAudioCaptureSession: AudioCaptureSession | null = null;
 const shortsScanSession: ShortsScanSession = {
   active: false,
   startedByUser: false,
+  platform: null,
   currentVideoId: null,
   currentScanId: null,
   scrollTimerId: null,
@@ -201,7 +207,7 @@ function getFrameCaptureCompletionKey(metadata: VideoMetadataPayload): string | 
     return null;
   }
 
-  return `youtube:${metadata.video_id}:${normalizedDuration}`;
+  return `${metadata.platform}:${metadata.video_id}:${normalizedDuration}`;
 }
 
 function isFrameCaptureAlreadyCompleted(metadata: VideoMetadataPayload): boolean {
@@ -302,7 +308,7 @@ async function bootstrap(): Promise<void> {
       const currentScrollY = window.scrollY;
       if (shortsScanSession.active) {
         scheduleShortsScrollRestart();
-      } else if (!isYouTubeWatchPage() && currentScrollY > lastScrollY && activeFrameCaptureSession && !activeFrameCaptureSession.stopped) {
+      } else if (!isMainVideoPage() && currentScrollY > lastScrollY && activeFrameCaptureSession && !activeFrameCaptureSession.stopped) {
         void flushCapturedFrames(activeFrameCaptureSession, { final: true }).finally(() => {
           stopFrameCaptureSession('scroll-down');
         });
@@ -470,32 +476,28 @@ function getMediaContentIdentity(media: MediaElement): string {
   return `${media.tagName.toLowerCase()}|${mediaUrl}|${extracted}|${pageUrl}`;
 }
 
-function isYouTubeShortsPage(): boolean {
-  return window.location.hostname.includes('youtube.com') && window.location.pathname.startsWith('/shorts/');
+function isFeedScrollPage(): boolean {
+  return getActiveAdapter()?.isFeedScrollPage() ?? false;
 }
 
-function isYouTubeWatchPage(): boolean {
-  return (
-    window.location.hostname.includes('youtube.com') &&
-    window.location.pathname === '/watch' &&
-    new URLSearchParams(window.location.search).has('v')
-  );
+function isMainVideoPage(): boolean {
+  return getActiveAdapter()?.isMainVideoPage() ?? false;
 }
 
-function findMainWatchVideoElement(): HTMLVideoElement | null {
-  const container = document.querySelector('#movie_player, ytd-watch-flexy ytd-player');
-  if (!container) return null;
-  const video = container.querySelector('video') as HTMLVideoElement | null;
-  if (!video || video.ended || video.readyState < 1) return null;
-  return video;
+function findMainPlayerVideoElement(): HTMLVideoElement | null {
+  return getActiveAdapter()?.findMainVideoElement() ?? null;
 }
 
-function isYouTubeShortsVideo(media: MediaElement): media is HTMLVideoElement {
-  return (
-    media instanceof HTMLVideoElement &&
-    isYouTubeShortsPage() &&
-    extractContentData(media)?.platform === 'youtube'
-  );
+function isFeedScrollVideo(media: MediaElement): media is HTMLVideoElement {
+  if (!(media instanceof HTMLVideoElement)) return false;
+  const adapter = getActiveAdapter();
+  if (!adapter || !adapter.isFeedScrollPage()) return false;
+  const extracted = extractContentData(media);
+  return extracted?.platform === adapter.key;
+}
+
+function currentPageVideoId(): string | null {
+  return getActiveAdapter()?.videoIdFromUrl(window.location.href) ?? null;
 }
 
 function hasAnyCheckingVerification(): boolean {
@@ -674,7 +676,7 @@ async function verifyMedia(
   mediaUrl: string,
   frameDataUrl: string | null,
   signature: string,
-  extracted: { url: string; platform: 'youtube' | 'twitter' } | null,
+  extracted: { url: string; platform: Platform } | null,
   contentIdentity: string,
   requestId: number
 ): Promise<void> {
@@ -727,10 +729,6 @@ type CheckFirstLookupResponse = {
 
 type CheckStartOutcome = 'gated' | 'skipped' | CheckFirstLookupResponse | null;
 
-function buildVideoUuid(platform: 'youtube' | 'twitter', videoId: string): string {
-  return `${platform}:${videoId}`;
-}
-
 function openOnboardingUrl(): void {
   try {
     const url = new URL(ONBOARDING_URL);
@@ -765,7 +763,7 @@ function responseVideoUuidMatches(
 async function requestCheckStart(
   media: HTMLVideoElement,
   metadata: VideoMetadataPayload,
-  platform: 'youtube' | 'twitter'
+  platform: Platform
 ): Promise<CheckStartOutcome> {
   if (!hasChromeRuntimeApi()) {
     return null;
@@ -779,7 +777,7 @@ async function requestCheckStart(
         video_uuid: videoUuid,
         url: metadata.url,
         channel_id: metadata.channel_name ?? undefined,
-        platform_name: platform,
+        platform_name: getAdapter(platform).displayName,
         video_length_seconds: getVideoTotalSeconds(metadata.duration_seconds),
         current_timestamp_seconds: Number(media.currentTime.toFixed(3))
       }
@@ -822,7 +820,7 @@ async function requestCheckStart(
 
 async function lookupCheckFirstFromBackend(
   metadata: VideoMetadataPayload,
-  platform: 'youtube' | 'twitter' = 'youtube'
+  platform: Platform = 'youtube'
 ): Promise<CheckFirstLookupResponse | null> {
   if (!hasChromeRuntimeApi()) {
     return null;
@@ -915,7 +913,7 @@ async function maybeVerifyMedia(media: MediaElement, force = false): Promise<voi
   const frameDataUrl = await captureFrameDataUrl(media);
   const extracted = extractContentData(media);
 
-  if (isYouTubeShortsVideo(media)) {
+  if (isFeedScrollVideo(media)) {
     await startShortsScanForMedia(media, {
       userInitiated: true,
       authorizeSending: true,
@@ -924,8 +922,9 @@ async function maybeVerifyMedia(media: MediaElement, force = false): Promise<voi
     return;
   }
 
-  if (media instanceof HTMLVideoElement && extracted?.platform === 'youtube') {
-    const metadata = extractYouTubeMetadata(media);
+  const adapter = getActiveAdapter();
+  if (media instanceof HTMLVideoElement && adapter && extracted?.platform === adapter.key) {
+    const metadata = adapter.extractMetadata(media);
     if (metadata) {
       if (
         activeFrameCaptureSession?.metadata.video_id === metadata.video_id &&
@@ -939,7 +938,7 @@ async function maybeVerifyMedia(media: MediaElement, force = false): Promise<voi
       void sendVideoMetadataMessage(metadata);
 
       if (USE_BACKEND_ORCHESTRATOR) {
-        const startOutcome = await requestCheckStart(media, metadata, 'youtube');
+        const startOutcome = await requestCheckStart(media, metadata, adapter.key);
         if (startOutcome === 'gated') {
           upsertIdentityState(contentIdentity, {
             status: 'error',
@@ -968,7 +967,7 @@ async function maybeVerifyMedia(media: MediaElement, force = false): Promise<voi
           }
         }
       } else {
-        const checkFirstLookup = await lookupCheckFirstFromBackend(metadata, 'youtube');
+        const checkFirstLookup = await lookupCheckFirstFromBackend(metadata, adapter.key);
         if (checkFirstLookup?.found && checkFirstLookup.verifyResult) {
           applyCheckFirstCachedState(media, metadata, contentIdentity, checkFirstLookup);
           if (checkFirstLookup.verifyResult.skipFrameCapture) {
@@ -1327,7 +1326,7 @@ async function authorizeShortsFrameSending(
   media: HTMLVideoElement
 ): Promise<boolean> {
   if (USE_BACKEND_ORCHESTRATOR) {
-    const startOutcome = await requestCheckStart(media, session.metadata, 'youtube');
+    const startOutcome = await requestCheckStart(media, session.metadata, session.platform);
     if (startOutcome === 'gated') {
       const contentIdentity = session.contentIdentity;
       upsertIdentityState(contentIdentity, {
@@ -1361,6 +1360,7 @@ async function authorizeShortsFrameSending(
   session.sendAuthorized = true;
   shortsScanSession.active = true;
   shortsScanSession.startedByUser = true;
+  shortsScanSession.platform = session.platform;
   shortsScanSession.currentVideoId = session.metadata.video_id;
   shortsScanSession.currentScanId = session.scanId;
   shortsScanSession.sendAuthorized = true;
@@ -1399,7 +1399,7 @@ async function authorizeRegularVideoFrameSending(
   metadata: VideoMetadataPayload
 ): Promise<boolean> {
   if (USE_BACKEND_ORCHESTRATOR) {
-    const startOutcome = await requestCheckStart(media, metadata, 'youtube');
+    const startOutcome = await requestCheckStart(media, metadata, session.platform);
     if (startOutcome === 'gated') {
       const contentIdentity = session.contentIdentity;
       upsertIdentityState(contentIdentity, {
@@ -1428,7 +1428,7 @@ async function authorizeRegularVideoFrameSending(
       }
     }
   } else {
-    const checkFirstLookup = await lookupCheckFirstFromBackend(metadata, 'youtube');
+    const checkFirstLookup = await lookupCheckFirstFromBackend(metadata, session.platform);
     if (checkFirstLookup?.found && checkFirstLookup.verifyResult) {
       applyCheckFirstCachedState(media, metadata, session.contentIdentity, checkFirstLookup);
       if (checkFirstLookup.verifyResult.skipFrameCapture) {
@@ -1474,11 +1474,16 @@ async function startShortsScanForMedia(
   media: HTMLVideoElement,
   options: { userInitiated: boolean; authorizeSending: boolean; reason: string }
 ): Promise<boolean> {
-  if (!isYouTubeShortsVideo(media)) {
+  if (!isFeedScrollVideo(media)) {
     return false;
   }
 
-  const metadata = extractYouTubeMetadata(media);
+  const adapter = getActiveAdapter();
+  if (!adapter) {
+    return false;
+  }
+
+  const metadata = adapter.extractMetadata(media);
   if (!metadata) {
     return false;
   }
@@ -1490,9 +1495,11 @@ async function startShortsScanForMedia(
   if (options.userInitiated) {
     shortsScanSession.active = true;
     shortsScanSession.startedByUser = true;
+    shortsScanSession.platform = adapter.key;
   } else if (!shortsScanSession.active) {
     shortsScanSession.active = true;
     shortsScanSession.startedByUser = false;
+    shortsScanSession.platform = adapter.key;
   }
 
   if (
@@ -1544,6 +1551,7 @@ async function startShortsScanForMedia(
     return false;
   }
 
+  shortsScanSession.platform = adapter.key;
   shortsScanSession.currentVideoId = metadata.video_id;
   shortsScanSession.currentScanId = session.scanId;
   shortsScanSession.sendAuthorized = options.authorizeSending;
@@ -1558,7 +1566,7 @@ async function startShortsScanForMedia(
     scheduleReposition();
   }
 
-  console.log('[VERI-Real] Shorts scan started:', {
+  console.log('[VERI-Real] Feed-scroll scan started:', {
     video_id: metadata.video_id,
     scan_id: session.scanId,
     reason: options.reason,
@@ -1570,123 +1578,8 @@ async function startShortsScanForMedia(
   return true;
 }
 
-function parseYouTubeVideoId(rawUrl: string): string | null {
-  try {
-    const parsed = new URL(rawUrl, window.location.origin);
-    const watchId = parsed.searchParams.get('v');
-    if (watchId) {
-      return watchId;
-    }
-
-    const shortsMatch = parsed.pathname.match(/\/shorts\/([A-Za-z0-9_-]+)/);
-    if (shortsMatch) {
-      return shortsMatch[1];
-    }
-  } catch {
-    // Ignore malformed URLs.
-  }
-
-  return null;
-}
-
-function extractMetaContent(selector: string): string | null {
-  const el = document.querySelector(selector) as HTMLMetaElement | null;
-  const value = el?.content?.trim();
-  return value ? value : null;
-}
-
-function extractTextContent(selector: string): string | null {
-  const el = document.querySelector(selector) as HTMLElement | null;
-  const value = el?.textContent?.trim();
-  return value ? value : null;
-}
-
-function extractYouTubePublishDate(): string | null {
-  const fromMeta =
-    extractMetaContent('meta[itemprop="datePublished"]') ??
-    extractMetaContent('meta[property="video:release_date"]') ??
-    extractMetaContent('meta[name="date"]');
-
-  if (fromMeta) {
-    return fromMeta;
-  }
-
-  const timeEl = document.querySelector('ytd-watch-info-text tp-yt-paper-tooltip, #info-strings yt-formatted-string') as
-    | HTMLElement
-    | null;
-  const text = timeEl?.textContent ?? '';
-  const match = text.match(/(\d{4}-\d{2}-\d{2})/);
-  return match?.[1] ?? null;
-}
-
-function extractYouTubeMetadata(media: HTMLVideoElement): VideoMetadataPayload | null {
-  const canonicalUrl = extractYouTubeUrl(media) ?? window.location.href;
-  const videoId = parseYouTubeVideoId(canonicalUrl);
-  if (!videoId) {
-    return null;
-  }
-
-  const duration = Number.isFinite(media.duration)
-    ? Number(media.duration.toFixed(1))
-    : Number(media.currentTime.toFixed(1));
-
-  const channelName =
-    extractTextContent('#owner #channel-name a') ??
-    extractTextContent('ytd-channel-name a') ??
-    extractTextContent('a.yt-simple-endpoint.yt-formatted-string');
-
-  const contentTitle =
-    extractTextContent('h1.ytd-watch-metadata yt-formatted-string') ??
-    extractTextContent('h1.title yt-formatted-string') ??
-    extractMetaContent('meta[name="title"]');
-
-  return {
-    url: canonicalUrl,
-    video_id: videoId,
-    duration_seconds: duration,
-    publish_date: extractYouTubePublishDate(),
-    channel_name: channelName,
-    content_title: contentTitle,
-    captured_at: new Date().toISOString()
-  };
-}
-
-function viewportIntersectionArea(media: HTMLVideoElement): number {
-  const rect = media.getBoundingClientRect();
-  const left = Math.max(rect.left, 0);
-  const top = Math.max(rect.top, 0);
-  const right = Math.min(rect.right, window.innerWidth);
-  const bottom = Math.min(rect.bottom, window.innerHeight);
-  return Math.max(0, right - left) * Math.max(0, bottom - top);
-}
-
-function findVisibleShortsVideo(): HTMLVideoElement | null {
-  let bestVideo: HTMLVideoElement | null = null;
-  let bestArea = 0;
-
-  for (const node of document.querySelectorAll('video')) {
-    if (!(node instanceof HTMLVideoElement)) {
-      continue;
-    }
-    if (!isYouTubeShortsVideo(node) || !isCandidate(node) || !isOnScreen(node) || isHoverPreviewMedia(node)) {
-      continue;
-    }
-
-    const shortsContainer = node.closest(
-      'ytd-reel-video-renderer, ytd-reel-item-renderer, ytd-shorts, ytd-watch-flexy'
-    );
-    if (!shortsContainer) {
-      continue;
-    }
-
-    const area = viewportIntersectionArea(node);
-    if (area > bestArea) {
-      bestArea = area;
-      bestVideo = node;
-    }
-  }
-
-  return bestVideo;
+function findVisibleFeedVideo(): HTMLVideoElement | null {
+  return getActiveAdapter()?.findVisibleFeedVideo() ?? null;
 }
 
 async function sendRuntimeMessage(message: RuntimeMessage): Promise<unknown> {
@@ -1870,27 +1763,31 @@ function reconcileShortsScanSession(): void {
     return;
   }
 
-  if (!isYouTubeShortsPage()) {
-    stopShortsScanSession('left-shorts');
+  if (!isFeedScrollPage()) {
+    stopShortsScanSession('left-feed-scroll');
     return;
   }
 
-  if (!findVisibleShortsVideo()) {
-    stopShortsScanSession('no-visible-short');
+  if (!findVisibleFeedVideo()) {
+    stopShortsScanSession('no-visible-feed-video');
   }
 }
 
 async function ensureShortsBufferingForVisibleVideo(): Promise<void> {
-  if (!extensionEnabled || !isYouTubeShortsPage() || shortsScanSession.restarting) {
+  if (!extensionEnabled || !isFeedScrollPage() || shortsScanSession.restarting) {
     return;
   }
 
-  const media = findVisibleShortsVideo();
+  const media = findVisibleFeedVideo();
   if (!media || media.readyState < 1) {
     return;
   }
 
-  const metadata = extractYouTubeMetadata(media);
+  const adapter = getActiveAdapter();
+  if (!adapter) {
+    return;
+  }
+  const metadata = adapter.extractMetadata(media);
   if (!metadata) {
     return;
   }
@@ -1930,20 +1827,25 @@ async function restartShortsScanForVisibleVideo(): Promise<void> {
     return;
   }
 
-  if (!isYouTubeShortsPage()) {
-    stopShortsScanSession('left-shorts');
+  if (!isFeedScrollPage()) {
+    stopShortsScanSession('left-feed-scroll');
     return;
   }
 
-  const media = findVisibleShortsVideo();
+  const media = findVisibleFeedVideo();
   if (!media) {
-    stopShortsScanSession('no-visible-short');
+    stopShortsScanSession('no-visible-feed-video');
     return;
   }
 
-  const metadata = extractYouTubeMetadata(media);
+  const adapter = getActiveAdapter();
+  if (!adapter) {
+    stopShortsScanSession('no-active-adapter');
+    return;
+  }
+  const metadata = adapter.extractMetadata(media);
   if (!metadata) {
-    stopShortsScanSession('missing-shorts-metadata');
+    stopShortsScanSession('missing-feed-metadata');
     return;
   }
 
@@ -1977,16 +1879,19 @@ async function restartShortsScanForVisibleVideo(): Promise<void> {
 }
 
 async function reconcileRegularVideoScan(): Promise<void> {
-  if (!isYouTubeWatchPage()) {
+  if (!isMainVideoPage()) {
     regularVideoScanState.currentVideoId = null;
     regularVideoScanState.scanTriggered = false;
     return;
   }
 
-  const media = findMainWatchVideoElement();
+  const adapter = getActiveAdapter();
+  if (!adapter) return;
+
+  const media = adapter.findMainVideoElement();
   if (!media) return;
 
-  const metadata = extractYouTubeMetadata(media);
+  const metadata = adapter.extractMetadata(media);
   if (!metadata) return;
 
   if (metadata.video_id !== regularVideoScanState.currentVideoId) {
@@ -2073,6 +1978,7 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
         scan_id: session.scanId,
         url: session.metadata.url,
         video_id: session.metadata.video_id,
+        platform: session.platform,
         video_total_seconds: getVideoTotalSeconds(session.metadata.duration_seconds),
         batch_index: sentBatchIndex,
         batch_start_frame: frames[0].sequence_id,
@@ -2081,7 +1987,7 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
         frame_count: frames.length,
         page_url: window.location.href,
         sent_at: new Date().toISOString(),
-        platform_name: 'YouTube',
+        platform_name: getAdapter(session.platform).displayName,
         channel_name: session.metadata.channel_name,
         frames
       }
@@ -2116,6 +2022,7 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
       scan_id: session.scanId,
       url: session.metadata.url,
       video_id: session.metadata.video_id,
+      platform: session.platform,
       video_total_seconds: getVideoTotalSeconds(session.metadata.duration_seconds),
       batch_index: sentBatchIndex,
       batch_start_frame: frames[0].sequence_id,
@@ -2124,7 +2031,7 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
       frame_count: frames.length,
       page_url: window.location.href,
       sent_at: new Date().toISOString(),
-      platform_name: 'YouTube',
+      platform_name: getAdapter(session.platform).displayName,
       channel_name: session.metadata.channel_name,
       frames
     }
@@ -2174,8 +2081,8 @@ function applyFrameBatchRuntimeResponse(
       return;
     }
 
-    const expectedVideoUuid = buildVideoUuid('youtube', session.metadata.video_id);
-    const pageVideoId = parseYouTubeVideoId(window.location.href);
+    const expectedVideoUuid = buildVideoUuid(session.platform, session.metadata.video_id);
+    const pageVideoId = currentPageVideoId();
     if (pageVideoId && pageVideoId !== session.metadata.video_id) {
       console.warn('[VERI-Real] Ignoring frame batch response for stale page video', {
         expected: session.metadata.video_id,
@@ -2321,7 +2228,7 @@ async function captureFrameTick(session: FrameCaptureSession, tickStart = perfor
       return;
     }
 
-    const currentVideoId = parseYouTubeVideoId(window.location.href);
+    const currentVideoId = currentPageVideoId();
     if (currentVideoId && currentVideoId !== session.metadata.video_id) {
       if (!session.sendAuthorized) {
         stopFrameCaptureSession('buffer-video-changed');
@@ -2449,7 +2356,12 @@ async function captureFrameTick(session: FrameCaptureSession, tickStart = perfor
   }
 }
 
-function startAudioCapture(scanId: string, videoId: string, media: HTMLVideoElement): void {
+function startAudioCapture(
+  scanId: string,
+  videoId: string,
+  platform: Platform,
+  media: HTMLVideoElement
+): void {
   discardAudioCapture();
   try {
     const captureStream = (media as HTMLVideoElement & { captureStream?: () => MediaStream }).captureStream;
@@ -2469,6 +2381,7 @@ function startAudioCapture(scanId: string, videoId: string, media: HTMLVideoElem
     const session: AudioCaptureSession = {
       scanId,
       videoId,
+      platform,
       mediaRecorder: recorder,
       chunks: [],
       mimeType,
@@ -2482,7 +2395,7 @@ function startAudioCapture(scanId: string, videoId: string, media: HTMLVideoElem
     });
     recorder.start();
     activeAudioCaptureSession = session;
-    console.log('[VERI-Real] Starting audio capture:', { scanId, videoId, mimeType });
+    console.log('[VERI-Real] Starting audio capture:', { scanId, videoId, platform, mimeType });
   } catch (err) {
     console.log('[VERI-Real] Audio capture unavailable (DRM or unsupported):', err instanceof Error ? err.message : String(err));
   }
@@ -2555,16 +2468,18 @@ function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
 
       let response: { ok?: boolean; verdict?: string; confidence?: number | null; error?: string } | null = null;
       try {
+        const audioUuid = buildVideoUuid(audioSession.platform, audioSession.videoId);
         response = await chrome.runtime.sendMessage({
           type: 'AUDIO_ANALYSIS_REQUEST',
           payload: {
             scan_id: audioSession.scanId,
             video_id: audioSession.videoId,
-            video_uuid: `youtube:${audioSession.videoId}`,
+            platform: audioSession.platform,
+            video_uuid: audioUuid,
             audio_base64: base64,
             mime_type: audioSession.mimeType,
             duration_seconds: durationSeconds,
-            uid: `youtube:${audioSession.videoId}`
+            uid: audioUuid
           }
         } satisfies AudioAnalysisRequestMessage);
       } catch (err) {
@@ -2632,6 +2547,7 @@ function startFrameCaptureSession(
     scanId: createFrameCaptureScanId(metadata),
     sessionKey,
     contentIdentity,
+    platform: metadata.platform,
     media,
     metadata,
     startedAtMs: performance.now(),
@@ -2648,7 +2564,7 @@ function startFrameCaptureSession(
   };
 
   activeFrameCaptureSession = session;
-  startAudioCapture(session.scanId, metadata.video_id, media);
+  startAudioCapture(session.scanId, metadata.video_id, metadata.platform, media);
   void captureFrameTick(session, performance.now());
 
   console.log('[VERI-Real] Started frame capture session:', {
@@ -2685,7 +2601,10 @@ function isSupportedAiVideoPage(raw: string): boolean {
       host === 'youtube.com' ||
       host === 'www.youtube.com' ||
       host === 'm.youtube.com' ||
-      host === 'youtu.be'
+      host === 'youtu.be' ||
+      host === 'tiktok.com' ||
+      host === 'www.tiktok.com' ||
+      host === 'm.tiktok.com'
     );
   } catch {
     return false;
@@ -2694,129 +2613,16 @@ function isSupportedAiVideoPage(raw: string): boolean {
 
 function extractContentData(
   media: MediaElement
-): { url: string; platform: 'youtube' | 'twitter' } | null {
-  const host = window.location.hostname.toLowerCase();
-
-  if (host.includes('youtube.com') || host === 'youtu.be') {
-    const youtubeUrl = extractYouTubeUrl(media);
-    if (!youtubeUrl) {
-      return null;
-    }
-    return { url: youtubeUrl, platform: 'youtube' };
-  }
-
-  if (host.includes('x.com') || host.includes('twitter.com')) {
-    const twitterUrl = extractTwitterUrl(media);
-    if (!twitterUrl) {
-      return null;
-    }
-    return { url: twitterUrl, platform: 'twitter' };
-  }
-
-  return null;
-}
-
-function extractYouTubeUrl(media: MediaElement): string | null {
-  // On a watch page the main player always corresponds to the current URL.
-  // Skip DOM anchor traversal — recommendation sidebar links would otherwise
-  // resolve to the wrong video_id.
-  if (window.location.pathname === '/watch') {
-    const videoId = new URLSearchParams(window.location.search).get('v');
-    if (videoId) {
-      return `https://www.youtube.com/watch?v=${videoId}`;
-    }
-  }
-
-  const candidates: Array<string | null | undefined> = [];
-
-  // Search for YouTube video/shorts links in the parent hierarchy
-  const pointerAnchor = lastPointerTarget?.closest?.('a[href*="/watch?v="], a[href*="/shorts/"]') as
-    | HTMLAnchorElement
-    | null;
-  const mediaAnchor = media.closest('a[href*="/watch?v="], a[href*="/shorts/"]') as HTMLAnchorElement | null;
-
-  // Try to find actual video links in the parent chain (not image links)
-  if (pointerAnchor?.getAttribute('href')?.includes('/watch?v=') || pointerAnchor?.getAttribute('href')?.includes('/shorts/')) {
-    candidates.push(pointerAnchor?.getAttribute('href'));
-  }
-  if (mediaAnchor?.getAttribute('href')?.includes('/watch?v=') || mediaAnchor?.getAttribute('href')?.includes('/shorts/')) {
-    candidates.push(mediaAnchor?.getAttribute('href'));
-  }
-
-  // Try to find video links in nearby parent containers (for embedded/feed videos)
-  let parent = media.parentElement;
-  let depth = 0;
-  while (parent && depth < 5) {
-    const videoLink = parent.querySelector('a[href*="/watch?v="], a[href*="/shorts/"]') as HTMLAnchorElement | null;
-    if (videoLink?.getAttribute('href')?.includes('/watch?v=') || videoLink?.getAttribute('href')?.includes('/shorts/')) {
-      candidates.push(videoLink.getAttribute('href'));
-      break;
-    }
-    parent = parent.parentElement;
-    depth++;
-  }
-
-  candidates.push(window.location.href);
-
-  for (const candidate of candidates) {
-    if (!candidate) {
-      continue;
-    }
-
-    try {
-      const parsed = new URL(candidate, window.location.origin);
-      const videoId = parsed.searchParams.get('v');
-      if (videoId) {
-        return `https://www.youtube.com/watch?v=${videoId}`;
-      }
-
-      // Try to extract from /shorts/ URL
-      const shortsMatch = parsed.pathname.match(/\/shorts\/([A-Za-z0-9_-]+)/);
-      if (shortsMatch) {
-        return `https://www.youtube.com/shorts/${shortsMatch[1]}`;
-      }
-
-      // Try to extract video ID from other YouTube URL formats
-      const watchMatch = parsed.pathname.match(/\/watch\?v=([A-Za-z0-9_-]+)/);
-      if (watchMatch) {
-        return `https://www.youtube.com/watch?v=${watchMatch[1]}`;
-      }
-    } catch {
-      // Ignore malformed URLs and continue to next candidate.
-    }
-  }
-
-  return null;
-}
-
-function extractTwitterUrl(media: MediaElement): string | null {
-  const pointerArticle = lastPointerTarget?.closest?.('article') as HTMLElement | null;
-  const mediaArticle = media.closest('article') as HTMLElement | null;
-  const article = pointerArticle ?? mediaArticle;
-  if (!article) {
+): { url: string; platform: Platform } | null {
+  const adapter = getActiveAdapter();
+  if (!adapter) {
     return null;
   }
-
-  const anchors = article.querySelectorAll<HTMLAnchorElement>('a[href*="/status/"]');
-  for (const anchor of anchors) {
-    const href = anchor.getAttribute('href') ?? '';
-    if (!href) {
-      continue;
-    }
-
-    try {
-      const parsed = new URL(href, window.location.origin);
-      const match = parsed.pathname.match(/^\/([A-Za-z0-9_]+)\/status\/(\d+)/);
-      if (!match) {
-        continue;
-      }
-      return `${window.location.origin}/${match[1]}/status/${match[2]}`;
-    } catch {
-      // Ignore malformed href values.
-    }
+  const url = adapter.extractContentUrl(media, lastPointerTarget);
+  if (!url) {
+    return null;
   }
-
-  return null;
+  return { url, platform: adapter.key };
 }
 
 function handlePointerMove(event: MouseEvent): void {
@@ -2824,28 +2630,16 @@ function handlePointerMove(event: MouseEvent): void {
 }
 
 function getCheckButtonContainer(media: MediaElement): HTMLElement {
-  if (window.location.pathname.startsWith('/shorts/')) {
-    const shortsContainer = media.closest(
-      'ytd-reel-video-renderer, ytd-reel-item-renderer, ytd-shorts, ytd-watch-flexy'
-    ) as HTMLElement | null;
-    if (shortsContainer) {
-      return shortsContainer;
-    }
+  const adapter = getActiveAdapter();
+  const fromAdapter = adapter?.getCheckButtonContainer(media);
+  if (fromAdapter) {
+    return fromAdapter;
   }
-
-  const preferred = media.closest(
-    'article, ytd-rich-item-renderer, ytd-video-renderer, ytd-grid-video-renderer, ytd-compact-video-renderer, ytd-rich-grid-media, ytd-reel-item-renderer, a#thumbnail'
-  ) as HTMLElement | null;
-
-  return preferred ?? media.parentElement ?? media;
+  return media.parentElement ?? media;
 }
 
 function isHoverPreviewMedia(media: HTMLVideoElement): boolean {
-  return Boolean(
-    media.closest(
-      'ytd-moving-thumbnail-renderer, ytd-video-preview, ytd-rich-grid-media #hover-overlays, #mouseover-overlay, #hover-overlays'
-    )
-  );
+  return getActiveAdapter()?.isHoverPreview(media) ?? false;
 }
 
 function isSelectedPlayingVideo(media: HTMLVideoElement): boolean {
@@ -2857,14 +2651,9 @@ function isSelectedPlayingVideo(media: HTMLVideoElement): boolean {
     return false;
   }
 
-  // On YouTube, only attach to the main selected player/reel, not grid thumbnails.
-  if (window.location.hostname.includes('youtube.com')) {
-    const selectedPlayer = media.closest(
-      '#movie_player, ytd-player, ytd-watch-flexy, ytd-reel-video-renderer, ytd-reel-item-renderer, ytd-shorts'
-    );
-    if (!selectedPlayer) {
-      return false;
-    }
+  const adapter = getActiveAdapter();
+  if (adapter && !adapter.isSelectedPlayer(media)) {
+    return false;
   }
 
   return true;
@@ -3287,7 +3076,7 @@ function scheduleReposition(): void {
       updateUiVisibility();
     }
 
-    const pageVideoId = parseYouTubeVideoId(window.location.href);
+    const pageVideoId = currentPageVideoId();
     updateSeekbarOverlay(pageVideoId, extensionEnabled);
   });
 }
