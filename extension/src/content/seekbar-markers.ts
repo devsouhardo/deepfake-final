@@ -2,7 +2,8 @@ import type { FrameMarker, FrameMarkerKind } from '../shared/types';
 import { getActiveAdapter } from './platforms';
 
 function seekbarSupported(): boolean {
-  return getActiveAdapter()?.key === 'youtube';
+  const key = getActiveAdapter()?.key;
+  return key === 'youtube' || key === 'twitter' || key === 'tiktok';
 }
 
 const OVERLAY_ID = 'veri-real-seekbar-overlay';
@@ -110,12 +111,21 @@ function injectSeekbarStyles(): void {
       width: 100%;
       height: 100%;
       pointer-events: none;
-      transform: scaleY(0.92) translateY(-18%) translateY(1.5px);
+      transform: none;
       z-index: 2147483640;
       isolation: isolate;
       transition: transform 0.1s cubic-bezier(0, 0, 0.2, 1);
       list-style: none;
       box-sizing: border-box;
+    }
+
+    .ytp-progress-bar #veri-real-seekbar-overlay,
+    .ytp-progress-list #veri-real-seekbar-overlay,
+    .ytChapteredProgressBarHost #veri-real-seekbar-overlay,
+    .ytProgressBarLineHost #veri-real-seekbar-overlay,
+    .YtChapteredProgressBarHost #veri-real-seekbar-overlay,
+    .YtProgressBarLineHost #veri-real-seekbar-overlay {
+      transform: scaleY(0.92) translateY(-18%) translateY(1.5px);
     }
 
     .YtPlayerProgressBarProgressBar #veri-real-seekbar-overlay {
@@ -267,7 +277,13 @@ export function getSeekbarAttachElement(): HTMLElement | null {
       selector: '.ytp-progress-bar-container > .html5-progress-bar > .ytp-progress-list',
       visibleOnly: false
     },
-    { selector: '.yssi-slider > div.ytu-ss-timeline-container', visibleOnly: false }
+    { selector: '.yssi-slider > div.ytu-ss-timeline-container', visibleOnly: false },
+    // Twitter/X
+    { selector: '[data-testid="videoProgressBar"]', visibleOnly: true },
+    { selector: '[data-testid="videoPlayer"] [role="progressbar"]', visibleOnly: true },
+    // TikTok
+    { selector: '[data-e2e="progress-bar"]', visibleOnly: true },
+    { selector: '[class*="DivSeekBar"], [class*="DivProgressBar"]', visibleOnly: true }
   ];
 
   for (const opt of options) {
