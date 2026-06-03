@@ -148,6 +148,7 @@ type AudioCaptureSession = {
   mimeType: string;
   startedAt: number;
   stopped: boolean;
+  analysisStarted: boolean;
 };
 
 let activeFrameCaptureSession: FrameCaptureSession | null = null;
@@ -231,6 +232,41 @@ function markFrameCaptureCompleted(metadata: VideoMetadataPayload): void {
     duration_seconds: metadata.duration_seconds,
     completion_key: completionKey
   });
+}
+
+function releaseRegularVideoScanTrigger(videoId: string): void {
+  if (regularVideoScanState.currentVideoId === videoId) {
+    regularVideoScanState.scanTriggered = false;
+  }
+}
+
+function hasPendingAudioAnalysis(session: FrameCaptureSession): boolean {
+  return (
+    activeAudioCaptureSession?.scanId === session.scanId &&
+    !activeAudioCaptureSession.stopped &&
+    !activeAudioCaptureSession.analysisStarted
+  );
+}
+
+function setAudioProcessingState(session: FrameCaptureSession): void {
+  const contentIdentity = session.contentIdentity;
+  const current = verificationByIdentity.get(contentIdentity);
+  upsertIdentityState(contentIdentity, {
+    status: 'checking',
+    result: {
+      trustLevel: 'yellow',
+      label: 'Checking',
+      reason: 'Visual scan done. Audio analysis in progress.',
+      source: 'audio',
+      isDeepfake: undefined
+    },
+    startedAt: current?.startedAt ?? Date.now(),
+    requestId: current?.requestId ?? nextVerificationRequestId++,
+    lastMediaRef: session.media
+  });
+  syncActiveStateFromVisibleMedia(contentIdentity);
+  updateAllButtonDisabledStates();
+  scheduleReposition();
 }
 
 function getRemainingDurationMs(media: HTMLVideoElement): number | null {
@@ -2141,20 +2177,37 @@ function applyFrameBatchRuntimeResponse(
     if (batchResponse.aggregate) {
       const normalized = normalizeCardResult(batchResponse.aggregate);
       pushAnalysisPillFact(buildBatchReplyPillFact(batchResponse.agent, normalized));
-      upsertIdentityState(contentIdentity, {
-        status: normalized.isDeepfake === undefined ? 'checking' : 'done',
-        result: normalized,
-        startedAt: current?.startedAt ?? Date.now(),
-        requestId: current?.requestId ?? nextVerificationRequestId++,
-        lastMediaRef: session.media
-      });
-      if (isCurrentCaptureSession) {
-        syncActiveStateFromVisibleMedia(contentIdentity);
-        updateAllButtonDisabledStates();
-        scheduleReposition();
-      }
       if (normalized.isDeepfake === false) {
-        sendAudioForAnalysis(session);
+        if (hasPendingAudioAnalysis(session)) {
+          setAudioProcessingState(session);
+          sendAudioForAnalysis(session);
+        } else {
+          upsertIdentityState(contentIdentity, {
+            status: 'done',
+            result: normalized,
+            startedAt: current?.startedAt ?? Date.now(),
+            requestId: current?.requestId ?? nextVerificationRequestId++,
+            lastMediaRef: session.media
+          });
+          if (isCurrentCaptureSession) {
+            syncActiveStateFromVisibleMedia(contentIdentity);
+            updateAllButtonDisabledStates();
+            scheduleReposition();
+          }
+        }
+      } else {
+        upsertIdentityState(contentIdentity, {
+          status: normalized.isDeepfake === undefined ? 'checking' : 'done',
+          result: normalized,
+          startedAt: current?.startedAt ?? Date.now(),
+          requestId: current?.requestId ?? nextVerificationRequestId++,
+          lastMediaRef: session.media
+        });
+        if (isCurrentCaptureSession) {
+          syncActiveStateFromVisibleMedia(contentIdentity);
+          updateAllButtonDisabledStates();
+          scheduleReposition();
+        }
       }
       if (normalized.isDeepfake === true && activeFrameCaptureSession?.scanId === session.scanId) {
         stopFrameCaptureSession('deepfake-detected');
@@ -2199,6 +2252,9 @@ function stopFrameCaptureSession(reason: string, { keepAudio = false }: { keepAu
   }
   session.stopped = true;
   clearFrameCaptureTimers(session);
+  if (!session.sendAuthorized) {
+    releaseRegularVideoScanTrigger(session.metadata.video_id);
+  }
   console.log('[VERI-Real] Stopped frame capture session:', {
     reason,
     video_id: session.metadata.video_id,
@@ -2240,7 +2296,13 @@ async function captureFrameTick(session: FrameCaptureSession, tickStart = perfor
 
     if (media.ended) {
       if (!session.sendAuthorized) {
-        stopFrameCaptureSession('buffer-video-ended');
+        session.captureComplete = true;
+        clearFrameCaptureTimers(session);
+        console.log('[VERI-Real] Buffered capture complete; waiting for send authorization:', {
+          video_id: session.metadata.video_id,
+          captured_total: session.capturedFrames.length,
+          pending_total: session.pendingFrames.length
+        });
         return;
       }
       await finalizeFrameCaptureSession(session, 'video-ended');
@@ -2306,7 +2368,13 @@ async function captureFrameTick(session: FrameCaptureSession, tickStart = perfor
       }
 
       if (!session.sendAuthorized) {
-        stopFrameCaptureSession('buffer-capture-complete');
+        session.captureComplete = true;
+        clearFrameCaptureTimers(session);
+        console.log('[VERI-Real] Buffered capture complete near video end; waiting for send authorization:', {
+          video_id: session.metadata.video_id,
+          captured_total: session.capturedFrames.length,
+          pending_total: session.pendingFrames.length
+        });
         return;
       }
 
@@ -2386,7 +2454,8 @@ function startAudioCapture(
       chunks: [],
       mimeType,
       startedAt: Date.now(),
-      stopped: false
+      stopped: false,
+      analysisStarted: false
     };
     recorder.addEventListener('dataavailable', (e) => {
       if (e.data.size > 0) {
@@ -2423,6 +2492,7 @@ function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
   if (!audioSession || audioSession.stopped || audioSession.scanId !== frameSession.scanId) {
     return;
   }
+  audioSession.analysisStarted = true;
   audioSession.stopped = true;
   activeAudioCaptureSession = null;
 
@@ -2447,6 +2517,22 @@ function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
 
       if (blob.size === 0) {
         pushAnalysisPillFact('Audio check skipped.');
+        const contentIdentity = frameSession.contentIdentity;
+        const current = verificationByIdentity.get(contentIdentity);
+        upsertIdentityState(contentIdentity, {
+          status: 'done',
+          result: {
+            trustLevel: 'green',
+            label: 'Authentic',
+            reason: 'Visual and audio checks completed without deepfake evidence.',
+            source: 'audio',
+            isDeepfake: false
+          },
+          startedAt: current?.startedAt ?? Date.now(),
+          requestId: current?.requestId ?? nextVerificationRequestId++,
+          lastMediaRef: frameSession.media
+        });
+        syncActiveStateFromVisibleMedia(contentIdentity);
         return;
       }
 
@@ -2484,10 +2570,75 @@ function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
         } satisfies AudioAnalysisRequestMessage);
       } catch (err) {
         console.warn('[VERI-Real] Audio analysis request failed:', err instanceof Error ? err.message : String(err));
+        pushAnalysisPillFact('Audio analysis failed.');
+        const contentIdentity = frameSession.contentIdentity;
+        const current = verificationByIdentity.get(contentIdentity);
+        upsertIdentityState(contentIdentity, {
+          status: 'error',
+          result: {
+            trustLevel: 'gray',
+            label: 'Error',
+            reason: 'Audio analysis failed after visual scan completed.',
+            source: 'audio',
+            isDeepfake: undefined
+          },
+          startedAt: current?.startedAt ?? Date.now(),
+          requestId: current?.requestId ?? nextVerificationRequestId++,
+          lastMediaRef: frameSession.media
+        });
+        syncActiveStateFromVisibleMedia(contentIdentity);
         return;
       }
 
-      if (!response?.ok || response.verdict !== 'deepfake') {
+      console.log('[VERI-Real] Audio analysis result:', {
+        video_id: audioSession.videoId,
+        scan_id: audioSession.scanId,
+        ok: response?.ok === true,
+        verdict: response?.verdict,
+        confidence: response?.confidence,
+        error: response?.ok === false ? response.error : undefined
+      });
+
+      if (!response?.ok) {
+        pushAnalysisPillFact(response?.error ?? 'Audio analysis failed.');
+        const contentIdentity = frameSession.contentIdentity;
+        const current = verificationByIdentity.get(contentIdentity);
+        upsertIdentityState(contentIdentity, {
+          status: 'error',
+          result: {
+            trustLevel: 'gray',
+            label: 'Error',
+            reason: response?.error ?? 'Audio analysis failed after visual scan completed.',
+            source: 'audio',
+            isDeepfake: undefined
+          },
+          startedAt: current?.startedAt ?? Date.now(),
+          requestId: current?.requestId ?? nextVerificationRequestId++,
+          lastMediaRef: frameSession.media
+        });
+        syncActiveStateFromVisibleMedia(contentIdentity);
+        return;
+      }
+
+      if (response.verdict !== 'deepfake') {
+        const contentIdentity = frameSession.contentIdentity;
+        const current = verificationByIdentity.get(contentIdentity);
+        upsertIdentityState(contentIdentity, {
+          status: 'done',
+          result: {
+            trustLevel: 'green',
+            label: 'Authentic',
+            reason: 'Visual and audio checks completed without deepfake evidence.',
+            confidence: typeof response.confidence === 'number' ? response.confidence : undefined,
+            source: 'audio',
+            isDeepfake: false
+          },
+          startedAt: current?.startedAt ?? Date.now(),
+          requestId: current?.requestId ?? nextVerificationRequestId++,
+          lastMediaRef: frameSession.media
+        });
+        pushAnalysisPillFact('Audio analysis complete. No deepfake found.');
+        syncActiveStateFromVisibleMedia(contentIdentity);
         return;
       }
 

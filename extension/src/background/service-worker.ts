@@ -57,6 +57,7 @@ type VideoAgentAnalysisState = {
   videoId: string;
   seenBatches: Set<number>;
   finalBatchSeen: boolean;
+  expectedBatchCount: number | null;
   deepfakeFound: boolean;
   maxConfidence: number;
   suspiciousFrames: Set<number>;
@@ -968,6 +969,7 @@ function updateVideoAgentAnalysisState(
       videoId: payload.video_id,
       seenBatches: new Set<number>(),
       finalBatchSeen: false,
+      expectedBatchCount: null,
       deepfakeFound: false,
       maxConfidence: 0,
       suspiciousFrames: new Set<number>(),
@@ -976,6 +978,12 @@ function updateVideoAgentAnalysisState(
 
   state.seenBatches.add(response.batch_index);
   state.finalBatchSeen = state.finalBatchSeen || payload.is_final_batch;
+  if (payload.is_final_batch) {
+    state.expectedBatchCount = Math.max(
+      state.expectedBatchCount ?? 0,
+      response.batch_index
+    );
+  }
   state.maxConfidence = Math.max(state.maxConfidence, response.confidence);
   state.lastUpdatedAt = Date.now();
 
@@ -992,6 +1000,13 @@ function updateVideoAgentAnalysisState(
 
 function videoAgentStateToVerifyResult(state: VideoAgentAnalysisState): VerifyResult {
   const suspiciousFrames = Array.from(state.suspiciousFrames).sort((a, b) => a - b);
+  const expectedBatchCount = state.expectedBatchCount;
+  const hasAllExpectedBatches =
+    expectedBatchCount !== null &&
+    state.seenBatches.size >= expectedBatchCount &&
+    Array.from({ length: expectedBatchCount }, (_, index) => index + 1).every((batchIndex) =>
+      state.seenBatches.has(batchIndex)
+    );
 
   if (state.deepfakeFound) {
     return {
@@ -1005,14 +1020,26 @@ function videoAgentStateToVerifyResult(state: VideoAgentAnalysisState): VerifyRe
     };
   }
 
-  if (state.finalBatchSeen) {
+  if (state.finalBatchSeen && hasAllExpectedBatches) {
     return {
       trustLevel: 'green',
       label: 'Authentic',
-      reason: `Agent completed visual analysis across ${state.seenBatches.size} batches.`,
+      reason: `Agent completed visual analysis across ${expectedBatchCount} batches.`,
       confidence: state.maxConfidence,
       source: 'agent',
       isDeepfake: false
+    };
+  }
+
+  if (state.finalBatchSeen && expectedBatchCount !== null) {
+    const missingCount = Math.max(0, expectedBatchCount - state.seenBatches.size);
+    return {
+      trustLevel: 'yellow',
+      label: 'Checking',
+      reason: `Waiting for ${missingCount} earlier frame batch${missingCount === 1 ? '' : 'es'} before visual verdict.`,
+      confidence: state.maxConfidence || undefined,
+      source: 'agent',
+      isDeepfake: undefined
     };
   }
 

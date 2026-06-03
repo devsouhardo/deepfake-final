@@ -119,6 +119,12 @@ function injectSeekbarStyles(): void {
       box-sizing: border-box;
     }
 
+    #veri-real-seekbar-overlay[data-layout="tiktok-feed"] {
+      top: auto;
+      bottom: 0;
+      height: 14px;
+    }
+
     .ytp-progress-bar #veri-real-seekbar-overlay,
     .ytp-progress-list #veri-real-seekbar-overlay,
     .ytChapteredProgressBarHost #veri-real-seekbar-overlay,
@@ -163,6 +169,15 @@ function injectSeekbarStyles(): void {
       pointer-events: none;
       box-sizing: border-box;
       border: 1px solid rgba(255, 255, 255, 0.25);
+    }
+
+    #veri-real-seekbar-overlay[data-layout="tiktok-feed"] .veri-real-seekbar-segment {
+      top: auto;
+      bottom: 0;
+      height: 6px;
+      min-height: 6px;
+      border-radius: 0;
+      transform: none;
     }
 
     .veri-real-seekbar-segment--authentic {
@@ -253,6 +268,65 @@ function pickElement(selector: string, visibleOnly: boolean): HTMLElement | null
   return all[0] ?? null;
 }
 
+function normalizeTikTokSeekbarElement(el: HTMLElement): HTMLElement {
+  const feedContainer = el.closest(
+    '[data-e2e="feed-video"], [data-e2e="browse-video"], [data-e2e="video-detail"], [data-e2e="recipe-container"], article'
+  ) as HTMLElement | null;
+  if (feedContainer && isElementVisible(feedContainer)) {
+    const feedRect = feedContainer.getBoundingClientRect();
+    const barRect = el.getBoundingClientRect();
+    if (feedRect.height >= 120 && feedRect.bottom - barRect.bottom <= 24) {
+      return feedContainer;
+    }
+  }
+
+  const sliderAncestor = el.closest('[role="slider"]') as HTMLElement | null;
+  if (sliderAncestor && isElementVisible(sliderAncestor)) {
+    return sliderAncestor;
+  }
+
+  if (el.matches('[data-e2e="progress-bar"], [class*="DivProgressBar"]')) {
+    const baseRect = el.getBoundingClientRect();
+    let candidate: HTMLElement | null = el.parentElement;
+    for (let depth = 0; candidate && depth < 5; depth += 1, candidate = candidate.parentElement) {
+      if (!isElementVisible(candidate)) {
+        continue;
+      }
+      const rect = candidate.getBoundingClientRect();
+      if (rect.width >= baseRect.width + 12 && rect.height >= Math.max(baseRect.height, 4)) {
+        return candidate;
+      }
+    }
+  }
+
+  return el;
+}
+
+function isTikTokFeedOverlayParent(el: HTMLElement): boolean {
+  if (getActiveAdapter()?.key !== 'tiktok') {
+    return false;
+  }
+
+  if (
+    el.matches(
+      '[data-e2e="feed-video"], [data-e2e="browse-video"], [data-e2e="video-detail"], [data-e2e="recipe-container"], article'
+    )
+  ) {
+    return true;
+  }
+
+  const rect = el.getBoundingClientRect();
+  return rect.height >= 120;
+}
+
+function normalizeSeekbarAttachElement(el: HTMLElement): HTMLElement {
+  const key = getActiveAdapter()?.key;
+  if (key === 'tiktok') {
+    return normalizeTikTokSeekbarElement(el);
+  }
+  return el;
+}
+
 export function getSeekbarAttachElement(): HTMLElement | null {
   const options: { selector: string; visibleOnly: boolean }[] = [
     {
@@ -289,7 +363,7 @@ export function getSeekbarAttachElement(): HTMLElement | null {
   for (const opt of options) {
     const el = pickElement(opt.selector, opt.visibleOnly);
     if (el) {
-      return el;
+      return normalizeSeekbarAttachElement(el);
     }
   }
   return null;
@@ -471,12 +545,22 @@ export function updateSeekbarOverlay(
     return;
   }
 
+  if (getComputedStyle(parent).position === 'static') {
+    parent.style.position = 'relative';
+  }
+
   let ul = document.getElementById(OVERLAY_ID) as HTMLUListElement | null;
   if (!ul || ul.parentElement !== parent) {
     document.getElementById(OVERLAY_ID)?.remove();
     ul = document.createElement('ul');
     ul.id = OVERLAY_ID;
     parent.appendChild(ul);
+  }
+
+  if (isTikTokFeedOverlayParent(parent)) {
+    ul.dataset.layout = 'tiktok-feed';
+  } else {
+    delete ul.dataset.layout;
   }
 
   const overlayRoot = ul;
