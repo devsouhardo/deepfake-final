@@ -319,7 +319,76 @@ const twitterAdapter: PlatformAdapter = {
 // ---------- TikTok ----------
 
 const TIKTOK_VIDEO_RE = /^\/@([A-Za-z0-9._-]+)\/video\/(\d+)/;
-const TIKTOK_FEED_PATHS = ['/', '/foryou', '/following', '/explore'];
+const TIKTOK_FEED_PATHS = ['/', '/foryou', '/for-you', '/following', '/explore', '/live'];
+
+// Stable per-element synthetic IDs for feed videos when no real ID can be found in DOM/src.
+const tikTokFeedSyntheticIds = new WeakMap<HTMLVideoElement, string>();
+
+function getOrCreateTikTokFeedId(v: HTMLVideoElement): string {
+  const existing = tikTokFeedSyntheticIds.get(v);
+  if (existing) return existing;
+  // 19-digit numeric ID so TIKTOK_VIDEO_RE (\d+) matches it.
+  const id = `${Date.now()}${String(Math.floor(Math.random() * 1_000_000)).padStart(6, '0')}`;
+  tikTokFeedSyntheticIds.set(v, id);
+  return id;
+}
+
+function parseTikTokVideoIdFromSrc(src: string): string | null {
+  try {
+    const url = new URL(src);
+    const fromParam = url.searchParams.get('video_id') ?? url.searchParams.get('aweme_id');
+    if (fromParam && /^\d{15,20}$/.test(fromParam)) return fromParam;
+    for (const segment of url.pathname.split('/')) {
+      if (/^\d{15,20}$/.test(segment)) return segment;
+    }
+  } catch {
+    /* noop */
+  }
+  return null;
+}
+
+function findTikTokVideoUrlByProximity(media: HTMLVideoElement): string | null {
+  const videoRect = media.getBoundingClientRect();
+  if (videoRect.width === 0 || videoRect.height === 0) return null;
+  const videoCenterX = videoRect.left + videoRect.width / 2;
+  const videoCenterY = videoRect.top + videoRect.height / 2;
+
+  const links = document.querySelectorAll<HTMLAnchorElement>('a[href*="/video/"]');
+  let bestHref: string | null = null;
+  let bestDist = Infinity;
+
+  for (const link of links) {
+    const href = link.getAttribute('href');
+    if (!href) continue;
+    try {
+      const parsed = new URL(href, window.location.origin);
+      if (!parsed.pathname.match(TIKTOK_VIDEO_RE)) continue;
+    } catch {
+      continue;
+    }
+    const rect = link.getBoundingClientRect();
+    // Skip zero-size (hidden) elements — they have no meaningful position.
+    if (rect.width === 0 && rect.height === 0) continue;
+    const dist = Math.hypot(
+      rect.left + rect.width / 2 - videoCenterX,
+      rect.top + rect.height / 2 - videoCenterY
+    );
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestHref = href;
+    }
+  }
+
+  if (!bestHref) return null;
+  try {
+    const parsed = new URL(bestHref, window.location.origin);
+    const match = parsed.pathname.match(TIKTOK_VIDEO_RE);
+    if (match) return `https://www.tiktok.com/@${match[1]}/video/${match[2]}`;
+  } catch {
+    /* noop */
+  }
+  return null;
+}
 
 function extractTikTokUrl(media: MediaElement, pointerTarget: Element | null): string | null {
   const directMatch = window.location.pathname.match(TIKTOK_VIDEO_RE);
@@ -327,37 +396,38 @@ function extractTikTokUrl(media: MediaElement, pointerTarget: Element | null): s
     return `https://www.tiktok.com/@${directMatch[1]}/video/${directMatch[2]}`;
   }
 
+  // Pointer/media direct anchor (fast path — works when user hovers a link or video is inside one).
   const pointerAnchor = pointerTarget?.closest?.('a[href*="/video/"]') as HTMLAnchorElement | null;
   const mediaAnchor = media.closest('a[href*="/video/"]') as HTMLAnchorElement | null;
-
-  const candidates: Array<string | null | undefined> = [
-    pointerAnchor?.getAttribute('href'),
-    mediaAnchor?.getAttribute('href')
-  ];
-
-  let parent = media.parentElement;
-  let depth = 0;
-  while (parent && depth < 5) {
-    const link = parent.querySelector('a[href*="/video/"]') as HTMLAnchorElement | null;
-    if (link) {
-      candidates.push(link.getAttribute('href'));
-      break;
-    }
-    parent = parent.parentElement;
-    depth++;
+  for (const anchor of [pointerAnchor, mediaAnchor]) {
+    if (!anchor) continue;
+    const href = anchor.getAttribute('href');
+    if (!href) continue;
+    try {
+      const parsed = new URL(href, window.location.origin);
+      const match = parsed.pathname.match(TIKTOK_VIDEO_RE);
+      if (match) return `https://www.tiktok.com/@${match[1]}/video/${match[2]}`;
+    } catch { /* noop */ }
   }
 
-  for (const candidate of candidates) {
-    if (!candidate) continue;
-    try {
-      const parsed = new URL(candidate, window.location.origin);
-      const match = parsed.pathname.match(TIKTOK_VIDEO_RE);
-      if (match) {
-        return `https://www.tiktok.com/@${match[1]}/video/${match[2]}`;
-      }
-    } catch {
-      /* noop */
-    }
+  // Proximity search: TikTok feed overlays description/share links in a separate DOM subtree.
+  // The link spatially nearest to the video center belongs to the same card.
+  if (media instanceof HTMLVideoElement) {
+    const proxUrl = findTikTokVideoUrlByProximity(media);
+    if (proxUrl) return proxUrl;
+  }
+
+  // Fallback: extract video ID from CDN src URL (works when src is a direct CDN URL, not blob MSE).
+  if (media instanceof HTMLVideoElement) {
+    const srcToCheck = media.currentSrc || media.src;
+    const videoId = srcToCheck ? parseTikTokVideoIdFromSrc(srcToCheck) : null;
+    if (videoId) return `https://www.tiktok.com/@unknown/video/${videoId}`;
+  }
+
+  // Last resort on feed pages: stable synthetic ID per video element.
+  // Real check_first deduplication won't work with this ID, but scan + seekbar function normally.
+  if (media instanceof HTMLVideoElement && isTikTokFeedPath()) {
+    return `https://www.tiktok.com/@unknown/video/${getOrCreateTikTokFeedId(media)}`;
   }
 
   return null;
@@ -400,12 +470,8 @@ const tiktokAdapter: PlatformAdapter = {
     if (!tiktokAdapter.isFeedScrollPage()) return null;
     return pickLargestVisibleVideo(document.querySelectorAll('video'), (v) => {
       if (v.ended || v.readyState < 1) return false;
-      const container = v.closest(
-        '[data-e2e="recipe-container"], [data-e2e="feed-video"], [data-e2e="browse-video"]'
-      );
-      if (!container) return false;
       const rect = v.getBoundingClientRect();
-      return rect.height >= 300;
+      return rect.height >= 300 && rect.width >= 150;
     });
   },
   extractContentUrl: (media, pointerTarget) => extractTikTokUrl(media, pointerTarget),
@@ -438,10 +504,24 @@ const tiktokAdapter: PlatformAdapter = {
       captured_at: new Date().toISOString()
     };
   },
-  getCheckButtonContainer: (media) =>
-    (media.closest(
+  getCheckButtonContainer: (media) => {
+    const strict = media.closest(
       '[data-e2e="recipe-container"], [data-e2e="browse-video"], [data-e2e="feed-video"], [data-e2e="video-detail"], article'
-    ) as HTMLElement | null) ?? null,
+    ) as HTMLElement | null;
+    if (strict) return strict;
+    // Fallback for feed pages: walk up to find the video card boundary by size.
+    if (isTikTokFeedPath()) {
+      let el = media.parentElement as HTMLElement | null;
+      while (el && el !== document.body) {
+        const rect = el.getBoundingClientRect();
+        if (rect.height >= window.innerHeight * 0.7 && rect.width >= window.innerWidth * 0.5) {
+          return el;
+        }
+        el = el.parentElement as HTMLElement | null;
+      }
+    }
+    return null;
+  },
   isHoverPreview: () => false,
   isSelectedPlayer: () => true
 };

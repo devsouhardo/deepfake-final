@@ -3227,7 +3227,11 @@ function scheduleReposition(): void {
       updateUiVisibility();
     }
 
-    const pageVideoId = currentPageVideoId();
+    const pageVideoId =
+      currentPageVideoId() ??
+      activeFrameCaptureSession?.metadata.video_id ??
+      shortsScanSession.currentVideoId ??
+      null;
     updateSeekbarOverlay(pageVideoId, extensionEnabled);
   });
 }
