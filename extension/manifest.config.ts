@@ -8,7 +8,6 @@ export default defineManifest({
   version: '0.1.0',
   action: {
     default_title: 'VERI-Real',
-    default_popup: 'src/popup/index.html',
     default_icon: {
       '16': 'icons/icon16.png',
       '32': 'icons/icon32.png',
@@ -16,13 +15,16 @@ export default defineManifest({
       '128': 'icons/icon128.png'
     }
   },
+  side_panel: {
+    default_path: 'src/sidepanel/index.html'
+  },
   icons: {
     '16': 'icons/icon16.png',
     '32': 'icons/icon32.png',
     '48': 'icons/icon48.png',
     '128': 'icons/icon128.png'
   },
-  permissions: ['storage', 'activeTab', 'scripting'],
+  permissions: ['storage', 'activeTab', 'scripting', 'sidePanel'],
   host_permissions: [
     'http://localhost:3000/*',
     'http://localhost:8000/*',

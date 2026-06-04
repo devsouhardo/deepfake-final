@@ -222,3 +222,19 @@ export interface ProcessingBatchSpan {
   start_seconds: number;
   end_seconds: number;
 }
+
+export interface ScanHistoryEntry {
+  id: string;
+  videoId: string;
+  platform: Platform;
+  platformName: string;
+  title: string | null;
+  channelName: string | null;
+  url: string;
+  pageUrl: string;
+  trustLevel: TrustLevel;
+  verdict: string;
+  confidence: number | null;
+  durationSeconds: number;
+  scannedAt: string;
+}

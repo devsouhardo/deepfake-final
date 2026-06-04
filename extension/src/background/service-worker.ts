@@ -8,6 +8,7 @@ import type {
   FrameMarker,
   Platform,
   RuntimeMessage,
+  ScanHistoryEntry,
   SupabaseSessionPayload,
   VerifyMediaMessage,
   VerifyResult,
@@ -39,6 +40,8 @@ const AGENT_BATCH_TIMEOUT_MS = 130000;
 const DEEPFAKE_CACHE_STORAGE_KEY = 'veri-deepfake-cache';
 const DEEPFAKE_CACHE_MAX_ITEMS = 5;
 const SUPABASE_SESSION_STORAGE_KEY = 'veriSupabaseSession';
+const SCAN_HISTORY_KEY = 'veriScanHistory';
+const SCAN_HISTORY_MAX = 50;
 
 type AgentBatchAnalysisResponse = {
   request_id: string;
@@ -72,6 +75,7 @@ const recentResults = new Map<
   }
 >();
 const latestVideoScanByTab = new Map<number, string>();
+const videoMetadataCache = new Map<string, VideoMetadataPayload>();
 
 /**
  * Manages persistent Chrome storage cache for the last N deepfake verification results
@@ -147,6 +151,18 @@ class DeepfakeCache {
 
 const deepfakeCache = new DeepfakeCache();
 
+async function appendScanHistory(entry: ScanHistoryEntry): Promise<void> {
+  try {
+    const data = await chrome.storage.local.get(SCAN_HISTORY_KEY);
+    const history = (data[SCAN_HISTORY_KEY] as ScanHistoryEntry[] | undefined) ?? [];
+    const filtered = history.filter((e) => e.id !== entry.id);
+    const updated = [entry, ...filtered].slice(0, SCAN_HISTORY_MAX);
+    await chrome.storage.local.set({ [SCAN_HISTORY_KEY]: updated });
+  } catch (err) {
+    console.warn('[VERI-Real] Failed to save scan history:', err);
+  }
+}
+
 type IconTrust = 'green' | 'yellow' | 'red' | 'gray' | 'unknown';
 const tabTrust = new Map<number, IconTrust>();
 const videoAgentAnalysisState = new Map<string, VideoAgentAnalysisState>();
@@ -157,6 +173,7 @@ chrome.runtime.onInstalled.addListener(async () => {
     await chrome.storage.sync.set({ veriRealEnabled: true });
   }
   await chrome.action.setBadgeText({ text: '' });
+  await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
 });
 
 chrome.runtime.onMessageExternal.addListener((message, _sender, sendResponse) => {
@@ -237,6 +254,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
           timestamp: new Date().toISOString(),
           ...message.payload
         });
+        videoMetadataCache.set(message.payload.video_id, message.payload);
         if (FORWARD_METADATA_TO_ORCHESTRATOR) {
           await forwardMetadataToBackend(message.payload);
         }
@@ -645,6 +663,25 @@ async function handleVideoFramesBatch(
 
   if (tabId && latestVideoScanByTab.get(tabId) === payload.scan_id) {
     await setTabIconTrust(tabId, aggregate.trustLevel).catch(() => {});
+  }
+
+  if (payload.is_final_batch) {
+    const meta = videoMetadataCache.get(payload.video_id);
+    void appendScanHistory({
+      id: payload.scan_id,
+      videoId: payload.video_id,
+      platform: payload.platform,
+      platformName: payload.platform_name ?? platformDisplayName(payload.platform),
+      title: meta?.content_title ?? null,
+      channelName: payload.channel_name ?? meta?.channel_name ?? null,
+      url: payload.url,
+      pageUrl: payload.page_url,
+      trustLevel: aggregate.trustLevel,
+      verdict: aggregate.label,
+      confidence: aggregate.confidence ?? null,
+      durationSeconds: payload.video_total_seconds,
+      scannedAt: new Date().toISOString(),
+    });
   }
 
   console.log('[VERI-Real] Agent frame batch result:', {
