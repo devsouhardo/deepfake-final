@@ -431,6 +431,11 @@ export function getSeekbarAttachElement(): HTMLElement | null {
 }
 
 function getLargestVideoDurationSeconds(): number {
+  // Prefer the hint element (the specific video being analyzed) to avoid picking a
+  // different-aspect-ratio video's duration off a multi-video feed page.
+  if (seekbarHintElement?.isConnected && Number.isFinite(seekbarHintElement.duration) && seekbarHintElement.duration > 0) {
+    return seekbarHintElement.duration;
+  }
   const videos = document.querySelectorAll('video');
   let best: HTMLVideoElement | null = null;
   let bestArea = 0;

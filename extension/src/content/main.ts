@@ -1030,7 +1030,7 @@ async function maybeVerifyMedia(media: MediaElement, force = false): Promise<voi
           Number.isFinite(media.currentTime) &&
           media.currentTime > 0.5
         ) {
-          await restartShortsVideoFromBeginning(media);
+          restartShortsVideoFromBeginning(media);
         }
         startFrameCaptureSession(media, metadata);
       }
@@ -1324,37 +1324,17 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-function waitForVideoSeek(media: HTMLVideoElement, timeoutMs = 1500): Promise<void> {
-  return new Promise((resolve) => {
-    let settled = false;
-    const settle = () => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      media.removeEventListener('seeked', settle);
-      window.clearTimeout(timeoutId);
-      resolve();
-    };
-    const timeoutId = window.setTimeout(settle, timeoutMs);
-    media.addEventListener('seeked', settle, { once: true });
-  });
-}
-
-async function restartShortsVideoFromBeginning(media: HTMLVideoElement): Promise<void> {
-  const wasPaused = media.paused;
+function restartShortsVideoFromBeginning(media: HTMLVideoElement): void {
   try {
     media.currentTime = 0;
-    await waitForVideoSeek(media);
-    if (!wasPaused) {
-      await media.play().catch(() => {});
-    }
+    // Don't await seek or play — Twitter's streaming play() blocks 3-5s waiting for buffer.
+    // The capture tick skips frames until readyState >= 2, so no lost frames.
   } catch (err) {
     console.warn('[VERI-Real] Failed to restart Short before scanning:', err);
   }
 }
 
-async function prepareShortsVideoForScan(media: HTMLVideoElement): Promise<boolean> {
+function prepareShortsVideoForScan(media: HTMLVideoElement): boolean {
   if (!Number.isFinite(media.currentTime)) {
     return true;
   }
@@ -1370,7 +1350,7 @@ async function prepareShortsVideoForScan(media: HTMLVideoElement): Promise<boole
     return true;
   }
 
-  await restartShortsVideoFromBeginning(media);
+  restartShortsVideoFromBeginning(media);
   return true;
 }
 
@@ -1575,7 +1555,7 @@ async function startShortsScanForMedia(
     await flushAndStopActiveFrameCapture(`${options.reason}-restart`);
   }
 
-  const canScan = options.userInitiated ? await prepareShortsVideoForScan(media) : true;
+  const canScan = options.userInitiated ? prepareShortsVideoForScan(media) : true;
   if (!canScan) {
     shortsScanSession.currentVideoId = metadata.video_id;
     shortsScanSession.currentScanId = null;
@@ -1591,7 +1571,7 @@ async function startShortsScanForMedia(
     Number.isFinite(media.currentTime) &&
     media.currentTime > 0.1
   ) {
-    await restartShortsVideoFromBeginning(media);
+    restartShortsVideoFromBeginning(media);
   }
 
   const contentIdentity = getMediaContentIdentity(media);
