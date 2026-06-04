@@ -19,6 +19,7 @@ import {
   mergeSeekbarMarkers,
   mergeSeekbarRanges,
   removeProcessingBatch,
+  setSeekbarHintElement,
   updateSeekbarOverlay
 } from './seekbar-markers';
 import {
@@ -2072,6 +2073,7 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
     });
 
     session.batchIndex += 1;
+    updateSeekbarOverlay(session.metadata.video_id, extensionEnabled);
     addProcessingBatch(session.metadata.video_id, session.scanId, sentBatchIndex, startSec, endSec, durationHint);
     pushAnalysisPillFact(`Sending batch ${sentBatchIndex} (${frames.length} frames)…`);
     queueMicrotask(() => sendFrameBatch(session, message));
@@ -2116,6 +2118,7 @@ async function flushCapturedFrames(session: FrameCaptureSession, options?: { fin
   });
 
   session.batchIndex += 1;
+  updateSeekbarOverlay(session.metadata.video_id, extensionEnabled);
   addProcessingBatch(session.metadata.video_id, session.scanId, sentBatchIndex, startSec, endSec, durationHint);
   pushAnalysisPillFact(`Sending batch ${sentBatchIndex} (${frames.length} frames)…`);
   queueMicrotask(() => sendFrameBatch(session, message));
@@ -2202,6 +2205,7 @@ function applyFrameBatchRuntimeResponse(
         Number.isFinite(session.media.duration) && session.media.duration > 0 ? session.media.duration : 0
       );
       mergeSeekbarMarkers(session.metadata.video_id, batchResponse.frameMarkers, durationHint);
+      updateSeekbarOverlay(session.metadata.video_id, extensionEnabled);
     }
 
     const contentIdentity = session.contentIdentity;
@@ -2749,6 +2753,7 @@ function startFrameCaptureSession(
   };
 
   activeFrameCaptureSession = session;
+  setSeekbarHintElement(media);
   startAudioCapture(session.scanId, metadata.video_id, metadata.platform, media);
   void captureFrameTick(session, performance.now());
 

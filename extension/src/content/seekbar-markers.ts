@@ -24,6 +24,11 @@ const processingBatchesByVideoId = new Map<
 
 let lastOverlayVideoId: string | null = null;
 let lastOverlayExtensionEnabled = false;
+let seekbarHintElement: HTMLVideoElement | null = null;
+
+export function setSeekbarHintElement(el: HTMLVideoElement | null): void {
+  seekbarHintElement = el;
+}
 
 type SeekbarSegment = {
   kind: FrameMarkerKind;
@@ -319,15 +324,66 @@ function isTikTokFeedOverlayParent(el: HTMLElement): boolean {
   return rect.height >= 120;
 }
 
+function normalizeTwitterSeekbarElement(el: HTMLElement): HTMLElement {
+  // el is [role="slider"] (the moving thumb). Walk up to find the track container.
+  const thumbRect = el.getBoundingClientRect();
+  let candidate: HTMLElement | null = el.parentElement;
+  for (let depth = 0; candidate && depth < 6; depth++, candidate = candidate.parentElement as HTMLElement | null) {
+    if (candidate.matches('[data-testid="videoPlayer"]')) break;
+    const rect = candidate.getBoundingClientRect();
+    // Track is wide (>3x thumb width) and thin (height < 60px)
+    if (rect.width > thumbRect.width * 3 && rect.height > 0 && rect.height < 60) {
+      return candidate;
+    }
+  }
+  return el.parentElement as HTMLElement ?? el;
+}
+
 function normalizeSeekbarAttachElement(el: HTMLElement): HTMLElement {
   const key = getActiveAdapter()?.key;
   if (key === 'tiktok') {
     return normalizeTikTokSeekbarElement(el);
   }
+  if (key === 'twitter' && el.matches('[role="slider"]')) {
+    return normalizeTwitterSeekbarElement(el);
+  }
   return el;
 }
 
 export function getSeekbarAttachElement(): HTMLElement | null {
+  const adapterKey = getActiveAdapter()?.key;
+
+  // For feed-based platforms with multiple simultaneous videos, constrain the search
+  // to the container of the hint video so we don't attach to the wrong player.
+  if (seekbarHintElement?.isConnected && (adapterKey === 'twitter' || adapterKey === 'tiktok')) {
+    const containerSelector =
+      adapterKey === 'twitter'
+        ? '[data-testid="videoPlayer"], article'
+        : '[data-e2e="feed-video"], [data-e2e="browse-video"], [data-e2e="video-detail"], [data-e2e="recipe-container"], article';
+    const playerContainer = seekbarHintElement.closest(containerSelector) as HTMLElement | null;
+    if (playerContainer) {
+      const feedSelectors =
+        adapterKey === 'twitter'
+          ? [
+              '[data-testid="videoProgressBar"]',
+              '[role="slider"]',
+              '[role="progressbar"]'
+            ]
+          : [
+              '[data-e2e="progress-bar"]',
+              '[class*="DivSeekBar"], [class*="DivProgressBar"]'
+            ];
+      for (const sel of feedSelectors) {
+        const el = playerContainer.querySelector(sel) as HTMLElement | null;
+        if (el) {
+          const normalized = normalizeSeekbarAttachElement(el);
+          console.debug('[VERI-Real seekbar] hint attach element found', sel, '→', normalized);
+          return normalized;
+        }
+      }
+    }
+  }
+
   const options: { selector: string; visibleOnly: boolean }[] = [
     {
       selector:
@@ -352,9 +408,11 @@ export function getSeekbarAttachElement(): HTMLElement | null {
       visibleOnly: false
     },
     { selector: '.yssi-slider > div.ytu-ss-timeline-container', visibleOnly: false },
-    // Twitter/X
-    { selector: '[data-testid="videoProgressBar"]', visibleOnly: true },
-    { selector: '[data-testid="videoPlayer"] [role="progressbar"]', visibleOnly: true },
+    // Twitter/X — controls may be hidden when not hovering; use visibleOnly: false
+    // Try the full progress bar track first; fall back to slider thumb (normalized to track)
+    { selector: '[data-testid="videoProgressBar"]', visibleOnly: false },
+    { selector: '[data-testid="videoPlayer"] [role="slider"]', visibleOnly: false },
+    { selector: '[data-testid="videoPlayer"] [role="progressbar"]', visibleOnly: false },
     // TikTok
     { selector: '[data-e2e="progress-bar"]', visibleOnly: true },
     { selector: '[class*="DivSeekBar"], [class*="DivProgressBar"]', visibleOnly: true }
@@ -363,9 +421,12 @@ export function getSeekbarAttachElement(): HTMLElement | null {
   for (const opt of options) {
     const el = pickElement(opt.selector, opt.visibleOnly);
     if (el) {
-      return normalizeSeekbarAttachElement(el);
+      const normalized = normalizeSeekbarAttachElement(el);
+      console.debug('[VERI-Real seekbar] attach element found', opt.selector, '→', normalized);
+      return normalized;
     }
   }
+  console.debug('[VERI-Real seekbar] no attach element found; adapter=', getActiveAdapter()?.key);
   return null;
 }
 
@@ -505,26 +566,36 @@ export function updateSeekbarOverlay(
   currentVideoId: string | null,
   extensionEnabled: boolean
 ): void {
-  lastOverlayVideoId = currentVideoId;
+  // Only update lastOverlayVideoId when we have a real ID — null means "no URL context"
+  // (e.g. Twitter inline feed), not "no video". Preserving the cached ID lets markers
+  // persist through session end and video loops on platforms where the ID isn't in the URL.
+  if (currentVideoId !== null) {
+    lastOverlayVideoId = currentVideoId;
+  }
   lastOverlayExtensionEnabled = extensionEnabled;
 
+  const effectiveVideoId = currentVideoId ?? lastOverlayVideoId;
+
   if (!extensionEnabled || !seekbarSupported()) {
+    console.debug('[VERI-Real seekbar] skip: enabled=', extensionEnabled, 'supported=', seekbarSupported(), 'adapter=', getActiveAdapter()?.key);
     document.getElementById(OVERLAY_ID)?.remove();
     return;
   }
 
-  if (!currentVideoId) {
+  if (!effectiveVideoId) {
     document.getElementById(OVERLAY_ID)?.remove();
     return;
   }
 
-  const markers = markersByVideoId.get(currentVideoId) ?? [];
-  const processingByScan = processingBatchesByVideoId.get(currentVideoId);
+  const markers = markersByVideoId.get(effectiveVideoId) ?? [];
+  const processingByScan = processingBatchesByVideoId.get(effectiveVideoId);
   const hasProcessing =
     processingByScan !== undefined &&
     [...processingByScan.values()].some((byBatch) => byBatch.size > 0);
 
-  const hasRanges = (rangesByVideoId.get(currentVideoId)?.length ?? 0) > 0;
+  const hasRanges = (rangesByVideoId.get(effectiveVideoId)?.length ?? 0) > 0;
+
+  console.debug('[VERI-Real seekbar] update videoId=', effectiveVideoId, 'markers=', markers.length, 'processing=', hasProcessing, 'ranges=', hasRanges);
 
   if (markers.length === 0 && !hasProcessing && !hasRanges) {
     document.getElementById(OVERLAY_ID)?.remove();
@@ -533,7 +604,7 @@ export function updateSeekbarOverlay(
 
   injectSeekbarStyles();
 
-  let duration = durationByVideoId.get(currentVideoId) ?? 0;
+  let duration = durationByVideoId.get(effectiveVideoId) ?? 0;
   const live = getLargestVideoDurationSeconds();
   duration = Math.max(duration, live, 1);
   if (!Number.isFinite(duration) || duration <= 0) {
@@ -570,7 +641,7 @@ export function updateSeekbarOverlay(
   overlayRoot.replaceChildren();
 
   const parentWidth = Math.max(parent.clientWidth, 1);
-  const segments = buildMergedSegments(currentVideoId, markers);
+  const segments = buildMergedSegments(effectiveVideoId, markers);
 
   const appendSegmentLi = (seg: SeekbarSegment, className: string): void => {
     const li = document.createElement('li');
