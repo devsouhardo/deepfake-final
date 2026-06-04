@@ -344,7 +344,15 @@ async function bootstrap(): Promise<void> {
       const currentScrollY = window.scrollY;
       if (shortsScanSession.active) {
         scheduleShortsScrollRestart();
-      } else if (!isMainVideoPage() && currentScrollY > lastScrollY && activeFrameCaptureSession && !activeFrameCaptureSession.stopped) {
+      } else if (
+        !isMainVideoPage() &&
+        activeFrameCaptureSession &&
+        !activeFrameCaptureSession.stopped &&
+        activeFrameCaptureSession.platform === 'youtube' &&
+        currentScrollY > lastScrollY
+      ) {
+        // YouTube only: scrolling away from a non-watch page ends the scan.
+        // Twitter/TikTok feed scrolling is normal — do not stop there.
         void flushCapturedFrames(activeFrameCaptureSession, { final: true }).finally(() => {
           stopFrameCaptureSession('scroll-down');
         });
@@ -1015,6 +1023,14 @@ async function maybeVerifyMedia(media: MediaElement, force = false): Promise<voi
       }
 
       if (!isFrameCaptureAlreadyCompleted(metadata)) {
+        if (
+          media instanceof HTMLVideoElement &&
+          (metadata.platform === 'twitter' || metadata.platform === 'tiktok') &&
+          Number.isFinite(media.currentTime) &&
+          media.currentTime > 0.5
+        ) {
+          await restartShortsVideoFromBeginning(media);
+        }
         startFrameCaptureSession(media, metadata);
       }
     }
@@ -1915,27 +1931,43 @@ async function restartShortsScanForVisibleVideo(): Promise<void> {
 }
 
 async function reconcileRegularVideoScan(): Promise<void> {
+  const adapter = getActiveAdapter();
+  const platform = adapter?.key ?? 'unknown';
+
   if (!isMainVideoPage()) {
     regularVideoScanState.currentVideoId = null;
     regularVideoScanState.scanTriggered = false;
     return;
   }
 
-  const adapter = getActiveAdapter();
   if (!adapter) return;
 
   const media = adapter.findMainVideoElement();
-  if (!media) return;
+  if (!media) {
+    console.log(`[VERI-Real][${platform}] reconcileRegularVideoScan: no main video element found`);
+    return;
+  }
 
   const metadata = adapter.extractMetadata(media);
-  if (!metadata) return;
+  if (!metadata) {
+    console.log(`[VERI-Real][${platform}] reconcileRegularVideoScan: extractMetadata returned null`);
+    return;
+  }
 
   if (metadata.video_id !== regularVideoScanState.currentVideoId) {
     regularVideoScanState.currentVideoId = metadata.video_id;
     regularVideoScanState.scanTriggered = false;
   }
 
-  if (regularVideoScanState.scanTriggered || isFrameCaptureAlreadyCompleted(metadata)) return;
+  if (regularVideoScanState.scanTriggered) {
+    console.log(`[VERI-Real][${platform}] reconcileRegularVideoScan: scan already triggered for ${metadata.video_id}`);
+    return;
+  }
+
+  if (isFrameCaptureAlreadyCompleted(metadata)) {
+    console.log(`[VERI-Real][${platform}] reconcileRegularVideoScan: capture already completed for ${metadata.video_id}`);
+    return;
+  }
 
   if (
     activeFrameCaptureSession?.metadata.video_id === metadata.video_id &&
@@ -1945,6 +1977,7 @@ async function reconcileRegularVideoScan(): Promise<void> {
     return;
   }
 
+  console.log(`[VERI-Real][${platform}] reconcileRegularVideoScan: starting scan`, { video_id: metadata.video_id, url: metadata.url });
   regularVideoScanState.scanTriggered = true;
   startFrameCaptureSession(media, metadata, { sendAuthorized: false });
 }
@@ -2310,7 +2343,8 @@ async function captureFrameTick(session: FrameCaptureSession, tickStart = perfor
     }
 
     if (media.paused) {
-      await flushCapturedFrames(session, { final: true });
+      // Flush only full batches — do NOT mark as final; video may resume.
+      await flushCapturedFrames(session);
       return;
     }
 
@@ -2928,7 +2962,19 @@ function collectVerifiableMedia(): MediaElement[] {
       continue;
     }
 
-    if (!isCandidate(node) || !isSelectedPlayingVideo(node) || !extractContentData(node)) {
+    if (!isCandidate(node)) continue;
+    if (!isSelectedPlayingVideo(node)) continue;
+    const contentData = extractContentData(node);
+    if (!contentData) {
+      const adapter = getActiveAdapter();
+      if (adapter && (adapter.key === 'twitter' || adapter.key === 'tiktok')) {
+        console.log(`[VERI-Real][${adapter.key}] collectVerifiableMedia: video excluded — extractContentData null`, {
+          src: node.currentSrc?.slice(0, 80),
+          readyState: node.readyState,
+          paused: node.paused,
+          rect: (() => { const r = node.getBoundingClientRect(); return `${Math.round(r.width)}x${Math.round(r.height)}`; })()
+        });
+      }
       continue;
     }
 
