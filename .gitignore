@@ -1,3 +1,10 @@
 .claude/
 .dual-graph/
 .dual-graph-context/
+.cursor/
+
+# Secrets — keep .env.example templates tracked
+**/.env
+**/.env.local
+**/.env.*.local
+!**/.env.example
