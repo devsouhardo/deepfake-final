@@ -29,6 +29,7 @@ export type UserCheckHistoryItem = {
   ended_at: string | null;
   checked_from_second: number | null;
   checked_to_second: number | null;
+  thumbnail_url?: string | null;
 };
 
 const backendBase = (import.meta.env.VITE_BACKEND_BASE ?? 'http://127.0.0.1:8003').trim();

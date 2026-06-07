@@ -382,14 +382,27 @@ function HistoryItem({
   entry: UserCheckHistoryItem;
   groupKey: string;
 }) {
+  const [thumbFailed, setThumbFailed] = useState(false);
   const platformName = platformLabelFromUuid(entry.video_uuid, entry.platform_name);
   const trustLevel = trustLevelForCheck(entry);
   const verdict = verdictLabelForCheck(entry);
   const displayTitle = entry.url ?? entry.video_uuid;
   const href = entry.url ?? '#';
+  const showThumb = Boolean(entry.thumbnail_url) && !thumbFailed;
 
   return (
     <li className="history-item">
+      {showThumb ? (
+        <img
+          className="h-thumb"
+          src={entry.thumbnail_url!}
+          alt=""
+          loading="lazy"
+          onError={() => setThumbFailed(true)}
+        />
+      ) : (
+        <div className="h-thumb h-thumb-placeholder" aria-hidden />
+      )}
       <div className="h-body">
         <div className="h-top">
           <div className="h-title" title={displayTitle}>
