@@ -21,6 +21,11 @@ def sanitize_segment(value: str, *, max_len: int = 128) -> str:
     return cleaned or "unknown"
 
 
+def thumbnail_object_key(video_uuid: str, *, ext: str = "jpg") -> str:
+    safe = sanitize_segment(video_uuid.replace(":", "_"))
+    return f"videos/{safe}.{ext}"
+
+
 def frame_object_key(*, user_id: str, video_id: str, scan_id: str, sequence_id: int, ext: str) -> str:
     u = sanitize_segment(user_id)
     v = sanitize_segment(video_id)
@@ -97,6 +102,34 @@ def upload_frame_bytes(
         ContentType=content_type,
     )
     return key
+
+
+def upload_thumbnail_bytes(
+    *,
+    video_uuid: str,
+    body: bytes,
+    content_type: str,
+    settings: Settings | None = None,
+) -> str:
+    settings = settings or get_settings()
+    ext = extension_for_mime(content_type)
+    key = thumbnail_object_key(video_uuid, ext=ext)
+    client = _s3_client(settings)
+    client.put_object(
+        Bucket=settings.supabase_s3_thumbnails_bucket,
+        Key=key,
+        Body=body,
+        ContentType=content_type,
+    )
+    return key
+
+
+def thumbnail_public_url(object_key: str, *, settings: Settings | None = None) -> str:
+    settings = settings or get_settings()
+    base = settings.supabase_url.rstrip("/")
+    bucket = settings.supabase_s3_thumbnails_bucket.strip()
+    key = object_key.lstrip("/")
+    return f"{base}/storage/v1/object/public/{bucket}/{key}"
 
 
 def delete_objects_by_keys(keys: list[str], *, settings: Settings | None = None) -> None:

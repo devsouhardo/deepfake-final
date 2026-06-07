@@ -171,6 +171,7 @@ class UserCheckHistoryItem(BaseModel):
     ended_at: datetime | str | None = None
     checked_from_second: float | None = None
     checked_to_second: float | None = None
+    thumbnail_url: str | None = None
 
 
 class UserCheckHistoryResponse(BaseModel):

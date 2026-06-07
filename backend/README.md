@@ -52,4 +52,12 @@ If you use the **Transaction pooler** (port `6543`), also set `DATABASE_USE_TRAN
 
 Workers update `check_first` after each batch job completes or fails. The Chrome extension reads via `GET /v1/check-first/...` when `VITE_BACKEND_BASE` is set.
 
+### History thumbnails
+
+1. Create a **`thumbnails`** bucket in Supabase Storage and enable **public read** on that bucket only (keep `frames` private).
+2. Run [`migrations/007_check_first_thumbnail.sql`](migrations/007_check_first_thumbnail.sql) after prior migrations.
+3. Set `SUPABASE_S3_THUMBNAILS_BUCKET=thumbnails` in `.env`.
+
+On the first frame batch of a scan (`batch_index=0`), the backend stores the first captured frame in the thumbnails bucket and records its key on `check_first`. History API responses include a public `thumbnail_url`.
+
 Set `CHECK_FIRST_ENABLED=false` to run without Postgres (Redis-only mode).

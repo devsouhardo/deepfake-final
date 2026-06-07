@@ -37,7 +37,7 @@ from .contracts import (
 from .db import close_pool, init_pool
 from .redis_store import JobStore, run_worker_loop
 from .response_mappers import row_to_check_first_response
-from .storage import decode_image_base64, upload_frame_bytes
+from .storage import decode_image_base64, thumbnail_public_url, upload_frame_bytes, upload_thumbnail_bytes
 from .user_accounts_store import UserAccountsStore
 from .user_video_checks_store import UserVideoChecksStore
 
@@ -111,6 +111,54 @@ def account_to_response(account: dict[str, Any], settings: Settings) -> AccountR
         daily_limit=settings.daily_limit_for_access(access),
         usage_date=account.get("usage_date"),
     )
+
+
+def history_row_to_item(row: dict[str, Any], *, settings: Settings) -> UserCheckHistoryItem:
+    data = dict(row)
+    object_key = data.pop("thumbnail_object_key", None)
+    thumbnail_url: str | None = None
+    if object_key and settings.supabase_url.strip():
+        thumbnail_url = thumbnail_public_url(str(object_key), settings=settings)
+    return UserCheckHistoryItem(**data, thumbnail_url=thumbnail_url)
+
+
+async def maybe_save_scan_thumbnail(
+    *,
+    body: FramesUploadBody,
+    video_id: str,
+    cf_store: CheckFirstStore,
+    job_store: JobStore,
+    auth_user_id: str,
+    settings: Settings,
+    first_frame_bytes: bytes,
+    first_frame_mime: str,
+) -> None:
+    # Extension uses 1-based batch_index; first scan batch always starts at global frame 1.
+    if body.batch_start_frame != 1 or not body.frames:
+        return
+    if not settings.supabase_s3_thumbnails_bucket.strip():
+        logger.warning("SUPABASE_S3_THUMBNAILS_BUCKET not configured; skipping thumbnail upload")
+        return
+    if not settings.supabase_url.strip():
+        return
+    video_uuid = video_uuid_from_job(video_id=video_id, uid=body.uid)
+    try:
+        existing = await cf_store.get_thumbnail_object_key(video_uuid)
+        if existing:
+            return
+        key = await asyncio.to_thread(
+            upload_thumbnail_bytes,
+            video_uuid=video_uuid,
+            body=first_frame_bytes,
+            content_type=first_frame_mime,
+            settings=settings,
+        )
+        updated = await cf_store.set_thumbnail_if_absent(video_uuid, key)
+        if updated:
+            await job_store.invalidate_user_check_history_cache(auth_user_id)
+            logger.info("Stored scan thumbnail for %s at %s", video_uuid, key)
+    except Exception:
+        logger.exception("Failed to store scan thumbnail for %s", video_uuid)
 
 
 def build_check_start_response(
@@ -315,7 +363,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 await job_store.invalidate_user_check_history_cache(user.user_id)
             cached = await job_store.get_user_check_history_cache(user.user_id)
             if cached is not None:
-                checks = [UserCheckHistoryItem.model_validate(row) for row in cached]
+                checks = [history_row_to_item(row, settings=settings) for row in cached]
                 total = len(checks)
                 return UserCheckHistoryResponse(
                     checks=checks,
@@ -328,7 +376,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 max_rows=settings.history_cache_max_rows,
             )
             await job_store.set_user_check_history_cache(user.user_id, rows)
-            checks = [UserCheckHistoryItem.model_validate(row) for row in rows]
+            checks = [history_row_to_item(row, settings=settings) for row in rows]
             total = len(checks)
             return UserCheckHistoryResponse(
                 checks=checks,
@@ -343,7 +391,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             limit=limit,
             offset=offset,
         )
-        checks = [UserCheckHistoryItem.model_validate(row) for row in rows]
+        checks = [history_row_to_item(row, settings=settings) for row in rows]
         return UserCheckHistoryResponse(
             checks=checks,
             total=total,
@@ -459,6 +507,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await sync_phone_if_needed(auth_user, accounts)
         auth_user_id = await resolve_user_id(body.user_id, auth_user, settings=settings)
         frames_out: list[dict[str, Any]] = []
+        first_frame_bytes: bytes | None = None
+        first_frame_mime: str | None = None
         for frame in body.frames:
             if not frame.image_base64:
                 raise HTTPException(
@@ -466,6 +516,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     detail=f"Frame {frame.sequence_id} missing image_base64",
                 )
             raw = decode_image_base64(frame.image_base64)
+            if first_frame_bytes is None:
+                first_frame_bytes = raw
+                first_frame_mime = frame.mime_type
             key = await asyncio.to_thread(
                 upload_frame_bytes,
                 user_id=auth_user_id,
@@ -531,6 +584,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 channel_id=channel_id,
                 video_length_seconds=float(body.video_total_seconds),
             )
+            if first_frame_bytes is not None and first_frame_mime is not None:
+                await maybe_save_scan_thumbnail(
+                    body=body,
+                    video_id=video_id,
+                    cf_store=cf_store,
+                    job_store=job_store,
+                    auth_user_id=auth_user_id,
+                    settings=settings,
+                    first_frame_bytes=first_frame_bytes,
+                    first_frame_mime=first_frame_mime,
+                )
 
         return {
             "ok": True,

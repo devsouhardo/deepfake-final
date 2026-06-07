@@ -8,7 +8,10 @@ from deepfake_backend.storage import (
     delete_objects_by_keys,
     frame_object_key,
     sanitize_segment,
+    thumbnail_object_key,
+    thumbnail_public_url,
     upload_frame_bytes,
+    upload_thumbnail_bytes,
 )
 
 
@@ -72,3 +75,45 @@ def test_upload_frame_bytes_accepts_unhashable_settings(monkeypatch: pytest.Monk
 
     assert key.endswith("000001.jpg")
     mock_client.put_object.assert_called_once()
+
+
+def test_thumbnail_object_key_shape() -> None:
+    key = thumbnail_object_key("youtube:abc123")
+    assert key == "videos/youtube_abc123.jpg"
+
+
+def test_upload_thumbnail_bytes_uses_thumbnails_bucket(monkeypatch: pytest.MonkeyPatch) -> None:
+    _s3_client_for_config.cache_clear()
+    mock_client = MagicMock()
+    monkeypatch.setattr("deepfake_backend.storage.boto3.client", lambda *_, **__: mock_client)
+    settings = Settings(
+        supabase_s3_endpoint="http://localhost:9000",
+        supabase_s3_bucket="frames",
+        supabase_s3_thumbnails_bucket="thumbnails",
+        supabase_s3_access_key_id="x",
+        supabase_s3_secret_access_key="y",
+    )
+
+    key = upload_thumbnail_bytes(
+        video_uuid="youtube:abc123",
+        body=b"thumb",
+        content_type="image/jpeg",
+        settings=settings,
+    )
+
+    assert key == "videos/youtube_abc123.jpg"
+    mock_client.put_object.assert_called_once_with(
+        Bucket="thumbnails",
+        Key="videos/youtube_abc123.jpg",
+        Body=b"thumb",
+        ContentType="image/jpeg",
+    )
+
+
+def test_thumbnail_public_url() -> None:
+    settings = Settings(
+        supabase_url="https://example.supabase.co",
+        supabase_s3_thumbnails_bucket="thumbnails",
+    )
+    url = thumbnail_public_url("videos/youtube_abc123.jpg", settings=settings)
+    assert url == "https://example.supabase.co/storage/v1/object/public/thumbnails/videos/youtube_abc123.jpg"

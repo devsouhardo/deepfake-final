@@ -195,7 +195,8 @@ class UserVideoChecksStore:
                     cf.platform_name,
                     cf.channel_id,
                     cf.confidence_score,
-                    cf.final_status
+                    cf.final_status,
+                    cf.thumbnail_object_key
                 FROM public.user_video_checks uvc
                 LEFT JOIN public.check_first cf ON cf.video_uuid = uvc.video_uuid
                 WHERE uvc.user_id = $1
