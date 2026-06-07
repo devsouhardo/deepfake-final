@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     backend_host: str = Field(default="0.0.0.0", alias="BACKEND_HOST")
     backend_port: int = Field(default=8003, alias="BACKEND_PORT")
     cors_allow_origins: str = Field(
-        default="http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173,http://127.0.0.1:5173",
+        default="http://localhost:5173,http://127.0.0.1:5173",
         alias="CORS_ALLOW_ORIGINS",
     )
     cors_allow_origin_regex: str = Field(
@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     redis_socket_connect_timeout: float = Field(default=2.0, alias="REDIS_SOCKET_CONNECT_TIMEOUT")
     redis_socket_timeout: float = Field(default=5.0, alias="REDIS_SOCKET_TIMEOUT")
     job_result_ttl_seconds: int = Field(default=86400, alias="JOB_RESULT_TTL_SECONDS")
+    history_cache_ttl_seconds: int = Field(default=300, alias="HISTORY_CACHE_TTL_SECONDS")
+    history_cache_max_rows: int = Field(default=500, alias="HISTORY_CACHE_MAX_ROWS")
 
     supabase_s3_endpoint: str = Field(default="", alias="SUPABASE_S3_ENDPOINT")
     supabase_s3_region: str = Field(default="us-east-1", alias="SUPABASE_S3_REGION")
@@ -64,15 +66,15 @@ class Settings(BaseSettings):
     stripe_webhook_secret: str = Field(default="", alias="STRIPE_WEBHOOK_SECRET")
     stripe_price_id: str = Field(default="", alias="STRIPE_PRICE_ID")
     stripe_checkout_success_url: str = Field(
-        default="http://localhost:3000/onboarding/done",
+        default="http://127.0.0.1:8003/billing/return/success",
         alias="STRIPE_CHECKOUT_SUCCESS_URL",
     )
     stripe_checkout_cancel_url: str = Field(
-        default="http://localhost:3000/onboarding/billing?canceled=true",
+        default="http://127.0.0.1:8003/billing/return/cancel",
         alias="STRIPE_CHECKOUT_CANCEL_URL",
     )
     stripe_portal_return_url: str = Field(
-        default="http://localhost:3000/account?updated=1",
+        default="http://127.0.0.1:8003/billing/return/portal",
         alias="STRIPE_PORTAL_RETURN_URL",
     )
     trial_period_days: int = Field(default=7, ge=0, alias="TRIAL_PERIOD_DAYS")

@@ -157,6 +157,29 @@ class AccountResponse(BaseModel):
     usage_date: str | None = None
 
 
+class UserCheckHistoryItem(BaseModel):
+    id: int
+    video_uuid: str
+    url: str | None = None
+    platform_name: str | None = None
+    channel_id: str | None = None
+    result_shown: str | None = None
+    session_status: str
+    final_status: str | None = None
+    confidence_score: float | None = None
+    started_at: datetime | str
+    ended_at: datetime | str | None = None
+    checked_from_second: float | None = None
+    checked_to_second: float | None = None
+
+
+class UserCheckHistoryResponse(BaseModel):
+    checks: list[UserCheckHistoryItem]
+    total: int
+    limit: int
+    offset: int
+
+
 class CheckStartResponse(BaseModel):
     ok: bool = True
     outcome: Literal["deepfake", "real", "partial", "new"]

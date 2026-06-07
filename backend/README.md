@@ -27,6 +27,13 @@ See [.env.example](.env.example).
 - `GET /v1/videos/{video_id}/results?scan_id=...` — aggregate progress for a scan
 - `GET /v1/check-first/{video_uuid}` — global verification state (e.g. `youtube:VIDEO_ID`)
 - `GET /v1/check-first?url=...` — same lookup by canonical video URL
+- `GET /billing/return/success` — Stripe checkout success page (close tab, return to extension)
+- `GET /billing/return/cancel` — Stripe checkout canceled
+- `GET /billing/return/portal` — Stripe customer portal return
+- `GET /v1/me/checks` — user check history (requires auth when `USER_DB_ENABLED=true`)
+- `GET /v1/me/account` — user account status (requires auth when `USER_DB_ENABLED=true`)
+- `POST /v1/billing/checkout-session` — create Stripe Checkout URL
+- `POST /v1/billing/portal-session` — create Stripe Customer Portal URL
 
 ## Supabase Postgres (`check_first`)
 

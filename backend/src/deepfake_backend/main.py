@@ -10,6 +10,7 @@ from typing import Any
 
 import httpx
 from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Path, Query, Request, UploadFile, status
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -29,6 +30,8 @@ from .contracts import (
     CheckStartResponse,
     FramesUploadBody,
     JobStatusResponse,
+    UserCheckHistoryItem,
+    UserCheckHistoryResponse,
     VideoResultsResponse,
 )
 from .db import close_pool, init_pool
@@ -214,6 +217,68 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
+    def _billing_return_html(title: str, message: str) -> str:
+        return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{title}</title>
+  <style>
+    body {{
+      font-family: system-ui, sans-serif;
+      background: #0d1520;
+      color: #e2e8f0;
+      display: grid;
+      place-items: center;
+      min-height: 100vh;
+      margin: 0;
+      padding: 24px;
+    }}
+    main {{
+      max-width: 420px;
+      text-align: center;
+      line-height: 1.5;
+    }}
+    h1 {{ color: #07c7aa; font-size: 1.25rem; }}
+    p {{ color: #94a3b8; }}
+  </style>
+</head>
+<body>
+  <main>
+    <h1>{title}</h1>
+    <p>{message}</p>
+  </main>
+</body>
+</html>"""
+
+    @app.get("/billing/return/success", response_class=HTMLResponse)
+    async def billing_return_success() -> HTMLResponse:
+        return HTMLResponse(
+            _billing_return_html(
+                "Payment received",
+                "Close this tab and return to the VERI-Real extension.",
+            )
+        )
+
+    @app.get("/billing/return/cancel", response_class=HTMLResponse)
+    async def billing_return_cancel() -> HTMLResponse:
+        return HTMLResponse(
+            _billing_return_html(
+                "Checkout canceled",
+                "Return to the VERI-Real extension to try again.",
+            )
+        )
+
+    @app.get("/billing/return/portal", response_class=HTMLResponse)
+    async def billing_return_portal() -> HTMLResponse:
+        return HTMLResponse(
+            _billing_return_html(
+                "Billing updated",
+                "Close this tab and return to the VERI-Real extension.",
+            )
+        )
+
     @app.get("/v1/me/account")
     async def get_my_account(
         user: AuthUser = Depends(get_current_user),
@@ -228,6 +293,64 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         account = await resolve_account_for_user(user, accounts, settings)
         return account_to_response(account, settings)
 
+    @app.get("/v1/me/checks", response_model=UserCheckHistoryResponse)
+    async def get_my_checks(
+        user: AuthUser = Depends(get_current_user),
+        limit: int = Query(default=10, ge=1, le=100),
+        offset: int = Query(default=0, ge=0),
+        all: bool = Query(default=False, alias="all"),
+        refresh: bool = Query(default=False),
+        sessions: UserVideoChecksStore | None = Depends(get_user_video_checks_store),
+        job_store: JobStore = Depends(get_job_store),
+        settings: Settings = Depends(get_settings),
+    ) -> UserCheckHistoryResponse:
+        if sessions is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="user database is not enabled",
+            )
+
+        if all:
+            if refresh:
+                await job_store.invalidate_user_check_history_cache(user.user_id)
+            cached = await job_store.get_user_check_history_cache(user.user_id)
+            if cached is not None:
+                checks = [UserCheckHistoryItem.model_validate(row) for row in cached]
+                total = len(checks)
+                return UserCheckHistoryResponse(
+                    checks=checks,
+                    total=total,
+                    limit=total,
+                    offset=0,
+                )
+            rows = await sessions.list_all_for_user(
+                user.user_id,
+                max_rows=settings.history_cache_max_rows,
+            )
+            await job_store.set_user_check_history_cache(user.user_id, rows)
+            checks = [UserCheckHistoryItem.model_validate(row) for row in rows]
+            total = len(checks)
+            return UserCheckHistoryResponse(
+                checks=checks,
+                total=total,
+                limit=total,
+                offset=0,
+            )
+
+        total = await sessions.count_for_user(user.user_id)
+        rows = await sessions.list_recent_for_user(
+            user.user_id,
+            limit=limit,
+            offset=offset,
+        )
+        checks = [UserCheckHistoryItem.model_validate(row) for row in rows]
+        return UserCheckHistoryResponse(
+            checks=checks,
+            total=total,
+            limit=limit,
+            offset=offset,
+        )
+
     @app.post("/v1/check/start", response_model=CheckStartResponse)
     async def check_start(
         body: CheckStartRequest,
@@ -236,6 +359,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         accounts: UserAccountsStore | None = Depends(get_user_accounts_store),
         sessions: UserVideoChecksStore | None = Depends(get_user_video_checks_store),
         cf_store: CheckFirstStore | None = Depends(get_check_first_store),
+        job_store: JobStore = Depends(get_job_store),
     ) -> CheckStartResponse:
         if accounts is None or sessions is None:
             raise HTTPException(
@@ -263,6 +387,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             video_uuid=body.video_uuid,
             checked_from_second=body.current_timestamp_seconds,
         )
+        await job_store.invalidate_user_check_history_cache(user.user_id)
         session_id = int(session["id"]) if session.get("id") is not None else None
         return build_check_start_response(row, session_id=session_id)
 

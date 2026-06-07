@@ -58,6 +58,7 @@ async def sync_user_tables_after_job(
 
     if failed:
         await sessions.complete_session(session_id, result_shown=None, checked_to_second=None, session_status="failed")
+        await job_store.invalidate_user_check_history_cache(user_id)
         return
 
     if check_first_row:
@@ -81,5 +82,6 @@ async def sync_user_tables_after_job(
             checked_to_second=checked_to,
             session_status=status,
         )
+        await job_store.invalidate_user_check_history_cache(user_id)
         if status == "completed" and result:
             await accounts.record_result_counters(user_id, result_shown=result)
