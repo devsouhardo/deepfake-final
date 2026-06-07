@@ -15,33 +15,24 @@ import type {
   VideoFramesBatchPayload,
   VideoMetadataPayload
 } from '../shared/types';
+import { refreshSupabaseSession } from '../lib/supabase/refresh';
 
-const ORCHESTRATOR_BASE =
-  import.meta.env.VITE_ORCHESTRATOR_BASE ?? 'http://localhost:3000';
 const AGENT_BASE = import.meta.env.VITE_AGENT_BASE ?? 'http://127.0.0.1:8002';
 const BACKEND_BASE = (import.meta.env.VITE_BACKEND_BASE ?? '').trim();
-const ONBOARDING_URL = (
-  import.meta.env.VITE_ONBOARDING_URL ?? 'http://localhost:3000/onboarding'
-).trim();
 const USE_BACKEND_ORCHESTRATOR = BACKEND_BASE.length > 0;
+const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL ?? '').trim();
+const SUPABASE_ANON_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY ?? '').trim();
 
-function onboardingUrlWithSource(): string {
-  const url = new URL(ONBOARDING_URL);
-  url.searchParams.set('source', 'extension');
-  return url.toString();
-}
-
-const FORWARD_METADATA_TO_ORCHESTRATOR =
-  import.meta.env.VITE_FORWARD_METADATA_TO_ORCHESTRATOR === 'true';
-const USE_ORCHESTRATOR_VERIFY = import.meta.env.VITE_USE_ORCHESTRATOR_VERIFY === 'true';
 const RESULT_TTL_MS = 30000;
-const BACKEND_VERIFY_TIMEOUT_MS = 125000;
 const AGENT_BATCH_TIMEOUT_MS = 130000;
 const DEEPFAKE_CACHE_STORAGE_KEY = 'veri-deepfake-cache';
 const DEEPFAKE_CACHE_MAX_ITEMS = 5;
 const SUPABASE_SESSION_STORAGE_KEY = 'veriSupabaseSession';
+const PENDING_ACCOUNT_FOCUS_KEY = 'veriPendingAccountFocus';
 const SCAN_HISTORY_KEY = 'veriScanHistory';
 const SCAN_HISTORY_MAX = 50;
+
+let refreshInFlight: Promise<string | null> | null = null;
 
 type AgentBatchAnalysisResponse = {
   request_id: string;
@@ -176,26 +167,6 @@ chrome.runtime.onInstalled.addListener(async () => {
   await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
 });
 
-chrome.runtime.onMessageExternal.addListener((message, _sender, sendResponse) => {
-  if (message?.type !== 'SUPABASE_SESSION') {
-    return false;
-  }
-
-  void (async () => {
-    try {
-      await storeSupabaseSession(message.session);
-      sendResponse({ ok: true });
-    } catch (err) {
-      sendResponse({
-        ok: false,
-        error: err instanceof Error ? err.message : String(err)
-      });
-    }
-  })();
-
-  return true;
-});
-
 async function storeSupabaseSession(session: unknown): Promise<void> {
   if (!session || typeof session !== 'object') {
     throw new Error('Supabase session payload is missing.');
@@ -217,11 +188,41 @@ export async function getAccessToken(): Promise<string | null> {
     return null;
   }
 
-  if (session.expires_at && session.expires_at * 1000 < Date.now() - 30_000) {
+  const expiresAtMs = session.expires_at ? session.expires_at * 1000 : null;
+  const needsRefresh = expiresAtMs !== null && expiresAtMs < Date.now() + 30_000;
+  if (!needsRefresh) {
+    return session.access_token;
+  }
+
+  if (!session.refresh_token || !SUPABASE_URL || !SUPABASE_ANON_KEY) {
     return null;
   }
 
-  return session.access_token;
+  if (!refreshInFlight) {
+    refreshInFlight = (async () => {
+      try {
+        const refreshed = await refreshSupabaseSession(
+          SUPABASE_URL,
+          SUPABASE_ANON_KEY,
+          session.refresh_token!
+        );
+        if (!refreshed) {
+          await chrome.storage.local.remove(SUPABASE_SESSION_STORAGE_KEY);
+          return null;
+        }
+        await chrome.storage.local.set({ [SUPABASE_SESSION_STORAGE_KEY]: refreshed });
+        return refreshed.access_token;
+      } finally {
+        refreshInFlight = null;
+      }
+    })();
+  }
+
+  return refreshInFlight;
+}
+
+async function clearSupabaseSession(): Promise<void> {
+  await chrome.storage.local.remove(SUPABASE_SESSION_STORAGE_KEY);
 }
 
 async function getAuthenticatedUserId(): Promise<string | null> {
@@ -255,9 +256,6 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
           ...message.payload
         });
         videoMetadataCache.set(message.payload.video_id, message.payload);
-        if (FORWARD_METADATA_TO_ORCHESTRATOR) {
-          await forwardMetadataToBackend(message.payload);
-        }
         sendResponse({ ok: true });
       } catch (err) {
         console.error('[VERI-Real] Metadata forwarding failed:', err);
@@ -275,6 +273,42 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
     void (async () => {
       try {
         await storeSupabaseSession(message.session);
+        sendResponse({ ok: true });
+      } catch (err) {
+        sendResponse({
+          ok: false,
+          error: err instanceof Error ? err.message : String(err)
+        });
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === 'SIGN_OUT') {
+    void (async () => {
+      try {
+        await clearSupabaseSession();
+        sendResponse({ ok: true });
+      } catch (err) {
+        sendResponse({
+          ok: false,
+          error: err instanceof Error ? err.message : String(err)
+        });
+      }
+    })();
+    return true;
+  }
+
+  if (message.type === 'OPEN_ACCOUNT_SETUP') {
+    void (async () => {
+      try {
+        const tabId = sender.tab?.id;
+        if (tabId !== undefined) {
+          await chrome.sidePanel.open({ tabId });
+        }
+        await chrome.storage.local.set({ [PENDING_ACCOUNT_FOCUS_KEY]: true });
+        await chrome.action.setBadgeText({ text: '!' });
+        await chrome.action.setBadgeBackgroundColor({ color: '#07c7aa' });
         sendResponse({ ok: true });
       } catch (err) {
         sendResponse({
@@ -372,9 +406,7 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
   (async () => {
     try {
       // 1. Attempt the backend verification
-      const result = USE_ORCHESTRATOR_VERIFY
-        ? await verifyWithBackend(message.payload)
-        : buildAgentOnlyVerifyResult(message.payload);
+      const result = buildAgentOnlyVerifyResult(message.payload);
       console.log('[VERI-Real] Verification result:', result);
       
       // 2. Update the UI icon
@@ -1147,186 +1179,6 @@ async function handleAudioAnalysis(
   } finally {
     clearTimeout(timeoutId);
   }
-}
-
-async function forwardMetadataToBackend(payload: VideoMetadataPayload): Promise<void> {
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 15000);
-
-  try {
-    const response = await fetch(`${ORCHESTRATOR_BASE}/api/verify`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contentUrl: payload.url,
-        platform: payload.platform,
-        metadata: payload
-      }),
-      signal: controller.signal
-    });
-
-    if (!response.ok) {
-      throw new Error(`Metadata endpoint status ${response.status}`);
-    }
-  } finally {
-    clearTimeout(timeoutId);
-  }
-}
-
-async function verifyWithBackend(
-  payload: VerifyMediaMessage['payload']
-): Promise<VerifyResult> {
-  await deepfakeCache.ensureInitialized();
-
-  const effectiveUrl = payload.contentUrl ?? preferredVerificationUrl(payload);
-  const platform = payload.platform ?? inferPlatform(payload, effectiveUrl);
-  const hasHttpMediaUrl = isHttpUrl(effectiveUrl);
-
-  if (!hasHttpMediaUrl) {
-    return {
-      trustLevel: 'gray',
-      label: 'Neutral (Unverified)',
-      reason: 'No usable HTTP media URL was available for verification.',
-      source: 'extension-skip'
-    };
-  }
-
-  const cacheKey = `${payload.mediaType}:${payload.signature}`;
-  
-  // Check memory cache first (fast, short-lived)
-  const cached = recentResults.get(cacheKey);
-  if (cached && Date.now() - cached.at < RESULT_TTL_MS) {
-    console.log('[VERI-Real] Using in-memory cache for:', payload.signature);
-    return cached.value;
-  }
-
-  // Check persistent localStorage cache
-  const persistedCacheEntry = deepfakeCache.get(payload.signature);
-  if (persistedCacheEntry) {
-    console.log('[VERI-Real] Using persistent cache for:', payload.signature);
-    const result = persistedCacheEntryToVerifyResult(persistedCacheEntry);
-    recentResults.set(cacheKey, { value: result, at: Date.now() });
-    return result;
-  }
-
-  // Cache miss - call backend
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), BACKEND_VERIFY_TIMEOUT_MS);
-
-  let res: Response;
-  try {
-    res = await fetch(`${ORCHESTRATOR_BASE}/api/verify`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        contentUrl: effectiveUrl,
-        platform
-      }),
-      signal: controller.signal
-    });
-  } catch (err) {
-    if (err instanceof DOMException && err.name === 'AbortError') {
-      return {
-        trustLevel: 'gray',
-        label: 'Neutral (Unverified)',
-        reason: 'Verification timed out while waiting for backend response.',
-        source: 'extension-timeout'
-      };
-    }
-    throw err;
-  } finally {
-    clearTimeout(timeoutId);
-  }
-
-  if (!res.ok) {
-    return {
-      trustLevel: 'gray',
-      label: 'Neutral (Unverified)',
-      reason: `Verification backend unavailable (status ${res.status}).`,
-      source: 'extension-fallback'
-    };
-  }
-
-  const raw = (await res.json()) as {
-    verified?: boolean | null;
-    is_deepfake?: boolean;
-    source?: string;
-    confidence?: number;
-    details?: string[];
-    error?: string;
-    status?: string;
-    verification_skipped?: boolean;
-  };
-
-  if (raw.error) {
-    return {
-      trustLevel: 'gray',
-      label: 'Error',
-      reason: `Verification temporarily unavailable: ${raw.error}`,
-      source: 'extension-fallback',
-      status: 'error'
-    };
-  }
-
-  if (raw.status === 'no_human_subject') {
-    return {
-      trustLevel: 'gray',
-      label: 'No Human Subject',
-      reason: raw.details?.[0] ?? 'No human subject detected. Analysis skipped.',
-      source: raw.source ?? 'face_detection_gate',
-      status: raw.status,
-      isDeepfake: undefined
-    };
-  }
-
-  if (raw.status === 'no_actionable_content') {
-    return {
-      trustLevel: 'gray',
-      label: 'No Actionable Content',
-      reason: raw.details?.[0] ?? 'No actionable content found. Analysis skipped.',
-      source: raw.source ?? 'content_gate',
-      status: raw.status,
-      isDeepfake: undefined
-    };
-  }
-
-  const source = (raw.source ?? 'unknown').toLowerCase();
-  const confidence = typeof raw.confidence === 'number' ? raw.confidence : undefined;
-  
-  // Determine isDeepfake: blockchain-first, fallback to AI analysis
-  let isDeepfake: boolean | undefined;
-  if (typeof raw.is_deepfake === 'boolean') {
-    isDeepfake = raw.is_deepfake;
-  } else if (raw.verified === true) {
-    isDeepfake = false;
-  } else if (raw.verified === false) {
-    isDeepfake = true;
-  } else {
-    isDeepfake = undefined;
-  }
-
-  // Build result with simplified binary color logic
-  const result = buildDeepfakeResult(
-    payload.signature,
-    payload.mediaUrl,
-    isDeepfake,
-    confidence,
-    source,
-    raw.details ?? [],
-    raw.status
-  );
-
-  // Cache the result
-  await deepfakeCache.set(payload.signature, {
-    url: payload.mediaUrl,
-    signature: payload.signature,
-    isDeepfake,
-    confidence,
-    timestamp: Date.now()
-  });
-
-  recentResults.set(cacheKey, { value: result, at: Date.now() });
-  return result;
 }
 
 /**

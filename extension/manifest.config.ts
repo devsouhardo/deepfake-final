@@ -24,9 +24,8 @@ export default defineManifest({
     '48': 'icons/icon48.png',
     '128': 'icons/icon128.png'
   },
-  permissions: ['storage', 'activeTab', 'scripting', 'sidePanel'],
+  permissions: ['storage', 'activeTab', 'scripting', 'sidePanel', 'identity'],
   host_permissions: [
-    'http://localhost:3000/*',
     'http://localhost:8000/*',
     'http://localhost:8002/*',
     'http://localhost:8003/*',
@@ -61,9 +60,6 @@ export default defineManifest({
       run_at: 'document_idle'
     }
   ],
-  externally_connectable: {
-    matches: ['http://localhost:3000/*', 'http://127.0.0.1:3000/*']
-  },
   web_accessible_resources: [
     {
       resources: ['icons/icon6.png'],

@@ -112,6 +112,19 @@ export interface SupabaseSessionMessage {
   session: SupabaseSessionPayload;
 }
 
+export interface SignOutMessage {
+  type: 'SIGN_OUT';
+}
+
+export interface OpenAccountSetupMessage {
+  type: 'OPEN_ACCOUNT_SETUP';
+  code?: CheckStartGateCode;
+}
+
+export interface FocusAccountTabMessage {
+  type: 'FOCUS_ACCOUNT_TAB';
+}
+
 export interface CheckStartPayload {
   video_uuid: string;
   url: string;
@@ -185,6 +198,9 @@ export type RuntimeMessage =
   | CheckFirstLookupMessage
   | CheckStartMessage
   | SupabaseSessionMessage
+  | SignOutMessage
+  | OpenAccountSetupMessage
+  | FocusAccountTabMessage
   | AudioAnalysisRequestMessage
   | AudioAnalysisResultMessage;
 

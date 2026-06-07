@@ -1,0 +1,128 @@
+import type { TrustLevel } from '../shared/types';
+import type { UserCheckHistoryItem } from './backend-api';
+
+export function platformLabelFromUuid(videoUuid: string, platformName: string | null): string {
+  if (platformName) {
+    return platformName;
+  }
+  const prefix = videoUuid.split(':')[0]?.toLowerCase();
+  if (prefix === 'youtube') return 'YouTube';
+  if (prefix === 'twitter') return 'Twitter / X';
+  if (prefix === 'tiktok') return 'TikTok';
+  return prefix ?? 'Video';
+}
+
+export function trustLevelForCheck(item: UserCheckHistoryItem): TrustLevel {
+  const result = item.result_shown ?? item.final_status;
+  if (result === 'Deepfake') return 'red';
+  if (result === 'Real') return 'green';
+  if (result === 'Not Sure' || result === 'Partial Clean') return 'yellow';
+  if (item.session_status === 'started' || item.session_status === 'processing') return 'yellow';
+  return 'gray';
+}
+
+export function verdictLabelForCheck(item: UserCheckHistoryItem): string {
+  const result = item.result_shown ?? item.final_status;
+  if (result) return result;
+  if (item.session_status === 'processing') return 'Checking';
+  if (item.session_status === 'started') return 'In progress';
+  if (item.session_status === 'failed') return 'Failed';
+  if (item.session_status === 'interrupted') return 'Interrupted';
+  return 'Unverified';
+}
+
+export function scannedAtForCheck(item: UserCheckHistoryItem): string {
+  return item.ended_at ?? item.started_at;
+}
+
+export type HistoryTimeGroup = {
+  key: string;
+  label: string;
+  items: UserCheckHistoryItem[];
+};
+
+function sameCalendarDay(a: Date, b: Date): boolean {
+  return (
+    a.getFullYear() === b.getFullYear() &&
+    a.getMonth() === b.getMonth() &&
+    a.getDate() === b.getDate()
+  );
+}
+
+function bucketForTimestamp(
+  ts: number,
+  nowMs: number
+): { key: string; label: string; sortOrder: number } {
+  const oneHourAgo = nowMs - 60 * 60 * 1000;
+  if (ts >= oneHourAgo) {
+    return { key: 'last-hour', label: 'Last hour', sortOrder: 0 };
+  }
+
+  const date = new Date(ts);
+  const now = new Date(nowMs);
+  const yesterday = new Date(nowMs);
+  yesterday.setDate(yesterday.getDate() - 1);
+
+  if (sameCalendarDay(date, now)) {
+    return { key: 'today', label: 'Today', sortOrder: 1 };
+  }
+  if (sameCalendarDay(date, yesterday)) {
+    return { key: 'yesterday', label: 'Yesterday', sortOrder: 2 };
+  }
+
+  const dateKey = date.toISOString().slice(0, 10);
+  const label = date.toLocaleDateString(undefined, {
+    weekday: 'long',
+    month: 'short',
+    day: 'numeric'
+  });
+  // sortOrder 3+; older days sort by date descending via key
+  return { key: `day-${dateKey}`, label, sortOrder: 3 };
+}
+
+export function groupChecksByTime(checks: UserCheckHistoryItem[]): HistoryTimeGroup[] {
+  const nowMs = Date.now();
+  const groups = new Map<string, HistoryTimeGroup & { sortOrder: number }>();
+
+  for (const check of checks) {
+    const at = new Date(scannedAtForCheck(check)).getTime();
+    if (Number.isNaN(at)) {
+      continue;
+    }
+    const bucket = bucketForTimestamp(at, nowMs);
+    let group = groups.get(bucket.key);
+    if (!group) {
+      group = { key: bucket.key, label: bucket.label, items: [], sortOrder: bucket.sortOrder };
+      groups.set(bucket.key, group);
+    }
+    group.items.push(check);
+  }
+
+  return [...groups.values()]
+    .sort((a, b) => {
+      if (a.sortOrder !== b.sortOrder) {
+        return a.sortOrder - b.sortOrder;
+      }
+      // Same calendar day bucket — keys are day-YYYY-MM-DD, newer dates first
+      return b.key.localeCompare(a.key);
+    })
+    .map(({ key, label, items }) => ({ key, label, items }));
+}
+
+export function formatHistoryTime(iso: string, groupKey: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) {
+    return '';
+  }
+  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (groupKey === 'last-hour') {
+    const mins = Math.max(0, Math.floor((Date.now() - d.getTime()) / 60000));
+    if (mins < 1) return 'Just now';
+    if (mins === 1) return '1 min ago';
+    if (mins < 60) return `${mins} min ago`;
+  }
+  if (groupKey === 'today' || groupKey === 'yesterday') {
+    return time;
+  }
+  return `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`;
+}

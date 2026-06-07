@@ -1,47 +1,23 @@
 import { useEffect, useState } from 'react';
-import type { ScanHistoryEntry, SupabaseSessionPayload } from '../shared/types';
+import type { Session } from '@supabase/supabase-js';
+import { useAuthSession } from '../hooks/use-auth-session';
+import { HISTORY_PAGE_SIZE, useCheckHistory } from '../hooks/use-check-history';
+import { useTheme } from '../hooks/use-theme';
+import {
+  formatHistoryTime,
+  groupChecksByTime,
+  platformLabelFromUuid,
+  scannedAtForCheck,
+  trustLevelForCheck,
+  verdictLabelForCheck
+} from '../lib/check-history';
+import type { UserCheckHistoryItem } from '../lib/backend-api';
+import { AccountTab } from './AccountTab';
+import { ThemeToggle } from './ThemeToggle';
 
-const ONBOARDING_URL =
-  import.meta.env.VITE_ONBOARDING_URL ?? 'http://localhost:3000/onboarding';
-const SESSION_STORAGE_KEY = 'veriSupabaseSession';
-const SCAN_HISTORY_KEY = 'veriScanHistory';
+const PENDING_ACCOUNT_FOCUS_KEY = 'veriPendingAccountFocus';
 
-type Tab = 'scanning' | 'history' | 'account' | 'legend';
-
-function onboardingHref(): string {
-  const url = new URL(ONBOARDING_URL);
-  url.searchParams.set('source', 'extension');
-  return url.toString();
-}
-
-function formatDate(iso: string): string {
-  const d = new Date(iso);
-  const now = new Date();
-  const diffMs = now.getTime() - d.getTime();
-  const diffDays = Math.floor(diffMs / 86400000);
-  const time = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  if (diffDays === 0) return `Today ${time}`;
-  if (diffDays === 1) return `Yesterday ${time}`;
-  return `${d.toLocaleDateString([], { month: 'short', day: 'numeric' })} ${time}`;
-}
-
-function truncate(s: string, max: number): string {
-  return s.length > max ? s.slice(0, max - 1) + '…' : s;
-}
-
-// ── Icons ────────────────────────────────────────────────────────────────────
-
-function ScanIcon() {
-  return (
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <circle cx="12" cy="12" r="3" />
-      <path d="M12 2a10 10 0 0 1 10 10" />
-      <path d="M2 12A10 10 0 0 1 12 2" />
-      <path d="M12 22a10 10 0 0 1-10-10" />
-      <path d="M22 12a10 10 0 0 1-10 10" />
-    </svg>
-  );
-}
+type Tab = 'history' | 'account' | 'scanning';
 
 function HistoryIcon({ size = 16 }: { size?: number }) {
   return (
@@ -61,22 +37,42 @@ function AccountIcon({ size = 16 }: { size?: number }) {
   );
 }
 
-function ShieldIcon() {
+function ScanIcon() {
   return (
     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
-      <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+      <circle cx="12" cy="12" r="3" />
+      <path d="M12 2a10 10 0 0 1 10 10" />
+      <path d="M2 12A10 10 0 0 1 12 2" />
+      <path d="M12 22a10 10 0 0 1-10-10" />
+      <path d="M22 12a10 10 0 0 1-10 10" />
     </svg>
   );
 }
 
-// ── App ──────────────────────────────────────────────────────────────────────
+function HistorySkeleton() {
+  return (
+    <div className="tab-panel" aria-busy="true" aria-label="Loading history">
+      <ul className="history-list">
+        {[0, 1, 2, 3].map((i) => (
+          <li key={i} className="skeleton-history-item">
+            <div className="skeleton-lines">
+              <div className="skeleton-block skeleton-line-title" />
+              <div className="skeleton-block skeleton-line-footer" />
+            </div>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 export function App() {
-  const [tab, setTab] = useState<Tab>('scanning');
+  const [tab, setTab] = useState<Tab>('history');
   const [enabled, setEnabled] = useState(true);
   const [saved, setSaved] = useState(false);
-  const [email, setEmail] = useState<string | null>(null);
-  const [history, setHistory] = useState<ScanHistoryEntry[]>([]);
+  const { session } = useAuthSession();
+  const history = useCheckHistory(session);
+  const { theme, toggleTheme } = useTheme();
 
   useEffect(() => {
     void chrome.storage.sync.get('veriRealEnabled').then((data) => {
@@ -85,40 +81,28 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    const sync = (session: SupabaseSessionPayload | undefined) =>
-      setEmail(session?.access_token ? (session.user?.email ?? 'Signed in') : null);
-
-    void chrome.storage.local.get(SESSION_STORAGE_KEY).then((d) =>
-      sync(d[SESSION_STORAGE_KEY] as SupabaseSessionPayload | undefined)
-    );
-
     const handler = (
       changes: Record<string, chrome.storage.StorageChange>,
       area: string
     ) => {
-      if (area === 'local' && changes[SESSION_STORAGE_KEY]) {
-        sync(changes[SESSION_STORAGE_KEY].newValue as SupabaseSessionPayload | undefined);
+      if (area === 'local' && changes[PENDING_ACCOUNT_FOCUS_KEY]?.newValue) {
+        setTab('account');
       }
     };
     chrome.storage.onChanged.addListener(handler);
+    void chrome.storage.local.get(PENDING_ACCOUNT_FOCUS_KEY).then((data) => {
+      if (data[PENDING_ACCOUNT_FOCUS_KEY]) {
+        setTab('account');
+      }
+    });
     return () => chrome.storage.onChanged.removeListener(handler);
   }, []);
 
   useEffect(() => {
-    void chrome.storage.local.get(SCAN_HISTORY_KEY).then((d) =>
-      setHistory((d[SCAN_HISTORY_KEY] as ScanHistoryEntry[] | undefined) ?? [])
-    );
-    const handler = (
-      changes: Record<string, chrome.storage.StorageChange>,
-      area: string
-    ) => {
-      if (area === 'local' && changes[SCAN_HISTORY_KEY]) {
-        setHistory((changes[SCAN_HISTORY_KEY].newValue as ScanHistoryEntry[] | undefined) ?? []);
-      }
-    };
-    chrome.storage.onChanged.addListener(handler);
-    return () => chrome.storage.onChanged.removeListener(handler);
-  }, []);
+    if (tab === 'history' && session?.access_token) {
+      void history.refetch();
+    }
+  }, [tab, session?.access_token, history.refetch]);
 
   async function toggle(checked: boolean) {
     setEnabled(checked);
@@ -127,16 +111,10 @@ export function App() {
     setTimeout(() => setSaved(false), 1200);
   }
 
-  async function clearHistory() {
-    await chrome.storage.local.remove(SCAN_HISTORY_KEY);
-    setHistory([]);
-  }
-
   const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
-    { id: 'scanning', label: 'Scanning', icon: <ScanIcon /> },
     { id: 'history', label: 'History', icon: <HistoryIcon /> },
     { id: 'account', label: 'Account', icon: <AccountIcon /> },
-    { id: 'legend', label: 'Legend', icon: <ShieldIcon /> },
+    { id: 'scanning', label: 'Scanning', icon: <ScanIcon /> }
   ];
 
   return (
@@ -144,14 +122,13 @@ export function App() {
       <header className="sidebar-header">
         <svg className="logo-seal" viewBox="0 0 64 64" aria-hidden>
           <path
+            className="logo-seal-star"
             d="M32 6l8 5 9-1 3 8 8 4-1 9 5 8-6 7 1 9-8 4-3 8-9-1-8 5-8-5-9 1-3-8-8-4 1-9-5-8 6-7-1-9 8-4 3-8 9 1z"
-            fill="#07c7aa"
-            opacity="0.9"
           />
-          <circle cx="32" cy="32" r="13" fill="#0d1520" />
+          <circle className="logo-seal-inner" cx="32" cy="32" r="13" />
           <path
+            className="logo-seal-check"
             d="M25 33l5 5 10-11"
-            stroke="#07c7aa"
             strokeWidth="4"
             strokeLinecap="round"
             strokeLinejoin="round"
@@ -159,7 +136,9 @@ export function App() {
           />
         </svg>
         <span className="logo-text">VERI-Real</span>
-        <span className="logo-tagline">AI Deepfake Detector</span>
+        <div className="header-actions">
+          <ThemeToggle theme={theme} onToggle={toggleTheme} />
+        </div>
       </header>
 
       <nav className="tab-bar" role="tablist">
@@ -178,27 +157,290 @@ export function App() {
       </nav>
 
       <div className="tab-content">
+        {tab === 'history' && (
+          <HistoryTab
+            session={session}
+            checks={history.checks}
+            total={history.total}
+            page={history.page}
+            totalPages={history.totalPages}
+            loading={history.loading}
+            error={history.error}
+            isBackendUnreachable={history.isBackendUnreachable}
+            onRefresh={() => void history.refresh()}
+            onPageChange={history.goToPage}
+            onSignIn={() => setTab('account')}
+          />
+        )}
+        {tab === 'account' && <AccountTab session={session} />}
         {tab === 'scanning' && (
           <ScanningTab enabled={enabled} saved={saved} onToggle={toggle} />
         )}
-        {tab === 'history' && (
-          <HistoryTab history={history} onClear={clearHistory} />
-        )}
-        {tab === 'account' && (
-          <AccountTab email={email} setupHref={onboardingHref()} />
-        )}
-        {tab === 'legend' && <LegendTab />}
       </div>
     </div>
   );
 }
 
-// ── Scanning tab ─────────────────────────────────────────────────────────────
+function HistoryTab({
+  session,
+  checks,
+  total,
+  page,
+  totalPages,
+  loading,
+  error,
+  isBackendUnreachable,
+  onRefresh,
+  onPageChange,
+  onSignIn
+}: {
+  session: Session | null;
+  checks: UserCheckHistoryItem[];
+  total: number;
+  page: number;
+  totalPages: number;
+  loading: boolean;
+  error: string | null;
+  isBackendUnreachable: boolean;
+  onRefresh: () => void;
+  onPageChange: (page: number) => void;
+  onSignIn: () => void;
+}) {
+  if (!session) {
+    return (
+      <div className="tab-panel empty-state">
+        <div className="empty-icon">
+          <HistoryIcon size={36} />
+        </div>
+        <p className="empty-title">Sign in to view history</p>
+        <p className="empty-sub">Your video checks are saved to your account.</p>
+        <button className="secondary-btn history-sign-in-btn" type="button" onClick={onSignIn}>
+          Go to Account
+        </button>
+      </div>
+    );
+  }
+
+  if (loading && checks.length === 0) {
+    return <HistorySkeleton />;
+  }
+
+  if (error && isBackendUnreachable) {
+    return (
+      <div className="tab-panel">
+        <div className="card">
+          <p className="form-error" role="alert">{error}</p>
+          <button className="secondary-btn" type="button" onClick={onRefresh}>
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (error && checks.length === 0) {
+    return (
+      <div className="tab-panel">
+        <div className="card">
+          <p className="section-heading">Could not load history</p>
+          <p className="form-error" role="alert">{error}</p>
+          <button className="secondary-btn" type="button" onClick={onRefresh}>
+            Retry
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!loading && total === 0 && !error) {
+    return (
+      <div className="tab-panel empty-state">
+        <div className="empty-icon">
+          <HistoryIcon size={36} />
+        </div>
+        <p className="empty-title">No scans yet</p>
+        <p className="empty-sub">Videos you analyze will appear here.</p>
+        <button className="secondary-btn history-sign-in-btn" type="button" onClick={onRefresh}>
+          Refresh
+        </button>
+      </div>
+    );
+  }
+
+  const groups = groupChecksByTime(checks);
+  const rangeStart = total === 0 ? 0 : (page - 1) * HISTORY_PAGE_SIZE + 1;
+  const rangeEnd = Math.min(page * HISTORY_PAGE_SIZE, total);
+
+  return (
+    <div className="tab-panel">
+      <div className="history-toolbar">
+        <span className="history-count">
+          {total === 0
+            ? 'No scans'
+            : `${rangeStart}–${rangeEnd} of ${total}`}
+        </span>
+        <button className="text-btn" type="button" onClick={onRefresh} disabled={loading}>
+          {loading ? 'Refreshing…' : 'Refresh'}
+        </button>
+      </div>
+      {error && !isBackendUnreachable ? (
+        <p className="form-error" role="alert">{error}</p>
+      ) : null}
+      <div className="history-groups" aria-busy={loading}>
+        {groups.map((group) => (
+          <section key={group.key} className="history-group">
+            <h3 className="history-group-label">{group.label}</h3>
+            <ul className="history-list">
+              {group.items.map((entry) => (
+                <HistoryItem key={entry.id} entry={entry} groupKey={group.key} />
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+      {totalPages > 1 ? (
+        <HistoryPagination
+          page={page}
+          totalPages={totalPages}
+          onPageChange={onPageChange}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function HistoryPagination({
+  page,
+  totalPages,
+  onPageChange
+}: {
+  page: number;
+  totalPages: number;
+  onPageChange: (page: number) => void;
+}) {
+  const pages = buildPageList(page, totalPages);
+
+  return (
+    <nav className="history-pagination" aria-label="History pages">
+      <button
+        type="button"
+        className="pagination-btn pagination-nav"
+        disabled={page <= 1}
+        onClick={() => onPageChange(page - 1)}
+        aria-label="Previous page"
+      >
+        Prev
+      </button>
+      <div className="pagination-pages" role="group" aria-label="Select page">
+        {pages.map((item) => (
+          <button
+            key={item}
+            type="button"
+            className={`pagination-page${item === page ? ' active' : ''}`}
+            aria-label={`Page ${item}`}
+            aria-current={item === page ? 'page' : undefined}
+            onClick={() => onPageChange(item)}
+          >
+            {item}
+          </button>
+        ))}
+      </div>
+      <button
+        type="button"
+        className="pagination-btn pagination-nav"
+        disabled={page >= totalPages}
+        onClick={() => onPageChange(page + 1)}
+        aria-label="Next page"
+      >
+        Next
+      </button>
+    </nav>
+  );
+}
+
+function buildPageList(current: number, total: number, windowSize = 5): number[] {
+  if (total <= windowSize) {
+    return Array.from({ length: total }, (_, i) => i + 1);
+  }
+
+  let start = current - Math.floor(windowSize / 2);
+  if (start < 1) {
+    start = 1;
+  }
+  let end = start + windowSize - 1;
+  if (end > total) {
+    end = total;
+    start = end - windowSize + 1;
+  }
+  return Array.from({ length: end - start + 1 }, (_, i) => start + i);
+}
+
+function HistoryItem({
+  entry,
+  groupKey
+}: {
+  entry: UserCheckHistoryItem;
+  groupKey: string;
+}) {
+  const platformName = platformLabelFromUuid(entry.video_uuid, entry.platform_name);
+  const trustLevel = trustLevelForCheck(entry);
+  const verdict = verdictLabelForCheck(entry);
+  const displayTitle = entry.url ?? entry.video_uuid;
+  const href = entry.url ?? '#';
+
+  return (
+    <li className="history-item">
+      <div className="h-body">
+        <div className="h-top">
+          <div className="h-title" title={displayTitle}>
+            {displayTitle}
+          </div>
+          <span className="h-time">{formatHistoryTime(scannedAtForCheck(entry), groupKey)}</span>
+        </div>
+        <div className="h-bottom">
+          <span className={`h-verdict vc-${trustLevel}`}>{verdict}</span>
+          <span className="h-platform">{platformName}</span>
+          {entry.confidence_score != null ? (
+            <span className="h-confidence">{Math.round(entry.confidence_score)}%</span>
+          ) : null}
+          {href !== '#' && (
+            <a className="h-link" href={href} target="_blank" rel="noreferrer">
+              Open video
+            </a>
+          )}
+        </div>
+      </div>
+    </li>
+  );
+}
+
+const LEGEND_ITEMS = [
+  {
+    trust: 'green',
+    label: 'Authentic',
+    desc: 'Video verified as authentic. No synthetic manipulation detected across all analyzed frames.'
+  },
+  {
+    trust: 'yellow',
+    label: 'Checking',
+    desc: 'Analysis in progress or only partially complete. Verdict may update as more frames are scanned.'
+  },
+  {
+    trust: 'gray',
+    label: 'Unverified',
+    desc: 'No verdict available. Scan not started, source unavailable, or analysis was skipped.'
+  },
+  {
+    trust: 'red',
+    label: 'Deepfake',
+    desc: 'AI detected synthetic manipulation in one or more frame batches.'
+  }
+] as const;
 
 function ScanningTab({
   enabled,
   saved,
-  onToggle,
+  onToggle
 }: {
   enabled: boolean;
   saved: boolean;
@@ -207,7 +449,7 @@ function ScanningTab({
   const platforms = [
     { name: 'YouTube', colorClass: 'dot-yt' },
     { name: 'Twitter / X', colorClass: 'dot-tw' },
-    { name: 'TikTok', colorClass: 'dot-tk' },
+    { name: 'TikTok', colorClass: 'dot-tk' }
   ];
 
   return (
@@ -248,151 +490,13 @@ function ScanningTab({
 
       <div className="card info-card">
         <p className="info-text">
-          VERI-Real scans video frames in real-time and overlays a verdict badge on each video. Frames are analyzed using AI and compared against a global deepfake database.
+          VERI-Real scans video frames in real-time and overlays a verdict badge on each video.
+          Frames are analyzed using AI and compared against a global deepfake database.
         </p>
       </div>
-    </div>
-  );
-}
 
-// ── History tab ──────────────────────────────────────────────────────────────
-
-function HistoryTab({
-  history,
-  onClear,
-}: {
-  history: ScanHistoryEntry[];
-  onClear: () => void;
-}) {
-  if (history.length === 0) {
-    return (
-      <div className="tab-panel empty-state">
-        <div className="empty-icon">
-          <HistoryIcon size={36} />
-        </div>
-        <p className="empty-title">No scans yet</p>
-        <p className="empty-sub">Videos you analyze will appear here.</p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="tab-panel">
-      <div className="history-toolbar">
-        <span className="history-count">
-          {history.length} scan{history.length !== 1 ? 's' : ''}
-        </span>
-        <button className="clear-btn" onClick={onClear}>
-          Clear all
-        </button>
-      </div>
-      <ul className="history-list">
-        {history.map((entry) => (
-          <HistoryItem key={entry.id} entry={entry} />
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-function HistoryItem({ entry }: { entry: ScanHistoryEntry }) {
-  const displayTitle =
-    entry.title ?? entry.channelName ?? truncate(entry.url || entry.pageUrl, 55);
-
-  const href = entry.pageUrl || entry.url || '#';
-
-  return (
-    <li className="history-item">
-      <div className={`h-verdict-bar vc-${entry.trustLevel}`} />
-      <div className="h-body">
-        <div className="h-title" title={displayTitle}>
-          {truncate(displayTitle, 60)}
-        </div>
-        <div className="h-meta">
-          <span className="h-platform">{entry.platformName}</span>
-          {entry.channelName && entry.title && (
-            <span className="h-channel">{truncate(entry.channelName, 28)}</span>
-          )}
-          <span className="h-time">{formatDate(entry.scannedAt)}</span>
-        </div>
-        <div className="h-footer">
-          <span className={`h-verdict vc-${entry.trustLevel}`}>{entry.verdict}</span>
-          {entry.confidence != null && (
-            <span className="h-confidence">{Math.round(entry.confidence)}% conf.</span>
-          )}
-          {href !== '#' && (
-            <a className="h-link" href={href} target="_blank" rel="noreferrer">
-              Open ↗
-            </a>
-          )}
-        </div>
-      </div>
-    </li>
-  );
-}
-
-// ── Account tab ──────────────────────────────────────────────────────────────
-
-function AccountTab({ email, setupHref }: { email: string | null; setupHref: string }) {
-  return (
-    <div className="tab-panel">
-      <div className="card account-card">
-        <div className="account-avatar">
-          <AccountIcon size={20} />
-        </div>
-        <div className="account-info">
-          {email ? (
-            <>
-              <div className="account-status-label">Signed in</div>
-              <div className="account-email">{email}</div>
-            </>
-          ) : (
-            <>
-              <div className="account-status-label">Not signed in</div>
-              <div className="account-email-muted">
-                Sign in to sync your history across devices.
-              </div>
-            </>
-          )}
-        </div>
-      </div>
-      <a className="setup-btn" href={setupHref} target="_blank" rel="noreferrer">
-        {email ? 'Manage account ↗' : 'Sign in / Complete setup ↗'}
-      </a>
-    </div>
-  );
-}
-
-// ── Legend tab ───────────────────────────────────────────────────────────────
-
-const LEGEND_ITEMS = [
-  {
-    trust: 'green',
-    label: 'Authentic',
-    desc: 'Video verified as authentic. No synthetic manipulation detected across all analyzed frames.',
-  },
-  {
-    trust: 'yellow',
-    label: 'Checking',
-    desc: 'Analysis in progress or only partially complete. Verdict may update as more frames are scanned.',
-  },
-  {
-    trust: 'gray',
-    label: 'Unverified',
-    desc: 'No verdict available. Scan not started, source unavailable, or analysis was skipped.',
-  },
-  {
-    trust: 'red',
-    label: 'Deepfake',
-    desc: 'AI detected synthetic manipulation in one or more frame batches.',
-  },
-] as const;
-
-function LegendTab() {
-  return (
-    <div className="tab-panel">
-      <div className="card">
-        <h3 className="legend-heading">Badge Legend</h3>
+      <div className="card scanning-legend-card">
+        <h3 className="legend-heading">Badge legend</h3>
         <ul className="legend-list">
           {LEGEND_ITEMS.map(({ trust, label, desc }) => (
             <li key={trust} className="legend-item">
