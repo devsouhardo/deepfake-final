@@ -52,16 +52,17 @@ function ScanIcon() {
 function HistorySkeleton() {
   return (
     <div className="tab-panel" aria-busy="true" aria-label="Loading history">
-      <ul className="history-list">
+      <div className="history-grid">
         {[0, 1, 2, 3].map((i) => (
-          <li key={i} className="skeleton-history-item">
+          <div key={i} className="skeleton-history-item">
+            <div className="skeleton-block skeleton-thumb" />
             <div className="skeleton-lines">
               <div className="skeleton-block skeleton-line-title" />
               <div className="skeleton-block skeleton-line-footer" />
             </div>
-          </li>
+          </div>
         ))}
-      </ul>
+      </div>
     </div>
   );
 }
@@ -290,11 +291,11 @@ function HistoryTab({
         {groups.map((group) => (
           <section key={group.key} className="history-group">
             <h3 className="history-group-label">{group.label}</h3>
-            <ul className="history-list">
+            <div className="history-grid">
               {group.items.map((entry) => (
                 <HistoryItem key={entry.id} entry={entry} groupKey={group.key} />
               ))}
-            </ul>
+            </div>
           </section>
         ))}
       </div>
@@ -391,39 +392,41 @@ function HistoryItem({
   const showThumb = Boolean(entry.thumbnail_url) && !thumbFailed;
 
   return (
-    <li className="history-item">
-      {showThumb ? (
-        <img
-          className="h-thumb"
-          src={entry.thumbnail_url!}
-          alt=""
-          loading="lazy"
-          onError={() => setThumbFailed(true)}
-        />
-      ) : (
-        <div className="h-thumb h-thumb-placeholder" aria-hidden />
-      )}
+    <article className="history-card">
+      <div className="h-thumb-wrap">
+        {showThumb ? (
+          <img
+            className="h-thumb"
+            src={entry.thumbnail_url!}
+            alt=""
+            loading="lazy"
+            onError={() => setThumbFailed(true)}
+          />
+        ) : (
+          <div className="h-thumb h-thumb-placeholder" aria-hidden />
+        )}
+        <span className={`h-verdict vc-${trustLevel}`}>{verdict}</span>
+      </div>
       <div className="h-body">
-        <div className="h-top">
-          <div className="h-title" title={displayTitle}>
-            {displayTitle}
-          </div>
+        <div className="h-title" title={displayTitle}>
+          {displayTitle}
+        </div>
+        <div className="h-meta">
+          <span className="h-platform">{platformName}</span>
           <span className="h-time">{formatHistoryTime(scannedAtForCheck(entry), groupKey)}</span>
         </div>
-        <div className="h-bottom">
-          <span className={`h-verdict vc-${trustLevel}`}>{verdict}</span>
-          <span className="h-platform">{platformName}</span>
+        <div className="h-footer">
           {entry.confidence_score != null ? (
             <span className="h-confidence">{Math.round(entry.confidence_score)}%</span>
           ) : null}
           {href !== '#' && (
             <a className="h-link" href={href} target="_blank" rel="noreferrer">
-              Open video
+              Open
             </a>
           )}
         </div>
       </div>
-    </li>
+    </article>
   );
 }
 
