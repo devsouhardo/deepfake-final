@@ -29,6 +29,7 @@ const DEEPFAKE_CACHE_STORAGE_KEY = 'veri-deepfake-cache';
 const DEEPFAKE_CACHE_MAX_ITEMS = 5;
 const SUPABASE_SESSION_STORAGE_KEY = 'veriSupabaseSession';
 const PENDING_ACCOUNT_FOCUS_KEY = 'veriPendingAccountFocus';
+const CHECK_HISTORY_BUMP_KEY = 'veriCheckHistoryBump';
 const SCAN_HISTORY_KEY = 'veriScanHistory';
 const SCAN_HISTORY_MAX = 50;
 
@@ -141,6 +142,22 @@ class DeepfakeCache {
 }
 
 const deepfakeCache = new DeepfakeCache();
+
+async function notifyCheckHistoryUpdated(options?: { final?: boolean }): Promise<void> {
+  try {
+    await chrome.storage.local.set({ [CHECK_HISTORY_BUMP_KEY]: Date.now() });
+  } catch (err) {
+    console.warn('[VERI-Real] Failed to bump check history:', err);
+  }
+  try {
+    await chrome.runtime.sendMessage({
+      type: 'CHECK_HISTORY_UPDATED',
+      final: options?.final === true
+    });
+  } catch {
+    // Side panel may be closed.
+  }
+}
 
 async function appendScanHistory(entry: ScanHistoryEntry): Promise<void> {
   try {
@@ -324,6 +341,9 @@ chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendRespo
     void (async () => {
       try {
         const result = await postCheckStart(message.payload);
+        if (result.ok) {
+          void notifyCheckHistoryUpdated();
+        }
         sendResponse(result);
       } catch (err) {
         console.error('[VERI-Real] check/start failed:', err);
@@ -714,6 +734,10 @@ async function handleVideoFramesBatch(
       durationSeconds: payload.video_total_seconds,
       scannedAt: new Date().toISOString(),
     });
+  }
+
+  if (USE_BACKEND_ORCHESTRATOR) {
+    void notifyCheckHistoryUpdated({ final: payload.is_final_batch });
   }
 
   console.log('[VERI-Real] Agent frame batch result:', {

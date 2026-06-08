@@ -12,8 +12,20 @@ export function platformLabelFromUuid(videoUuid: string, platformName: string | 
   return prefix ?? 'Video';
 }
 
+const TERMINAL_CHECK_RESULTS = new Set(['Deepfake', 'Real', 'Not Sure']);
+
+/** Prefer global check_first verdict over stale per-session snapshots. */
+export function resolvedCheckResult(item: UserCheckHistoryItem): string | null {
+  const final = item.final_status;
+  const shown = item.result_shown;
+  if (final && TERMINAL_CHECK_RESULTS.has(final)) {
+    return final;
+  }
+  return shown ?? final;
+}
+
 export function trustLevelForCheck(item: UserCheckHistoryItem): TrustLevel {
-  const result = item.result_shown ?? item.final_status;
+  const result = resolvedCheckResult(item);
   if (result === 'Deepfake') return 'red';
   if (result === 'Real') return 'green';
   if (result === 'Not Sure' || result === 'Partial Clean') return 'yellow';
@@ -22,7 +34,7 @@ export function trustLevelForCheck(item: UserCheckHistoryItem): TrustLevel {
 }
 
 export function verdictLabelForCheck(item: UserCheckHistoryItem): string {
-  const result = item.result_shown ?? item.final_status;
+  const result = resolvedCheckResult(item);
   if (result) return result;
   if (item.session_status === 'processing') return 'Checking';
   if (item.session_status === 'started') return 'In progress';

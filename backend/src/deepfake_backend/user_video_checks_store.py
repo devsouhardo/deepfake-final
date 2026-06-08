@@ -91,6 +91,27 @@ class UserVideoChecksStore:
             )
             return _row_to_dict(row) if row else None
 
+    async def find_latest_session(
+        self,
+        user_id: str,
+        video_uuid: str,
+    ) -> dict[str, Any] | None:
+        """Latest non-failed session for user+video (used after job sync)."""
+        async with self._pool.acquire() as conn:
+            row = await conn.fetchrow(
+                f"""
+                SELECT {SESSION_COLUMNS}
+                FROM public.user_video_checks
+                WHERE user_id = $1 AND video_uuid = $2
+                  AND session_status != 'failed'
+                ORDER BY started_at DESC
+                LIMIT 1
+                """,
+                user_id,
+                video_uuid,
+            )
+            return _row_to_dict(row) if row else None
+
     async def mark_processing(self, session_id: int) -> None:
         async with self._pool.acquire() as conn:
             await conn.execute(
@@ -144,7 +165,11 @@ class UserVideoChecksStore:
             await conn.execute(
                 """
                 UPDATE public.user_video_checks SET
-                    result_shown = COALESCE($2, result_shown),
+                    result_shown = CASE
+                        WHEN $2 IN ('Deepfake', 'Real', 'Not Sure') THEN $2
+                        WHEN $2 IS NOT NULL THEN $2
+                        ELSE result_shown
+                    END,
                     checked_to_second = COALESCE($3, checked_to_second),
                     session_status = $4,
                     ended_at = $5

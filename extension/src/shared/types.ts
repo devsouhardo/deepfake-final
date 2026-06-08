@@ -125,6 +125,11 @@ export interface FocusAccountTabMessage {
   type: 'FOCUS_ACCOUNT_TAB';
 }
 
+export interface CheckHistoryUpdatedMessage {
+  type: 'CHECK_HISTORY_UPDATED';
+  final?: boolean;
+}
+
 export interface CheckStartPayload {
   video_uuid: string;
   url: string;
@@ -201,6 +206,7 @@ export type RuntimeMessage =
   | SignOutMessage
   | OpenAccountSetupMessage
   | FocusAccountTabMessage
+  | CheckHistoryUpdatedMessage
   | AudioAnalysisRequestMessage
   | AudioAnalysisResultMessage;
 

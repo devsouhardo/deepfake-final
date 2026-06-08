@@ -101,9 +101,9 @@ export function App() {
 
   useEffect(() => {
     if (tab === 'history' && session?.access_token) {
-      void history.refetch();
+      void history.refetchFresh();
     }
-  }, [tab, session?.access_token, history.refetch]);
+  }, [tab, session?.access_token, history.refetchFresh]);
 
   async function toggle(checked: boolean) {
     setEnabled(checked);

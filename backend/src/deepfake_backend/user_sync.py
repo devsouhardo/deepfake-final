@@ -49,7 +49,7 @@ async def sync_user_tables_after_job(
             uid = None
 
     video_uuid = video_uuid_from_job(video_id=data.get("video_id", ""), uid=uid)
-    session = await sessions.find_active_session(user_id, video_uuid)
+    session = await sessions.find_latest_session(user_id, video_uuid)
     if session is None:
         return
 

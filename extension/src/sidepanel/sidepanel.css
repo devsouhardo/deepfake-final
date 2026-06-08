@@ -448,7 +448,7 @@ input:focus-visible {
 
 .h-thumb-wrap .h-verdict.vc-yellow {
   background: var(--color-verdict-unsure);
-  color: oklch(0.22 0.03 85);
+  color: #fff;
 }
 
 .h-thumb-wrap .h-verdict.vc-gray {
