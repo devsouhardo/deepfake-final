@@ -37,6 +37,7 @@ class Settings(BaseSettings):
     supabase_s3_access_key_id: str = Field(default="", alias="SUPABASE_S3_ACCESS_KEY_ID")
     supabase_s3_secret_access_key: str = Field(default="", alias="SUPABASE_S3_SECRET_ACCESS_KEY")
     supabase_s3_addressing_style: str = Field(default="auto", alias="SUPABASE_S3_ADDRESSING_STYLE")
+    s3_io_concurrency: int = Field(default=8, ge=1, le=20, alias="S3_IO_CONCURRENCY")
 
     agent_base_url: str = Field(default="http://127.0.0.1:8002", alias="AGENT_BASE_URL")
 

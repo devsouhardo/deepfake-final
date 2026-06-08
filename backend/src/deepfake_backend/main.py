@@ -37,7 +37,13 @@ from .contracts import (
 from .db import close_pool, init_pool
 from .redis_store import JobStore, run_worker_loop
 from .response_mappers import row_to_check_first_response
-from .storage import decode_image_base64, thumbnail_public_url, upload_frame_bytes, upload_thumbnail_bytes
+from .storage import (
+    DecodedFrameUpload,
+    decode_image_base64,
+    thumbnail_public_url,
+    upload_frames_parallel,
+    upload_thumbnail_bytes,
+)
 from .user_accounts_store import UserAccountsStore
 from .user_video_checks_store import UserVideoChecksStore
 
@@ -506,7 +512,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if auth_user is not None:
             await sync_phone_if_needed(auth_user, accounts)
         auth_user_id = await resolve_user_id(body.user_id, auth_user, settings=settings)
-        frames_out: list[dict[str, Any]] = []
+        decoded_frames: list[DecodedFrameUpload] = []
         first_frame_bytes: bytes | None = None
         first_frame_mime: str | None = None
         for frame in body.frames:
@@ -519,24 +525,21 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if first_frame_bytes is None:
                 first_frame_bytes = raw
                 first_frame_mime = frame.mime_type
-            key = await asyncio.to_thread(
-                upload_frame_bytes,
-                user_id=auth_user_id,
-                video_id=video_id,
-                scan_id=body.scan_id,
-                sequence_id=frame.sequence_id,
-                body=raw,
-                content_type=frame.mime_type,
-                settings=settings,
+            decoded_frames.append(
+                DecodedFrameUpload(
+                    sequence_id=frame.sequence_id,
+                    timestamp_seconds=frame.timestamp_seconds,
+                    mime_type=frame.mime_type,
+                    body=raw,
+                )
             )
-            frames_out.append(
-                {
-                    "sequence_id": frame.sequence_id,
-                    "timestamp_seconds": frame.timestamp_seconds,
-                    "mime_type": frame.mime_type,
-                    "object_key": key,
-                }
-            )
+        frames_out = await upload_frames_parallel(
+            decoded_frames,
+            user_id=auth_user_id,
+            video_id=video_id,
+            scan_id=body.scan_id,
+            settings=settings,
+        )
 
         channel_id = body.channel_id or body.channel_name
         manifest = {

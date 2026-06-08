@@ -22,6 +22,7 @@ class Settings:
     supabase_s3_access_key_id: str = ""
     supabase_s3_secret_access_key: str = ""
     supabase_s3_addressing_style: str = "auto"
+    s3_io_concurrency: int = 8
 
 
 def get_settings() -> Settings:
@@ -47,7 +48,17 @@ def _get_settings_impl() -> Settings:
         supabase_s3_access_key_id=os.getenv("SUPABASE_S3_ACCESS_KEY_ID", "").strip(),
         supabase_s3_secret_access_key=os.getenv("SUPABASE_S3_SECRET_ACCESS_KEY", "").strip(),
         supabase_s3_addressing_style=os.getenv("SUPABASE_S3_ADDRESSING_STYLE", "auto").strip(),
+        s3_io_concurrency=_parse_s3_io_concurrency(),
     )
+
+
+def _parse_s3_io_concurrency() -> int:
+    raw = os.getenv("S3_IO_CONCURRENCY", "8").strip()
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ValueError("S3_IO_CONCURRENCY must be an integer") from exc
+    return max(1, min(20, value))
 
 
 def clear_settings_cache() -> None:

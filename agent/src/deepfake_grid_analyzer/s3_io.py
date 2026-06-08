@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 from typing import Any
 
@@ -57,3 +58,15 @@ def frame_to_image_base64_part(frame: dict[str, Any], settings: Settings) -> dic
         "content_type": content_type,
         "image_base64": base64.b64encode(raw).decode("ascii"),
     }
+
+
+def download_frames_parallel(frames_raw: list[dict[str, Any]], settings: Settings) -> list[dict[str, Any]]:
+    if not frames_raw:
+        return []
+
+    max_workers = min(len(frames_raw), settings.s3_io_concurrency)
+    if max_workers <= 1:
+        return [frame_to_image_base64_part(frame, settings) for frame in frames_raw]
+
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        return list(executor.map(lambda frame: frame_to_image_base64_part(frame, settings), frames_raw))

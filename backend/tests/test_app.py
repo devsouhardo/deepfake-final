@@ -152,7 +152,7 @@ def test_upload_frames_offloads_s3_upload(monkeypatch: pytest.MonkeyPatch) -> No
     app = create_app(settings)
     app.state.job_store = FakeUploadJobStore()
     app.dependency_overrides[get_settings] = lambda: settings
-    monkeypatch.setattr("deepfake_backend.main.upload_frame_bytes", fake_upload_frame_bytes)
+    monkeypatch.setattr("deepfake_backend.storage.upload_frame_bytes", fake_upload_frame_bytes)
     monkeypatch.setattr("deepfake_backend.main.asyncio.to_thread", fake_to_thread)
     client = TestClient(app)
 
@@ -190,7 +190,7 @@ def test_upload_frames_first_batch_stores_thumbnail(monkeypatch: pytest.MonkeyPa
     cf_store = FakeCheckFirstStore()
     job_store = FakeUploadJobStore()
     app = create_app(settings)
-    monkeypatch.setattr("deepfake_backend.main.upload_frame_bytes", fake_upload_frame_bytes)
+    monkeypatch.setattr("deepfake_backend.storage.upload_frame_bytes", fake_upload_frame_bytes)
     monkeypatch.setattr("deepfake_backend.main.upload_thumbnail_bytes", fake_upload_thumbnail_bytes)
     monkeypatch.setattr("deepfake_backend.main.asyncio.to_thread", fake_to_thread)
     client = TestClient(app)
@@ -240,7 +240,7 @@ def test_upload_frames_later_batch_skips_thumbnail(monkeypatch: pytest.MonkeyPat
     )
     cf_store = FakeCheckFirstStore()
     app = create_app(settings)
-    monkeypatch.setattr("deepfake_backend.main.upload_frame_bytes", fake_upload_frame_bytes)
+    monkeypatch.setattr("deepfake_backend.storage.upload_frame_bytes", fake_upload_frame_bytes)
     monkeypatch.setattr("deepfake_backend.main.upload_thumbnail_bytes", fake_upload_thumbnail_bytes)
     monkeypatch.setattr("deepfake_backend.main.asyncio.to_thread", fake_to_thread)
     client = TestClient(app)
