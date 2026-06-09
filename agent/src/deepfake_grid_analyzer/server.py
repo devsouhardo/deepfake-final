@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from email import policy
 from email.parser import BytesParser
 from http import HTTPStatus
@@ -24,7 +25,18 @@ class DeepfakeAgentHTTPServer(ThreadingHTTPServer):
         self.analyzer = analyzer
         self.settings = analyzer.settings
         self.audio_analyzer = audio_analyzer or AudioAnalyzer()
+        self._thread_pool = ThreadPoolExecutor(
+            max_workers=self.settings.max_concurrent_requests,
+            thread_name_prefix="agent-worker",
+        )
         super().__init__(server_address, DeepfakeAgentRequestHandler)
+
+    def process_request(self, request, client_address) -> None:
+        self._thread_pool.submit(self.process_request_thread, request, client_address)
+
+    def server_close(self) -> None:
+        super().server_close()
+        self._thread_pool.shutdown(wait=False)
 
 
 class DeepfakeAgentRequestHandler(BaseHTTPRequestHandler):
