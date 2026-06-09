@@ -34,6 +34,7 @@ class Settings(BaseSettings):
     supabase_s3_region: str = Field(default="us-east-1", alias="SUPABASE_S3_REGION")
     supabase_s3_bucket: str = Field(default="frames", alias="SUPABASE_S3_BUCKET")
     supabase_s3_thumbnails_bucket: str = Field(default="thumbnails", alias="SUPABASE_S3_THUMBNAILS_BUCKET")
+    thumbnail_cdn_base: str = Field(default="", alias="THUMBNAIL_CDN_BASE")
     supabase_s3_access_key_id: str = Field(default="", alias="SUPABASE_S3_ACCESS_KEY_ID")
     supabase_s3_secret_access_key: str = Field(default="", alias="SUPABASE_S3_SECRET_ACCESS_KEY")
     supabase_s3_addressing_style: str = Field(default="auto", alias="SUPABASE_S3_ADDRESSING_STYLE")
@@ -57,8 +58,8 @@ class Settings(BaseSettings):
     database_url: str = Field(default="", alias="DATABASE_URL")
     check_first_enabled: bool = Field(default=False, alias="CHECK_FIRST_ENABLED")
     user_db_enabled: bool = Field(default=False, alias="USER_DB_ENABLED")
-    database_pool_min_size: int = Field(default=1, ge=1, alias="DATABASE_POOL_MIN_SIZE")
-    database_pool_max_size: int = Field(default=10, ge=1, alias="DATABASE_POOL_MAX_SIZE")
+    database_pool_min_size: int = Field(default=2, ge=1, alias="DATABASE_POOL_MIN_SIZE")
+    database_pool_max_size: int = Field(default=50, ge=1, alias="DATABASE_POOL_MAX_SIZE")
     database_use_transaction_pooler: bool = Field(
         default=False,
         alias="DATABASE_USE_TRANSACTION_POOLER",
