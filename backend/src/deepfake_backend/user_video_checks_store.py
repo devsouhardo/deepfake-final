@@ -201,37 +201,66 @@ class UserVideoChecksStore:
         limit: int = 50,
         offset: int = 0,
         max_limit: int = 100,
+        before_started_at: str | None = None,
     ) -> list[dict[str, Any]]:
         capped = max(1, min(limit, max_limit))
-        skipped = max(0, offset)
         async with self._pool.acquire() as conn:
-            rows = await conn.fetch(
-                f"""
-                SELECT
-                    uvc.id,
-                    uvc.video_uuid,
-                    uvc.result_shown,
-                    uvc.session_status,
-                    uvc.started_at,
-                    uvc.ended_at,
-                    uvc.checked_from_second,
-                    uvc.checked_to_second,
-                    cf.url,
-                    cf.platform_name,
-                    cf.channel_id,
-                    cf.confidence_score,
-                    cf.final_status,
-                    cf.thumbnail_object_key
-                FROM public.user_video_checks uvc
-                LEFT JOIN public.check_first cf ON cf.video_uuid = uvc.video_uuid
-                WHERE uvc.user_id = $1
-                ORDER BY COALESCE(uvc.ended_at, uvc.started_at) DESC
-                LIMIT $2 OFFSET $3
-                """,
-                user_id,
-                capped,
-                skipped,
-            )
+            if before_started_at is not None:
+                rows = await conn.fetch(
+                    f"""
+                    SELECT
+                        uvc.id,
+                        uvc.video_uuid,
+                        uvc.result_shown,
+                        uvc.session_status,
+                        uvc.started_at,
+                        uvc.ended_at,
+                        uvc.checked_from_second,
+                        uvc.checked_to_second,
+                        cf.url,
+                        cf.platform_name,
+                        cf.channel_id,
+                        cf.confidence_score,
+                        cf.final_status,
+                        cf.thumbnail_object_key
+                    FROM public.user_video_checks uvc
+                    LEFT JOIN public.check_first cf ON cf.video_uuid = uvc.video_uuid
+                    WHERE uvc.user_id = $1 AND uvc.started_at < $2::timestamptz
+                    ORDER BY uvc.started_at DESC
+                    LIMIT $3
+                    """,
+                    user_id,
+                    before_started_at,
+                    capped,
+                )
+            else:
+                rows = await conn.fetch(
+                    f"""
+                    SELECT
+                        uvc.id,
+                        uvc.video_uuid,
+                        uvc.result_shown,
+                        uvc.session_status,
+                        uvc.started_at,
+                        uvc.ended_at,
+                        uvc.checked_from_second,
+                        uvc.checked_to_second,
+                        cf.url,
+                        cf.platform_name,
+                        cf.channel_id,
+                        cf.confidence_score,
+                        cf.final_status,
+                        cf.thumbnail_object_key
+                    FROM public.user_video_checks uvc
+                    LEFT JOIN public.check_first cf ON cf.video_uuid = uvc.video_uuid
+                    WHERE uvc.user_id = $1
+                    ORDER BY uvc.started_at DESC
+                    LIMIT $2 OFFSET $3
+                    """,
+                    user_id,
+                    capped,
+                    max(0, offset),
+                )
             out: list[dict[str, Any]] = []
             for row in rows:
                 item = _row_to_dict(row)
