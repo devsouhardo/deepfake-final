@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import uuid
+import zlib
+from collections import OrderedDict
 from datetime import UTC, datetime
 from typing import Any
 
@@ -52,17 +55,60 @@ def _user_history_cache_key(user_id: str) -> str:
     return f"df:user:{user_id}:check_history"
 
 
+_LOCK_DICT_MAX_SIZE = 5_000
+
+# Lua script: atomic round-robin dequeue across active users.
+# Eliminates N+1 Redis round-trips of the Python-side approach.
+_FAIR_DEQUEUE_LUA = """
+local KEY_ACTIVE = KEYS[1]
+local KEY_CURSOR = KEYS[2]
+local jobs_prefix = ARGV[1]
+local jobs_suffix = ARGV[2]
+
+local users = redis.call('SMEMBERS', KEY_ACTIVE)
+if #users == 0 then return false end
+table.sort(users)
+
+local cursor_raw = redis.call('GET', KEY_CURSOR)
+local cursor = cursor_raw and tonumber(cursor_raw) or 0
+local n = #users
+
+for i = 1, n do
+    local idx = ((cursor + i - 1) % n) + 1
+    local uid = users[idx]
+    local jobs_key = jobs_prefix .. uid .. jobs_suffix
+    local job_id = redis.call('LPOP', jobs_key)
+    if job_id then
+        redis.call('SET', KEY_CURSOR, tostring(idx % n))
+        if redis.call('LLEN', jobs_key) == 0 then
+            redis.call('SREM', KEY_ACTIVE, uid)
+        end
+        return job_id
+    end
+end
+
+redis.call('DEL', KEY_CURSOR)
+return false
+"""
+
+
 class JobStore:
     def __init__(self, client: redis.Redis, settings: Settings) -> None:
         self._r = client
         self._settings = settings
-        self._scan_progress_locks: dict[tuple[str, str], asyncio.Lock] = {}
+        # Bounded LRU: evicts oldest entry when full to prevent unbounded growth.
+        self._scan_progress_locks: OrderedDict[tuple[str, str], asyncio.Lock] = OrderedDict()
 
     def _scan_lock(self, video_id: str, scan_id: str) -> asyncio.Lock:
         key = (video_id, scan_id)
-        if key not in self._scan_progress_locks:
-            self._scan_progress_locks[key] = asyncio.Lock()
-        return self._scan_progress_locks[key]
+        if key in self._scan_progress_locks:
+            self._scan_progress_locks.move_to_end(key)
+            return self._scan_progress_locks[key]
+        lock = asyncio.Lock()
+        if len(self._scan_progress_locks) >= _LOCK_DICT_MAX_SIZE:
+            self._scan_progress_locks.popitem(last=False)
+        self._scan_progress_locks[key] = lock
+        return lock
 
     @classmethod
     async def connect(cls, settings: Settings | None = None) -> JobStore:
@@ -84,8 +130,12 @@ class JobStore:
         if not raw:
             return None
         try:
-            parsed = json.loads(raw)
-        except json.JSONDecodeError:
+            if raw.startswith("z1:"):
+                payload = zlib.decompress(base64.b64decode(raw[3:]))
+                parsed = json.loads(payload)
+            else:
+                parsed = json.loads(raw)
+        except Exception:
             return None
         if not isinstance(parsed, list):
             return None
@@ -97,9 +147,11 @@ class JobStore:
         rows: list[dict[str, Any]],
     ) -> None:
         ttl = self._settings.history_cache_ttl_seconds
+        payload = json.dumps(rows, default=str).encode()
+        compressed = "z1:" + base64.b64encode(zlib.compress(payload, level=6)).decode()
         await self._r.set(
             _user_history_cache_key(user_id),
-            json.dumps(rows, default=str),
+            compressed,
             ex=ttl,
         )
 
@@ -253,26 +305,16 @@ class JobStore:
         return prog
 
     async def fair_dequeue_job_id(self) -> str | None:
-        """Round-robin across users with pending jobs."""
-        users = sorted(await self._r.smembers(KEY_USERS_ACTIVE))
-        if not users:
-            return None
-        cursor_raw = await self._r.get(KEY_SCHEDULER_CURSOR)
-        start = int(cursor_raw) if cursor_raw is not None else 0
-        n = len(users)
-        for i in range(n):
-            idx = (start + i) % n
-            user_id = users[idx]
-            job_id = await self._r.lpop(_user_jobs_key(user_id))
-            if job_id:
-                next_cursor = (idx + 1) % n
-                await self._r.set(KEY_SCHEDULER_CURSOR, str(next_cursor))
-                remaining = await self._r.llen(_user_jobs_key(user_id))
-                if remaining == 0:
-                    await self._r.srem(KEY_USERS_ACTIVE, user_id)
-                return job_id
-        await self._r.delete(KEY_SCHEDULER_CURSOR)
-        return None
+        """Round-robin across users with pending jobs (atomic Lua, single round-trip)."""
+        result = await self._r.eval(
+            _FAIR_DEQUEUE_LUA,
+            2,
+            KEY_USERS_ACTIVE,
+            KEY_SCHEDULER_CURSOR,
+            "df:user:",
+            ":jobs",
+        )
+        return result if result else None
 
     async def mark_job_running(self, job_id: str) -> None:
         await self._r.hset(_job_key(job_id), "status", "running")
