@@ -142,18 +142,14 @@ def test_upload_frames_offloads_s3_upload(monkeypatch: pytest.MonkeyPatch) -> No
     calls: list[str] = []
 
     def fake_upload_frame_bytes(**_kwargs: object) -> str:
+        calls.append("upload_frame_bytes")
         return "users/user/videos/video/scans/scan/frames/000001.jpg"
-
-    async def fake_to_thread(func: object, *args: object, **kwargs: object) -> object:
-        calls.append(getattr(func, "__name__", "unknown"))
-        return func(*args, **kwargs)  # type: ignore[operator]
 
     settings = Settings(supabase_jwt_secret="test-secret")
     app = create_app(settings)
     app.state.job_store = FakeUploadJobStore()
     app.dependency_overrides[get_settings] = lambda: settings
     monkeypatch.setattr("deepfake_backend.storage.upload_frame_bytes", fake_upload_frame_bytes)
-    monkeypatch.setattr("deepfake_backend.main.asyncio.to_thread", fake_to_thread)
     client = TestClient(app)
 
     response = client.post(
@@ -164,7 +160,7 @@ def test_upload_frames_offloads_s3_upload(monkeypatch: pytest.MonkeyPatch) -> No
 
     assert response.status_code == 200
     assert response.json()["job_id"] == "job-1"
-    assert calls == ["fake_upload_frame_bytes"]
+    assert calls == ["upload_frame_bytes"]
 
 
 def test_upload_frames_first_batch_stores_thumbnail(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -175,12 +171,9 @@ def test_upload_frames_first_batch_stores_thumbnail(monkeypatch: pytest.MonkeyPa
         frame_calls.append("frame")
         return "users/user/videos/video/scans/scan/frames/000001.jpg"
 
-    def fake_upload_thumbnail_bytes(**_kwargs: object) -> str:
+    async def fake_upload_thumbnail_bytes_async(**_kwargs: object) -> str:
         thumb_calls.append("thumb")
         return "videos/youtube_video-1.jpg"
-
-    async def fake_to_thread(func: object, *args: object, **kwargs: object) -> object:
-        return func(*args, **kwargs)  # type: ignore[operator]
 
     settings = Settings(
         supabase_jwt_secret="test-secret",
@@ -191,8 +184,7 @@ def test_upload_frames_first_batch_stores_thumbnail(monkeypatch: pytest.MonkeyPa
     job_store = FakeUploadJobStore()
     app = create_app(settings)
     monkeypatch.setattr("deepfake_backend.storage.upload_frame_bytes", fake_upload_frame_bytes)
-    monkeypatch.setattr("deepfake_backend.main.upload_thumbnail_bytes", fake_upload_thumbnail_bytes)
-    monkeypatch.setattr("deepfake_backend.main.asyncio.to_thread", fake_to_thread)
+    monkeypatch.setattr("deepfake_backend.main.upload_thumbnail_bytes_async", fake_upload_thumbnail_bytes_async)
     client = TestClient(app)
     app.state.check_first_store = cf_store
     app.state.job_store = job_store
@@ -226,12 +218,9 @@ def test_upload_frames_later_batch_skips_thumbnail(monkeypatch: pytest.MonkeyPat
     def fake_upload_frame_bytes(**_kwargs: object) -> str:
         return "users/user/videos/video/scans/scan/frames/000021.jpg"
 
-    def fake_upload_thumbnail_bytes(**_kwargs: object) -> str:
+    async def fake_upload_thumbnail_bytes_async(**_kwargs: object) -> str:
         thumb_calls.append("thumb")
         return "videos/youtube_video-1.jpg"
-
-    async def fake_to_thread(func: object, *args: object, **kwargs: object) -> object:
-        return func(*args, **kwargs)  # type: ignore[operator]
 
     settings = Settings(
         supabase_jwt_secret="test-secret",
@@ -241,8 +230,7 @@ def test_upload_frames_later_batch_skips_thumbnail(monkeypatch: pytest.MonkeyPat
     cf_store = FakeCheckFirstStore()
     app = create_app(settings)
     monkeypatch.setattr("deepfake_backend.storage.upload_frame_bytes", fake_upload_frame_bytes)
-    monkeypatch.setattr("deepfake_backend.main.upload_thumbnail_bytes", fake_upload_thumbnail_bytes)
-    monkeypatch.setattr("deepfake_backend.main.asyncio.to_thread", fake_to_thread)
+    monkeypatch.setattr("deepfake_backend.main.upload_thumbnail_bytes_async", fake_upload_thumbnail_bytes_async)
     client = TestClient(app)
     app.state.check_first_store = cf_store
     app.state.job_store = FakeUploadJobStore()
