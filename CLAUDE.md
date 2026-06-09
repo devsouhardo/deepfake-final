@@ -1,215 +1,65 @@
 # CLAUDE.md
 
-Guidance to Claude Code (claude.ai/code) for this repo.
+Behavioral guidelines to reduce common LLM coding mistakes. Merge with project-specific instructions as needed.
 
-## Monorepo layout
+**Tradeoff:** These guidelines bias toward caution over speed. For trivial tasks, use judgment.
 
-Three services under `deepfake-final/`:
+## 1. Think Before Coding
 
-| Dir | Lang / framework | Default port | Role |
-|-----|-----------------|--------------|------|
-| `agent/` | Python, stdlib `ThreadingHTTPServer` | 8002 | Stateless frame analysis via Gemini |
-| `backend/` | Python, FastAPI + asyncio | 8003 | Orchestration: S3 storage, Redis job queue, quotas, Stripe, Postgres |
-| `extension/` | TypeScript, Vite + @crxjs | — | Chrome extension: auth, billing, frame capture, verdict UI |
+**Don't assume. Don't hide confusion. Surface tradeoffs.**
 
-## Commands
+Before implementing:
+- State your assumptions explicitly. If uncertain, ask.
+- If multiple interpretations exist, present them - don't pick silently.
+- If a simpler approach exists, say so. Push back when warranted.
+- If something is unclear, stop. Name what's confusing. Ask.
 
-### Agent (Python, `uv`)
+## 2. Simplicity First
 
-```bash
-cd agent
-uv sync
-uv run deepfake-agent serve          # starts HTTP server on :8002
-pytest -v                            # run all tests
-pytest tests/test_server.py -v       # single file
+**Minimum code that solves the problem. Nothing speculative.**
+
+- No features beyond what was asked.
+- No abstractions for single-use code.
+- No "flexibility" or "configurability" that wasn't requested.
+- No error handling for impossible scenarios.
+- If you write 200 lines and it could be 50, rewrite it.
+
+Ask yourself: "Would a senior engineer say this is overcomplicated?" If yes, simplify.
+
+## 3. Surgical Changes
+
+**Touch only what you must. Clean up only your own mess.**
+
+When editing existing code:
+- Don't "improve" adjacent code, comments, or formatting.
+- Don't refactor things that aren't broken.
+- Match existing style, even if you'd do it differently.
+- If you notice unrelated dead code, mention it - don't delete it.
+
+When your changes create orphans:
+- Remove imports/variables/functions that YOUR changes made unused.
+- Don't remove pre-existing dead code unless asked.
+
+The test: Every changed line should trace directly to the user's request.
+
+## 4. Goal-Driven Execution
+
+**Define success criteria. Loop until verified.**
+
+Transform tasks into verifiable goals:
+- "Add validation" → "Write tests for invalid inputs, then make them pass"
+- "Fix the bug" → "Write a test that reproduces it, then make it pass"
+- "Refactor X" → "Ensure tests pass before and after"
+
+For multi-step tasks, state a brief plan:
+```
+1. [Step] → verify: [check]
+2. [Step] → verify: [check]
+3. [Step] → verify: [check]
 ```
 
-### Backend (Python, `uv`)
+Strong success criteria let you loop independently. Weak criteria ("make it work") require constant clarification.
 
-```bash
-cd backend
-uv sync
-uv run deepfake-backend              # starts FastAPI on :8003
-pytest -v
-pytest tests/test_app.py::test_fn -v
-```
+---
 
-### Start both together (with auto Redis)
-
-```bash
-./scripts/start.sh   # starts agent (bg) then backend (fg), spins up Redis via Docker if needed
-./scripts/stop.sh    # stops background agent
-```
-
-### Docker (full stack)
-
-```bash
-./scripts/docker-up.sh    # builds + starts redis + agent + backend
-./scripts/docker-down.sh
-```
-
-### Extension (pnpm)
-
-```bash
-cd extension
-pnpm install
-pnpm dev    # Vite HMR build into dist/, load unpacked in Chrome
-pnpm build  # production build
-```
-
-## Environment setup
-
-Copy `.env.example` → `.env` in each service dir. Required secrets:
-
-- **agent**: `GEMINI_API_KEY`
-- **backend**: `SUPABASE_S3_*` (frames bucket), `REDIS_URL`, `SUPABASE_URL` + `SUPABASE_JWT_SECRET` (auth), optionally `STRIPE_*` + `DATABASE_URL` for billing/accounts
-- **extension**: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_BACKEND_BASE` (or `VITE_AGENT_BASE` for direct-agent mode without account gates)
-
-`CHECK_FIRST_ENABLED=false` and `USER_DB_ENABLED=false` by default — Redis-only mode runs without Postgres.
-
-## Architecture
-
-### Data flow
-
-```
-Extension (YouTube)
-  → captures frames at constant 4 fps (`FRAME_CAPTURE_FPS = 4`), 20-frame batches
-  → POST /v1/videos/{id}/frames  (backend: uploads to Supabase S3, manifests in Redis)
-  → POST /v1/videos/{id}/analyze (backend: enqueues one Redis job per batch)
-    → backend workers call agent POST /v1/analyze/batch
-      → agent builds 5×4 contact sheet in RAM, sends to Gemini
-      → returns { batch_verdict: "deepfake"|"authentic", confidence, suspicious_frame_numbers }
-  → backend aggregates, writes to Supabase check_first table
-  → Extension polls GET /v1/jobs/{id} → shows verdict overlay
-```
-
-Alternatively, extension can skip backend via `VITE_AGENT_BASE` (direct agent mode, no S3/Redis/check_first).
-
-### Agent (`agent/src/deepfake_grid_analyzer/`)
-
-- `server.py` — stdlib HTTP server; routes to `analyzer.py`
-- `analyzer.py` — `BatchAnalyzer`: decodes frames, calls `grids.py` + `gemini_client.py`
-- `grids.py` — builds 5×4 contact sheet (PNG, in RAM, never written to disk)
-- `gemini_client.py` — Gemini API call with retry via tenacity
-- `parser.py` — parses Gemini text response into structured verdict
-- `s3_batch.py` — `/v1/analyze/batch/s3` variant: downloads frames from S3 before analysis
-- `contracts.py` — request/response Pydantic models and validation
-
-### Backend (`backend/src/deepfake_backend/`)
-
-- `main.py` — FastAPI app factory; all routes inline; lifespan starts in-process workers
-- `redis_store.py` — `JobStore`: all Redis ops; `run_worker_loop` drives job processing
-- `check_first_store.py` — global per-video verdict table (Postgres `public.check_first`)
-- `user_accounts_store.py` / `user_video_checks_store.py` — per-user data (optional, `USER_DB_ENABLED`)
-- `auth.py` — Supabase JWT verification (ES256 via JWKS or legacy HS256)
-- `account_gates.py` — enforces daily limits and access status checks
-- `billing/stripe_service.py` — Stripe Checkout, portal, webhook handling
-- `storage.py` — Supabase S3-compatible frame upload/delete via boto3
-- `config.py` — `Settings` (pydantic-settings); single source for all env vars
-
-Redis key schema: all keys prefixed `df:`. Job keys: `df:job:{id}`. Quota keys: `df:quota:gemini:*`. Scan manifests: `df:scan:{video_id}:{scan_id}:*`.
-
-### Extension (`extension/src/`)
-
-- `sidepanel/` — primary UI: scanning toggle, history, account (auth + billing), legend
-- `lib/supabase/` — Supabase client with `chrome.storage.local` adapter; token refresh in service worker
-- `lib/auth/` — email/password sign-in, Google OAuth via `chrome.identity`
-- `lib/backend-api.ts` — account fetch, Stripe checkout/portal session creation
-- `content/main.ts` — injected into YouTube/TikTok/X; frame capture, gate handling opens side panel
-- `background/service-worker.ts` — session storage, backend/agent API calls, token refresh
-- `shared/types.ts` — shared TypeScript types
-
-Account flow in side panel: sign in (email or Google) → Stripe checkout (new tab) → poll `GET /v1/me/account` until `onboarding_status=ready`. Gate errors from content script open side panel Account tab.
-
-Design tokens in `sidepanel/sidepanel.css` follow `DESIGN.md`: teal accent `#07c7aa`, dark navy bg.
-
-### Database migrations
-
-Run in order against Supabase SQL Editor (`backend/migrations/`):
-
-1. `001_check_first.sql` — global video verification table
-2. `002_user_accounts.sql` — user accounts (requires `USER_DB_ENABLED=true`)
-3. `003_user_video_checks.sql` — per-user session tracking
-4. `004_auth_rls.sql` — RLS policies
-5. `005_auth_triggers.sql` — auth triggers (auto-creates accounts on signup)
-6. `006_skip_phone_onboarding.sql` — new users start at `card_required` (no phone step)
-
-## Key invariants
-
-- **Agent is batch-level only.** Never makes uid-level or final video decisions — backend's job.
-- **Frame numbers are global and 1-based**, never reset between batches within scan.
-- **`check_first` is global** (not per-user). Any user's completed scan updates it for everyone.
-- **`USER_DB_ENABLED=false`** disables all account/billing routes (return 503). Core frame analysis still works.
-- **`DELETE_FRAMES_AFTER_SUCCESS=true`** — S3 objects deleted after successful agent response. Set false to keep frames for debugging.
-- Backend auth routes by JWT `alg` header: `HS256` tokens use `SUPABASE_JWT_SECRET`; all other algs (e.g. ES256 from Supabase JWT Signing Keys) use JWKS fetched from `SUPABASE_URL`.
-- **Extension on/off** is `chrome.storage.sync` key `veriRealEnabled` (boolean); toggling off calls `stopShortsScanSession` and `clearAllBadges` — do not bypass with direct DOM manipulation.
-- **Extension account setup** lives in the side panel Account tab; gate errors send `OPEN_ACCOUNT_SETUP` to open the side panel.
-- **Frame capture deduplication**: `completedFrameCaptureKeys` map keyed by `youtube:{video_id}:{duration}` prevents re-scanning same video in session.
-
-<!-- dgc-policy-v11 -->
-# Dual-Graph Context Policy
-
-Project uses local dual-graph MCP server for efficient context retrieval.
-
-## MANDATORY: Always follow this order
-
-1. **Call `graph_continue` first** — before any file exploration, grep, or code reading.
-
-2. **If `graph_continue` returns `needs_project=true`**: call `graph_scan` with current project dir (`pwd`). Do NOT ask user.
-
-3. **If `graph_continue` returns `skip=true`**: project has fewer than 5 files. Do NOT do broad or recursive exploration. Read only specific files if names mentioned, or ask user what to work on.
-
-4. **Read `recommended_files`** using `graph_read` — **one call per file**.
-   - `graph_read` accepts single `file` parameter (string). Call separately for each recommended file. Do NOT pass array or batch multiple files into one call.
-   - `recommended_files` may contain `file::symbol` entries (e.g. `src/auth.ts::handleLogin`). Pass verbatim to `graph_read(file: "src/auth.ts::handleLogin")` — reads only that symbol's lines, not full file.
-   - Example: if `recommended_files` is `["src/auth.ts::handleLogin", "src/db.ts"]`, call `graph_read(file: "src/auth.ts::handleLogin")` and `graph_read(file: "src/db.ts")` as two separate calls (can be parallel).
-
-5. **Check `confidence` and obey caps strictly:**
-   - `confidence=high` -> Stop. Do NOT grep or explore further.
-   - `confidence=medium` -> If recommended files insufficient, call `fallback_rg` at most `max_supplementary_greps` time(s) with specific terms, then `graph_read` at most `max_supplementary_files` additional file(s). Then stop.
-   - `confidence=low` -> Call `fallback_rg` at most `max_supplementary_greps` time(s), then `graph_read` at most `max_supplementary_files` file(s). Then stop.
-
-## Token Usage
-
-`token-counter` MCP available for tracking live token usage.
-
-- Check tokens before reading large file/text: `count_tokens({text: "<content>"})`
-- Log actual usage after task (if user asks): `log_usage({input_tokens: <est>, output_tokens: <est>, description: "<task>"})`
-- Show running session cost: `get_session_stats()`
-
-Live dashboard URL printed at startup next to "Token usage".
-
-## Rules
-
-- Do NOT use `rg`, `grep`, or bash file exploration before calling `graph_continue`.
-- Do NOT do broad/recursive exploration at any confidence level.
-- `max_supplementary_greps` and `max_supplementary_files` are hard caps — never exceed.
-- Do NOT dump full chat history.
-- Do NOT call `graph_retrieve` more than once per turn.
-- After edits, call `graph_register_edit` with changed files. Use `file::symbol` notation (e.g. `src/auth.ts::handleLogin`) when edit targets specific function, class, or hook.
-
-## Context Store
-
-When making decision, identifying task, noting next step, fact, or blocker, call `graph_add_memory`.
-
-**To add entry:**
-```
-graph_add_memory(type="decision|task|next|fact|blocker", content="one sentence max 15 words", tags=["topic"], files=["relevant/file.ts"])
-```
-
-**Do NOT write context-store.json directly** — always use `graph_add_memory`. Applies pruning, keeps store healthy.
-
-**Rules:**
-- Only log things worth remembering across sessions (not every minor detail)
-- `content` must be under 15 words
-- `files` lists files this decision/task relates to (can be empty)
-- Log immediately when item arises — not at session end
-
-## Session End
-
-When user signals done (e.g. "bye", "done", "wrap up", "end session"), update `CONTEXT.md` in project root with:
-- **Current Task**: one sentence on what was being worked on
-- **Key Decisions**: bullet list, max 3 items
-- **Next Steps**: bullet list, max 3 items
-
-Keep `CONTEXT.md` under 20 lines total. Do NOT summarize full conversation — only what's needed to resume next session.
+**These guidelines are working if:** fewer unnecessary changes in diffs, fewer rewrites due to overcomplication, and clarifying questions come before implementation rather than after mistakes.
