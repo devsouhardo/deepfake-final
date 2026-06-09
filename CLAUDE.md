@@ -4,14 +4,13 @@ Guidance to Claude Code (claude.ai/code) for this repo.
 
 ## Monorepo layout
 
-Four services under `deepfake-final/`:
+Three services under `deepfake-final/`:
 
 | Dir | Lang / framework | Default port | Role |
 |-----|-----------------|--------------|------|
 | `agent/` | Python, stdlib `ThreadingHTTPServer` | 8002 | Stateless frame analysis via Gemini |
 | `backend/` | Python, FastAPI + asyncio | 8003 | Orchestration: S3 storage, Redis job queue, quotas, Stripe, Postgres |
-| `frontend/` | Next.js 16, React 19, Tailwind v4 | 3000 | Marketing + onboarding web app |
-| `extension/` | TypeScript, Vite + @crxjs | — | Chrome extension: captures YouTube frames |
+| `extension/` | TypeScript, Vite + @crxjs | — | Chrome extension: auth, billing, frame capture, verdict UI |
 
 ## Commands
 
@@ -49,17 +48,6 @@ pytest tests/test_app.py::test_fn -v
 ./scripts/docker-down.sh
 ```
 
-### Frontend (pnpm)
-
-```bash
-cd frontend
-pnpm install
-pnpm dev          # Next.js dev server on :3000
-pnpm lint
-pnpm typecheck    # tsc --noEmit
-pnpm build
-```
-
 ### Extension (pnpm)
 
 ```bash
@@ -75,8 +63,7 @@ Copy `.env.example` → `.env` in each service dir. Required secrets:
 
 - **agent**: `GEMINI_API_KEY`
 - **backend**: `SUPABASE_S3_*` (frames bucket), `REDIS_URL`, `SUPABASE_URL` + `SUPABASE_JWT_SECRET` (auth), optionally `STRIPE_*` + `DATABASE_URL` for billing/accounts
-- **frontend**: `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, `NEXT_PUBLIC_BACKEND_BASE`, `NEXT_PUBLIC_EXTENSION_ID` (extension session handoff — required for `?source=extension` flow); optionally `NEXT_PUBLIC_EXTENSION_STORE_URL` (store link), `NEXT_PUBLIC_ANALYSIS_API_URL` (homepage demo scanner)
-- **extension**: `VITE_AGENT_BASE` or `VITE_BACKEND_BASE` (one required); `VITE_ONBOARDING_URL` (optional, defaults to `http://localhost:3000/onboarding` — opened when user not authenticated)
+- **extension**: `VITE_SUPABASE_URL`, `VITE_SUPABASE_ANON_KEY`, `VITE_BACKEND_BASE` (or `VITE_AGENT_BASE` for direct-agent mode without account gates)
 
 `CHECK_FIRST_ENABLED=false` and `USER_DB_ENABLED=false` by default — Redis-only mode runs without Postgres.
 
@@ -122,33 +109,19 @@ Alternatively, extension can skip backend via `VITE_AGENT_BASE` (direct agent mo
 
 Redis key schema: all keys prefixed `df:`. Job keys: `df:job:{id}`. Quota keys: `df:quota:gemini:*`. Scan manifests: `df:scan:{video_id}:{scan_id}:*`.
 
-### Frontend (`frontend/src/`)
-
-- `app/` — Next.js App Router; `page.tsx` (marketing/scanner), `app/onboarding/` (4-step flow)
-- `lib/backend-api.ts` — typed fetch wrappers for backend routes
-- `lib/analyze-video.ts` — homepage link scan logic
-- `hooks/use-onboarding-guard.ts` — redirects based on `account.onboarding_status`; all onboarding pages use this
-- `hooks/use-onboarding-session.ts` — `useOnboardingSession`: unified session + account state for onboarding; detects `?source=extension` param as `fromExtension`; calls `sendSessionToExtension` on auth; exposes `querySuffix` (`"?source=extension"` or `""`) to append on all redirects; `redirectForAccount` calls `onboardingPathForAccount(acct)` to derive target path
-- `lib/extension-handoff.ts` — posts session token to extension via `chrome.runtime.sendMessage`
-- Design tokens in `globals.css` follow `DESIGN.md`: single teal accent `#07c7aa`, dark navy bg, verdict colors only for Real/Deepfake/Not Sure
-
-Onboarding step order: `auth` → `phone` (optional, gated by `NEXT_PUBLIC_PHONE_VERIFICATION_REQUIRED`) → `billing` → `done`. `onboarding_status` field on account drives which page guard redirects to. When triggered from extension, `?source=extension` propagates through every redirect so `sendSessionToExtension` fires on completion.
-
 ### Extension (`extension/src/`)
 
-- `content/main.ts` — injected into YouTube pages; two scan modes:
-  - **Regular video** (`FrameCaptureSession`): captures 270×480 JPEG frames at 4 fps (quality 0.82), 20-frame batches; stops on scroll-down or video end
-  - **Shorts** (`ShortsScanSession`): scroll-triggered restarts via `scheduleShortsScrollRestart`; debounced 450 ms; restarts if `currentTime < 2 s` on new video
-  - `USE_BACKEND_ORCHESTRATOR` (derived from `VITE_BACKEND_BASE` at build time) switches between backend-orchestrated and direct-agent paths at runtime
-  - `chrome.storage.sync` key `veriRealEnabled` — global on/off toggle; toggling off stops all scans and clears all badges
-  - Verification identity state: keyed by content identity string, TTL 10 min (`VERIFICATION_TTL_MS`), max 50 entries (`MAX_VERIFICATION_IDENTITIES`)
-  - Context recovery: up to 3 attempts (`MAX_CONTEXT_RECOVERY_ATTEMPTS`) on extension context invalidation before giving up
-  - Opens `VITE_ONBOARDING_URL?source=extension` in new tab when backend returns gate/auth error
-- `content/analysis-status-pill.ts` — DOM overlay showing analysis status
-- `content/seekbar-markers.ts` — marks suspicious frames on seekbar
-- `background/service-worker.ts` — handles messages, stores session token, calls backend/agent; `buildAgentBatchFormData` constructs multipart form with `scan_id`, `batch_index`, `batch_start_frame`, `batch_end_frame`, per-frame metadata
-- `popup/App.tsx` — React popup UI
-- `shared/types.ts` — all shared TypeScript types across content/background/popup
+- `sidepanel/` — primary UI: scanning toggle, history, account (auth + billing), legend
+- `lib/supabase/` — Supabase client with `chrome.storage.local` adapter; token refresh in service worker
+- `lib/auth/` — email/password sign-in, Google OAuth via `chrome.identity`
+- `lib/backend-api.ts` — account fetch, Stripe checkout/portal session creation
+- `content/main.ts` — injected into YouTube/TikTok/X; frame capture, gate handling opens side panel
+- `background/service-worker.ts` — session storage, backend/agent API calls, token refresh
+- `shared/types.ts` — shared TypeScript types
+
+Account flow in side panel: sign in (email or Google) → Stripe checkout (new tab) → poll `GET /v1/me/account` until `onboarding_status=ready`. Gate errors from content script open side panel Account tab.
+
+Design tokens in `sidepanel/sidepanel.css` follow `DESIGN.md`: teal accent `#07c7aa`, dark navy bg.
 
 ### Database migrations
 
@@ -159,6 +132,7 @@ Run in order against Supabase SQL Editor (`backend/migrations/`):
 3. `003_user_video_checks.sql` — per-user session tracking
 4. `004_auth_rls.sql` — RLS policies
 5. `005_auth_triggers.sql` — auth triggers (auto-creates accounts on signup)
+6. `006_skip_phone_onboarding.sql` — new users start at `card_required` (no phone step)
 
 ## Key invariants
 
@@ -169,7 +143,7 @@ Run in order against Supabase SQL Editor (`backend/migrations/`):
 - **`DELETE_FRAMES_AFTER_SUCCESS=true`** — S3 objects deleted after successful agent response. Set false to keep frames for debugging.
 - Backend auth routes by JWT `alg` header: `HS256` tokens use `SUPABASE_JWT_SECRET`; all other algs (e.g. ES256 from Supabase JWT Signing Keys) use JWKS fetched from `SUPABASE_URL`.
 - **Extension on/off** is `chrome.storage.sync` key `veriRealEnabled` (boolean); toggling off calls `stopShortsScanSession` and `clearAllBadges` — do not bypass with direct DOM manipulation.
-- **Extension onboarding flow**: `?source=extension` propagates through every onboarding redirect; `useOnboardingSession.fromExtension` is canonical flag; `querySuffix` must append to all `router.replace` calls in onboarding pages.
+- **Extension account setup** lives in the side panel Account tab; gate errors send `OPEN_ACCOUNT_SETUP` to open the side panel.
 - **Frame capture deduplication**: `completedFrameCaptureKeys` map keyed by `youtube:{video_id}:{duration}` prevents re-scanning same video in session.
 
 <!-- dgc-policy-v11 -->

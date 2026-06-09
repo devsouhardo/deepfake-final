@@ -48,6 +48,10 @@ def _batch_job_ref_key(video_id: str, scan_id: str, batch_index: int) -> str:
     return f"df:scan:{video_id}:{scan_id}:job_for_batch:{batch_index}"
 
 
+def _user_history_cache_key(user_id: str) -> str:
+    return f"df:user:{user_id}:check_history"
+
+
 class JobStore:
     def __init__(self, client: redis.Redis, settings: Settings) -> None:
         self._r = client
@@ -74,6 +78,33 @@ class JobStore:
 
     async def close(self) -> None:
         await self._r.aclose()
+
+    async def get_user_check_history_cache(self, user_id: str) -> list[dict[str, Any]] | None:
+        raw = await self._r.get(_user_history_cache_key(user_id))
+        if not raw:
+            return None
+        try:
+            parsed = json.loads(raw)
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(parsed, list):
+            return None
+        return parsed
+
+    async def set_user_check_history_cache(
+        self,
+        user_id: str,
+        rows: list[dict[str, Any]],
+    ) -> None:
+        ttl = self._settings.history_cache_ttl_seconds
+        await self._r.set(
+            _user_history_cache_key(user_id),
+            json.dumps(rows, default=str),
+            ex=ttl,
+        )
+
+    async def invalidate_user_check_history_cache(self, user_id: str) -> None:
+        await self._r.delete(_user_history_cache_key(user_id))
 
     async def register_batch_manifest(
         self,

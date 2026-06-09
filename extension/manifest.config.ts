@@ -8,7 +8,6 @@ export default defineManifest({
   version: '0.1.0',
   action: {
     default_title: 'VERI-Real',
-    default_popup: 'src/popup/index.html',
     default_icon: {
       '16': 'icons/icon16.png',
       '32': 'icons/icon32.png',
@@ -16,15 +15,17 @@ export default defineManifest({
       '128': 'icons/icon128.png'
     }
   },
+  side_panel: {
+    default_path: 'src/sidepanel/index.html'
+  },
   icons: {
     '16': 'icons/icon16.png',
     '32': 'icons/icon32.png',
     '48': 'icons/icon48.png',
     '128': 'icons/icon128.png'
   },
-  permissions: ['storage', 'activeTab', 'scripting'],
+  permissions: ['storage', 'activeTab', 'scripting', 'sidePanel', 'identity'],
   host_permissions: [
-    'http://localhost:3000/*',
     'http://localhost:8000/*',
     'http://localhost:8002/*',
     'http://localhost:8003/*',
@@ -34,7 +35,10 @@ export default defineManifest({
     'https://twitter.com/*',
     'https://www.youtube.com/*',
     'https://youtube.com/*',
-    'https://m.youtube.com/*'
+    'https://m.youtube.com/*',
+    'https://www.tiktok.com/*',
+    'https://tiktok.com/*',
+    'https://m.tiktok.com/*'
   ],
   background: {
     service_worker: 'src/background/service-worker.ts',
@@ -47,15 +51,15 @@ export default defineManifest({
         'https://twitter.com/*',
         'https://www.youtube.com/*',
         'https://youtube.com/*',
-        'https://m.youtube.com/*'
+        'https://m.youtube.com/*',
+        'https://www.tiktok.com/*',
+        'https://tiktok.com/*',
+        'https://m.tiktok.com/*'
       ],
       js: ['src/content/main.ts'],
       run_at: 'document_idle'
     }
   ],
-  externally_connectable: {
-    matches: ['http://localhost:3000/*', 'http://127.0.0.1:3000/*']
-  },
   web_accessible_resources: [
     {
       resources: ['icons/icon6.png'],
@@ -64,7 +68,10 @@ export default defineManifest({
         'https://twitter.com/*',
         'https://www.youtube.com/*',
         'https://youtube.com/*',
-        'https://m.youtube.com/*'
+        'https://m.youtube.com/*',
+        'https://www.tiktok.com/*',
+        'https://tiktok.com/*',
+        'https://m.tiktok.com/*'
       ]
     }
   ]
