@@ -1,6 +1,6 @@
 ---
 name: DeepCheck AI
-description: Calm verification UI with restrained teal accent on tinted dark neutrals
+description: Calm verification UI with restrained teal accent on navy-tinted neutrals; light and dark themes
 colors:
   primary: "#07c7aa"
   primary-muted: "#07c7aa33"
@@ -60,7 +60,7 @@ components:
 
 **Creative North Star: "The Calm Verdict Desk"**
 
-A restrained verification interface for viewers at their desk: tinted dark neutrals, one teal accent for primary actions and trust signals, and semantic colors only for verdicts. Marketing may use a subtle grid and slow ambient glow; onboarding stays dense and task-oriented. Rejects generic AI-security chrome, glass cards, and decorative motion.
+A restrained verification interface for viewers at their desk: tinted dark neutrals, one teal accent for primary actions and trust signals, and semantic colors only for verdicts. The extension side panel stays dense and task-oriented. Rejects generic AI-security chrome, glass cards, and decorative motion.
 
 **Key Characteristics:**
 
@@ -83,13 +83,33 @@ A restrained verification interface for viewers at their desk: tinted dark neutr
 
 ### Semantic (verdicts only)
 
-- **Confirmed** (`oklch(0.78 0.14 155)`): Real verdict
-- **Alert** (`oklch(0.68 0.18 15)`): Deepfake verdict
-- **Uncertain** (`oklch(0.82 0.12 85)`): Not Sure verdict
+- **Confirmed** (`oklch(0.78 0.14 155)` dark / `oklch(0.48 0.14 155)` light): Real verdict
+- **Alert** (`oklch(0.68 0.18 15)` dark / `oklch(0.48 0.18 15)` light): Deepfake verdict
+- **Uncertain** (`oklch(0.82 0.12 85)` dark / `oklch(0.52 0.12 85)` light): Not Sure verdict
+
+### Light theme
+
+Cool off-white body (not cream/sand). Neutrals tinted toward hue 250° to match dark mode family.
+
+- **Canvas** (`oklch(0.98 0.006 250)`): Page background
+- **Surface** (`oklch(1 0.004 250)`): Cards, inputs
+- **Ink** (`oklch(0.22 0.03 250)`): Primary text
+- **Ink muted** (`oklch(0.45 0.03 250)`): Secondary text
+- **Signal Teal** (`oklch(0.52 0.12 180)`): Darker L for AA contrast on light surfaces
+
+Implementation: [`extension/src/sidepanel/theme.css`](extension/src/sidepanel/theme.css) via `[data-theme="light"]` and `[data-theme="dark"]`.
+
+## Theme toggle
+
+- Header sun/moon control in the extension side panel
+- Persists to `chrome.storage.local` key `veriTheme` (`light` | `dark`)
+- Mirrors to `localStorage.veriTheme` for anti-flash on panel open
+- Default when unset: `prefers-color-scheme`
+- Hook: [`extension/src/hooks/use-theme.ts`](extension/src/hooks/use-theme.ts)
 
 ## Typography
 
-Inter across display, title, and body. Product onboarding uses a tighter scale (1.125 ratio). Marketing hero uses `clamp()` for the headline only. Body prose capped at ~70ch where applicable.
+Inter across display, title, and body. Extension side panel uses a tighter scale. Body prose capped at ~70ch where applicable.
 
 ## Elevation
 
@@ -101,6 +121,6 @@ Buttons: rounded-lg, primary filled teal, outline for secondary actions. Inputs:
 
 ## Do's and Don'ts
 
-**Do:** Use semantic CSS variables (`--primary`, `--verdict-real`). Explain onboarding steps in plain language. Keep extension banner contextual.
+**Do:** Use teal accent `#07c7aa` for primary actions. Explain account steps in plain language.
 
-**Don't:** Use `#000` / `#fff`, gradient text, side-stripe borders, or backdrop-blur as default decoration. Don't show raw `onboarding_status` enums to users.
+**Don't:** Use `#000` / `#fff`, gradient text, side-stripe verdict bars (use dot + badge), or backdrop-blur as default decoration. Don't show raw `onboarding_status` enums to users.

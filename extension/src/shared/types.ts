@@ -112,6 +112,24 @@ export interface SupabaseSessionMessage {
   session: SupabaseSessionPayload;
 }
 
+export interface SignOutMessage {
+  type: 'SIGN_OUT';
+}
+
+export interface OpenAccountSetupMessage {
+  type: 'OPEN_ACCOUNT_SETUP';
+  code?: CheckStartGateCode;
+}
+
+export interface FocusAccountTabMessage {
+  type: 'FOCUS_ACCOUNT_TAB';
+}
+
+export interface CheckHistoryUpdatedMessage {
+  type: 'CHECK_HISTORY_UPDATED';
+  final?: boolean;
+}
+
 export interface CheckStartPayload {
   video_uuid: string;
   url: string;
@@ -185,6 +203,10 @@ export type RuntimeMessage =
   | CheckFirstLookupMessage
   | CheckStartMessage
   | SupabaseSessionMessage
+  | SignOutMessage
+  | OpenAccountSetupMessage
+  | FocusAccountTabMessage
+  | CheckHistoryUpdatedMessage
   | AudioAnalysisRequestMessage
   | AudioAnalysisResultMessage;
 
@@ -221,4 +243,20 @@ export interface ProcessingBatchSpan {
   batch_index: number;
   start_seconds: number;
   end_seconds: number;
+}
+
+export interface ScanHistoryEntry {
+  id: string;
+  videoId: string;
+  platform: Platform;
+  platformName: string;
+  title: string | null;
+  channelName: string | null;
+  url: string;
+  pageUrl: string;
+  trustLevel: TrustLevel;
+  verdict: string;
+  confidence: number | null;
+  durationSeconds: number;
+  scannedAt: string;
 }

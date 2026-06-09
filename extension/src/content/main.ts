@@ -70,8 +70,6 @@ const VERIFICATION_TTL_MS = 10 * 60 * 1000;
 const MAX_VERIFICATION_IDENTITIES = 50;
 const FRAME_BATCH_SIZE = 20;
 const USE_BACKEND_ORCHESTRATOR = (import.meta.env.VITE_BACKEND_BASE ?? '').trim().length > 0;
-const ONBOARDING_URL =
-  import.meta.env.VITE_ONBOARDING_URL ?? 'http://localhost:3000/onboarding';
 const FRAME_CAPTURE_FPS = 4;
 const FRAME_CAPTURE_INTERVAL_MS = 1000 / FRAME_CAPTURE_FPS;
 const FRAME_CAPTURE_WIDTH = 270;
@@ -774,14 +772,28 @@ type CheckFirstLookupResponse = {
 
 type CheckStartOutcome = 'gated' | 'skipped' | CheckFirstLookupResponse | null;
 
-function openOnboardingUrl(): void {
-  try {
-    const url = new URL(ONBOARDING_URL);
-    url.searchParams.set('source', 'extension');
-    window.open(url.toString(), '_blank', 'noopener,noreferrer');
-  } catch (err) {
-    console.warn('[VERI-Real] Failed to open onboarding URL:', err);
+function gatePillMessage(code: string, backendMessage?: string): string {
+  if (
+    backendMessage &&
+    code !== 'unauthorized' &&
+    code !== 'card_required'
+  ) {
+    return backendMessage;
   }
+  if (code === 'unauthorized') {
+    return 'Sign in in the VERI-Real side panel';
+  }
+  if (code === 'card_required') {
+    return 'Add payment method in the side panel';
+  }
+  return backendMessage ?? 'Complete setup in the VERI-Real side panel';
+}
+
+function requestAccountSetup(code: string): void {
+  if (!hasChromeRuntimeApi()) {
+    return;
+  }
+  void chrome.runtime.sendMessage({ type: 'OPEN_ACCOUNT_SETUP', code });
 }
 
 function isGateErrorResponse(
@@ -829,8 +841,8 @@ async function requestCheckStart(
     })) as CheckStartServiceResponse & CheckFirstLookupResponse;
 
     if (isGateErrorResponse(response)) {
-      openOnboardingUrl();
-      pushAnalysisPillFact('Complete setup in the browser tab to continue checking.');
+      requestAccountSetup(response.code);
+      pushAnalysisPillFact(gatePillMessage(response.code, response.message));
       return 'gated';
     }
 
@@ -990,7 +1002,7 @@ async function maybeVerifyMedia(media: MediaElement, force = false): Promise<voi
             result: {
               trustLevel: 'gray',
               label: 'Setup required',
-              reason: 'Sign in and complete onboarding to check videos.',
+              reason: 'Complete setup in the VERI-Real side panel.',
               source: 'account-gate'
             },
             startedAt: Date.now(),
@@ -1367,7 +1379,7 @@ async function authorizeShortsFrameSending(
         result: {
           trustLevel: 'gray',
           label: 'Setup required',
-          reason: 'Sign in and complete onboarding to check videos.',
+          reason: 'Complete setup in the VERI-Real side panel.',
           source: 'account-gate'
         },
         startedAt: Date.now(),
@@ -1440,7 +1452,7 @@ async function authorizeRegularVideoFrameSending(
         result: {
           trustLevel: 'gray',
           label: 'Setup required',
-          reason: 'Sign in and complete onboarding to check videos.',
+          reason: 'Complete setup in the VERI-Real side panel.',
           source: 'account-gate'
         },
         startedAt: Date.now(),

@@ -6,14 +6,13 @@ product
 
 ## Users
 
-- **Extension installers:** YouTube viewers who installed the Chrome extension and need a short account setup before their first in-player check.
-- **Homepage scanners:** Skeptical viewers who paste a link on the marketing site to try analysis without installing anything yet.
+- **Extension installers:** YouTube viewers who install the Chrome extension and complete account setup in the side panel before their first in-player check.
 
-Both use the product at a desk under normal indoor light. They are not security engineers; they want a fast, understandable verdict or a clear path to activation.
+Users interact with the product at a desk under normal indoor light. They are not security engineers; they want a fast, understandable verdict or a clear path to activation.
 
 ## Product Purpose
 
-DeepCheck AI helps people decide whether to trust a YouTube video before they share or act on it. The homepage demonstrates value with a link scan; onboarding unlocks the extension workflow with auth, optional phone verification, and a trial subscription. Success is the user's first confident extension check after onboarding completes.
+VERI-Real helps people decide whether to trust a video before they share or act on it. The extension side panel handles sign-in, trial billing, and subscription management. Success is the user's first confident extension check after account setup completes.
 
 ## Brand Personality
 
@@ -33,7 +32,7 @@ DeepCheck AI helps people decide whether to trust a YouTube video before they sh
 2. **Show the verdict:** Use plain language for outcomes (Real, Deepfake, Not Sure) and next steps.
 3. **Earned familiarity:** Product surfaces follow expected patterns (forms, steppers, primary actions).
 4. **Honest uncertainty:** When the system cannot decide, say so clearly without false confidence.
-5. **One visual system:** Landing and onboarding share tokens; marketing can be slightly more atmospheric, onboarding stays task-focused.
+5. **One visual system:** Extension side panel uses shared tokens; task-focused, no decorative motion.
 
 ## Accessibility & Inclusion
 

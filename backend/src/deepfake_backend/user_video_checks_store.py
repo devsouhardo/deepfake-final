@@ -91,6 +91,27 @@ class UserVideoChecksStore:
             )
             return _row_to_dict(row) if row else None
 
+    async def find_latest_session(
+        self,
+        user_id: str,
+        video_uuid: str,
+    ) -> dict[str, Any] | None:
+        """Latest non-failed session for user+video (used after job sync)."""
+        async with self._pool.acquire() as conn:
+            row = await conn.fetchrow(
+                f"""
+                SELECT {SESSION_COLUMNS}
+                FROM public.user_video_checks
+                WHERE user_id = $1 AND video_uuid = $2
+                  AND session_status != 'failed'
+                ORDER BY started_at DESC
+                LIMIT 1
+                """,
+                user_id,
+                video_uuid,
+            )
+            return _row_to_dict(row) if row else None
+
     async def mark_processing(self, session_id: int) -> None:
         async with self._pool.acquire() as conn:
             await conn.execute(
@@ -144,7 +165,11 @@ class UserVideoChecksStore:
             await conn.execute(
                 """
                 UPDATE public.user_video_checks SET
-                    result_shown = COALESCE($2, result_shown),
+                    result_shown = CASE
+                        WHEN $2 IN ('Deepfake', 'Real', 'Not Sure') THEN $2
+                        WHEN $2 IS NOT NULL THEN $2
+                        ELSE result_shown
+                    END,
                     checked_to_second = COALESCE($3, checked_to_second),
                     session_status = $4,
                     ended_at = $5
@@ -156,3 +181,71 @@ class UserVideoChecksStore:
                 session_status,
                 now,
             )
+
+    async def count_for_user(self, user_id: str) -> int:
+        async with self._pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """
+                SELECT COUNT(*) AS total
+                FROM public.user_video_checks
+                WHERE user_id = $1
+                """,
+                user_id,
+            )
+            return int(row["total"]) if row else 0
+
+    async def list_recent_for_user(
+        self,
+        user_id: str,
+        *,
+        limit: int = 50,
+        offset: int = 0,
+        max_limit: int = 100,
+    ) -> list[dict[str, Any]]:
+        capped = max(1, min(limit, max_limit))
+        skipped = max(0, offset)
+        async with self._pool.acquire() as conn:
+            rows = await conn.fetch(
+                f"""
+                SELECT
+                    uvc.id,
+                    uvc.video_uuid,
+                    uvc.result_shown,
+                    uvc.session_status,
+                    uvc.started_at,
+                    uvc.ended_at,
+                    uvc.checked_from_second,
+                    uvc.checked_to_second,
+                    cf.url,
+                    cf.platform_name,
+                    cf.channel_id,
+                    cf.confidence_score,
+                    cf.final_status,
+                    cf.thumbnail_object_key
+                FROM public.user_video_checks uvc
+                LEFT JOIN public.check_first cf ON cf.video_uuid = uvc.video_uuid
+                WHERE uvc.user_id = $1
+                ORDER BY COALESCE(uvc.ended_at, uvc.started_at) DESC
+                LIMIT $2 OFFSET $3
+                """,
+                user_id,
+                capped,
+                skipped,
+            )
+            out: list[dict[str, Any]] = []
+            for row in rows:
+                item = _row_to_dict(row)
+                score = item.get("confidence_score")
+                if score is not None:
+                    item["confidence_score"] = float(score)
+                out.append(item)
+            return out
+
+    async def list_all_for_user(
+        self,
+        user_id: str,
+        *,
+        max_rows: int = 500,
+    ) -> list[dict[str, Any]]:
+        capped = max(1, min(max_rows, 500))
+        return await self.list_recent_for_user(user_id, limit=capped, offset=0, max_limit=500)
