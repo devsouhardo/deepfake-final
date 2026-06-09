@@ -151,29 +151,24 @@ class CheckFirstStore:
         increment_search: bool = False,
     ) -> dict[str, Any] | None:
         async with self._pool.acquire() as conn:
-            row = await conn.fetchrow(
-                f"SELECT {SELECT_COLUMNS} FROM public.check_first WHERE video_uuid = $1",
-                video_uuid,
-            )
-            if not row:
-                return None
             if increment_search:
                 now = datetime.now(tz=UTC)
-                await conn.execute(
-                    """
+                row = await conn.fetchrow(
+                    f"""
                     UPDATE public.check_first
                     SET search_count = search_count + 1, last_searched_at = $2
                     WHERE video_uuid = $1
+                    RETURNING {SELECT_COLUMNS}
                     """,
                     video_uuid,
                     now,
                 )
-                updated = await conn.fetchrow(
+            else:
+                row = await conn.fetchrow(
                     f"SELECT {SELECT_COLUMNS} FROM public.check_first WHERE video_uuid = $1",
                     video_uuid,
                 )
-                return _row_to_dict(updated) if updated else _row_to_dict(row)
-            return _row_to_dict(row)
+            return _row_to_dict(row) if row else None
 
     async def get_by_url(
         self,
@@ -183,30 +178,30 @@ class CheckFirstStore:
     ) -> dict[str, Any] | None:
         normalized = normalize_url(url)
         async with self._pool.acquire() as conn:
-            row = await conn.fetchrow(
-                f"SELECT {SELECT_COLUMNS} FROM public.check_first WHERE url = $1 OR url = $2",
-                url.strip(),
-                normalized,
-            )
-            if not row:
-                return None
             if increment_search:
                 now = datetime.now(tz=UTC)
-                await conn.execute(
-                    """
+                row = await conn.fetchrow(
+                    f"""
                     UPDATE public.check_first
-                    SET search_count = search_count + 1, last_searched_at = $2
-                    WHERE id = $1
+                    SET search_count = search_count + 1, last_searched_at = $3
+                    WHERE id = (
+                        SELECT id FROM public.check_first
+                        WHERE url = $1 OR url = $2
+                        LIMIT 1
+                    )
+                    RETURNING {SELECT_COLUMNS}
                     """,
-                    row["id"],
+                    url.strip(),
+                    normalized,
                     now,
                 )
-                updated = await conn.fetchrow(
-                    f"SELECT {SELECT_COLUMNS} FROM public.check_first WHERE id = $1",
-                    row["id"],
+            else:
+                row = await conn.fetchrow(
+                    f"SELECT {SELECT_COLUMNS} FROM public.check_first WHERE url = $1 OR url = $2",
+                    url.strip(),
+                    normalized,
                 )
-                return _row_to_dict(updated) if updated else _row_to_dict(row)
-            return _row_to_dict(row)
+            return _row_to_dict(row) if row else None
 
     async def upsert_from_batch(
         self,
@@ -226,108 +221,110 @@ class CheckFirstStore:
         video_length = float(meta.get("video_total_seconds") or 0)
 
         async with self._pool.acquire() as conn:
-            existing = await conn.fetchrow(
-                f"SELECT {SELECT_COLUMNS} FROM public.check_first WHERE video_uuid = $1",
-                video_uuid,
-            )
-            now = datetime.now(tz=UTC)
-            if existing:
-                row_dict = _row_to_dict(existing)
-            else:
-                row_dict = _default_row(
-                    video_uuid=video_uuid,
-                    url=url,
-                    platform_name=platform_name,
-                    channel_id=channel_id,
-                    video_length_seconds=video_length or None,
-                )
-
-            if platform_name and not row_dict.get("platform_name"):
-                row_dict["platform_name"] = platform_name
-            if channel_id and not row_dict.get("channel_id"):
-                row_dict["channel_id"] = channel_id
-
-            updated = apply_batch_result(
-                row_dict,
-                manifest=manifest,
-                agent_response=agent_response,
-                failed=failed,
-                error_message=error_message,
-            )
-
-            checked_json = json.dumps(updated.get("checked_ranges") or [])
-            evidence_json = (
-                json.dumps(updated["deepfake_evidence_range"])
-                if updated.get("deepfake_evidence_range") is not None
-                else None
-            )
-
-            if existing:
-                await conn.execute(
-                    """
-                    UPDATE public.check_first SET
-                        url = COALESCE($2, url),
-                        channel_id = COALESCE($3, channel_id),
-                        platform_name = COALESCE($4, platform_name),
-                        video_length_seconds = COALESCE($5, video_length_seconds),
-                        final_status = $6,
-                        coverage_status = $7,
-                        analysis_status = $8,
-                        checked_ranges = $9::jsonb,
-                        deepfake_found_at_second = $10,
-                        deepfake_evidence_range = $11::jsonb,
-                        confidence_score = $12,
-                        last_checked_at = $13,
-                        error_message = $14
-                    WHERE video_uuid = $1
-                    """,
+            async with conn.transaction():
+                existing = await conn.fetchrow(
+                    f"SELECT {SELECT_COLUMNS} FROM public.check_first WHERE video_uuid = $1 FOR UPDATE",
                     video_uuid,
-                    updated.get("url"),
-                    updated.get("channel_id"),
-                    updated.get("platform_name"),
-                    updated.get("video_length_seconds"),
-                    updated.get("final_status"),
-                    updated.get("coverage_status"),
-                    updated.get("analysis_status"),
-                    checked_json,
-                    updated.get("deepfake_found_at_second"),
-                    evidence_json,
-                    updated.get("confidence_score"),
-                    now,
-                    updated.get("error_message"),
                 )
-            else:
-                await conn.execute(
-                    """
-                    INSERT INTO public.check_first (
-                        video_uuid, url, channel_id, platform_name, video_length_seconds,
-                        final_status, coverage_status, analysis_status, checked_ranges,
-                        deepfake_found_at_second, deepfake_evidence_range, confidence_score,
-                        first_checked_at, last_checked_at
-                    ) VALUES (
-                        $1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11::jsonb, $12, $13, $13
+                now = datetime.now(tz=UTC)
+                if existing:
+                    row_dict = _row_to_dict(existing)
+                else:
+                    row_dict = _default_row(
+                        video_uuid=video_uuid,
+                        url=url,
+                        platform_name=platform_name,
+                        channel_id=channel_id,
+                        video_length_seconds=video_length or None,
                     )
-                    """,
-                    video_uuid,
-                    updated.get("url"),
-                    updated.get("channel_id"),
-                    updated.get("platform_name"),
-                    updated.get("video_length_seconds"),
-                    updated.get("final_status"),
-                    updated.get("coverage_status"),
-                    updated.get("analysis_status"),
-                    checked_json,
-                    updated.get("deepfake_found_at_second"),
-                    evidence_json,
-                    updated.get("confidence_score"),
-                    now,
+
+                if platform_name and not row_dict.get("platform_name"):
+                    row_dict["platform_name"] = platform_name
+                if channel_id and not row_dict.get("channel_id"):
+                    row_dict["channel_id"] = channel_id
+
+                updated = apply_batch_result(
+                    row_dict,
+                    manifest=manifest,
+                    agent_response=agent_response,
+                    failed=failed,
+                    error_message=error_message,
                 )
 
-            saved = await conn.fetchrow(
-                f"SELECT {SELECT_COLUMNS} FROM public.check_first WHERE video_uuid = $1",
-                video_uuid,
-            )
-            return _row_to_dict(saved) if saved else None
+                checked_json = json.dumps(updated.get("checked_ranges") or [])
+                evidence_json = (
+                    json.dumps(updated["deepfake_evidence_range"])
+                    if updated.get("deepfake_evidence_range") is not None
+                    else None
+                )
+
+                if existing:
+                    await conn.execute(
+                        """
+                        UPDATE public.check_first SET
+                            url = COALESCE($2, url),
+                            channel_id = COALESCE($3, channel_id),
+                            platform_name = COALESCE($4, platform_name),
+                            video_length_seconds = COALESCE($5, video_length_seconds),
+                            final_status = $6,
+                            coverage_status = $7,
+                            analysis_status = $8,
+                            checked_ranges = $9::jsonb,
+                            deepfake_found_at_second = $10,
+                            deepfake_evidence_range = $11::jsonb,
+                            confidence_score = $12,
+                            last_checked_at = $13,
+                            error_message = $14
+                        WHERE video_uuid = $1
+                        """,
+                        video_uuid,
+                        updated.get("url"),
+                        updated.get("channel_id"),
+                        updated.get("platform_name"),
+                        updated.get("video_length_seconds"),
+                        updated.get("final_status"),
+                        updated.get("coverage_status"),
+                        updated.get("analysis_status"),
+                        checked_json,
+                        updated.get("deepfake_found_at_second"),
+                        evidence_json,
+                        updated.get("confidence_score"),
+                        now,
+                        updated.get("error_message"),
+                    )
+                else:
+                    await conn.execute(
+                        """
+                        INSERT INTO public.check_first (
+                            video_uuid, url, channel_id, platform_name, video_length_seconds,
+                            final_status, coverage_status, analysis_status, checked_ranges,
+                            deepfake_found_at_second, deepfake_evidence_range, confidence_score,
+                            first_checked_at, last_checked_at
+                        ) VALUES (
+                            $1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10, $11::jsonb, $12, $13, $13
+                        )
+                        ON CONFLICT (video_uuid) DO NOTHING
+                        """,
+                        video_uuid,
+                        updated.get("url"),
+                        updated.get("channel_id"),
+                        updated.get("platform_name"),
+                        updated.get("video_length_seconds"),
+                        updated.get("final_status"),
+                        updated.get("coverage_status"),
+                        updated.get("analysis_status"),
+                        checked_json,
+                        updated.get("deepfake_found_at_second"),
+                        evidence_json,
+                        updated.get("confidence_score"),
+                        now,
+                    )
+
+                saved = await conn.fetchrow(
+                    f"SELECT {SELECT_COLUMNS} FROM public.check_first WHERE video_uuid = $1",
+                    video_uuid,
+                )
+                return _row_to_dict(saved) if saved else None
 
     async def prepare_for_check_start(
         self,
