@@ -49,7 +49,7 @@ async def sync_user_tables_after_job(
             uid = None
 
     video_uuid = video_uuid_from_job(video_id=data.get("video_id", ""), uid=uid)
-    session = await sessions.find_active_session(user_id, video_uuid)
+    session = await sessions.find_latest_session(user_id, video_uuid)
     if session is None:
         return
 
@@ -58,6 +58,7 @@ async def sync_user_tables_after_job(
 
     if failed:
         await sessions.complete_session(session_id, result_shown=None, checked_to_second=None, session_status="failed")
+        await job_store.invalidate_user_check_history_cache(user_id)
         return
 
     if check_first_row:
@@ -81,5 +82,6 @@ async def sync_user_tables_after_job(
             checked_to_second=checked_to,
             session_status=status,
         )
+        await job_store.invalidate_user_check_history_cache(user_id)
         if status == "completed" and result:
             await accounts.record_result_counters(user_id, result_shown=result)

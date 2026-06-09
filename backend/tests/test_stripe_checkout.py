@@ -109,7 +109,7 @@ def portal_client() -> TestClient:
         supabase_jwt_secret=secret,
         stripe_secret_key="sk_test_fake",
         stripe_price_id="price_test123",
-        stripe_portal_return_url="http://localhost:3000/account?updated=1",
+        stripe_portal_return_url="http://127.0.0.1:8003/billing/return/portal",
         user_db_enabled=True,
         check_first_enabled=False,
         database_url="",
@@ -144,7 +144,7 @@ def test_portal_session_returns_stripe_url(portal_client: TestClient) -> None:
     assert response.json()["url"] == "https://billing.stripe.com/session/test_portal"
     create_portal.assert_called_once_with(
         customer="cus_portal123",
-        return_url="http://localhost:3000/account?updated=1",
+        return_url="http://127.0.0.1:8003/billing/return/portal",
     )
 
 

@@ -10,6 +10,7 @@ from typing import Any
 
 import httpx
 from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Path, Query, Request, UploadFile, status
+from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -29,12 +30,20 @@ from .contracts import (
     CheckStartResponse,
     FramesUploadBody,
     JobStatusResponse,
+    UserCheckHistoryItem,
+    UserCheckHistoryResponse,
     VideoResultsResponse,
 )
 from .db import close_pool, init_pool
 from .redis_store import JobStore, run_worker_loop
 from .response_mappers import row_to_check_first_response
-from .storage import decode_image_base64, upload_frame_bytes
+from .storage import (
+    DecodedFrameUpload,
+    decode_image_base64,
+    thumbnail_public_url,
+    upload_frames_parallel,
+    upload_thumbnail_bytes,
+)
 from .user_accounts_store import UserAccountsStore
 from .user_video_checks_store import UserVideoChecksStore
 
@@ -108,6 +117,54 @@ def account_to_response(account: dict[str, Any], settings: Settings) -> AccountR
         daily_limit=settings.daily_limit_for_access(access),
         usage_date=account.get("usage_date"),
     )
+
+
+def history_row_to_item(row: dict[str, Any], *, settings: Settings) -> UserCheckHistoryItem:
+    data = dict(row)
+    object_key = data.pop("thumbnail_object_key", None)
+    thumbnail_url: str | None = None
+    if object_key and settings.supabase_url.strip():
+        thumbnail_url = thumbnail_public_url(str(object_key), settings=settings)
+    return UserCheckHistoryItem(**data, thumbnail_url=thumbnail_url)
+
+
+async def maybe_save_scan_thumbnail(
+    *,
+    body: FramesUploadBody,
+    video_id: str,
+    cf_store: CheckFirstStore,
+    job_store: JobStore,
+    auth_user_id: str,
+    settings: Settings,
+    first_frame_bytes: bytes,
+    first_frame_mime: str,
+) -> None:
+    # Extension uses 1-based batch_index; first scan batch always starts at global frame 1.
+    if body.batch_start_frame != 1 or not body.frames:
+        return
+    if not settings.supabase_s3_thumbnails_bucket.strip():
+        logger.warning("SUPABASE_S3_THUMBNAILS_BUCKET not configured; skipping thumbnail upload")
+        return
+    if not settings.supabase_url.strip():
+        return
+    video_uuid = video_uuid_from_job(video_id=video_id, uid=body.uid)
+    try:
+        existing = await cf_store.get_thumbnail_object_key(video_uuid)
+        if existing:
+            return
+        key = await asyncio.to_thread(
+            upload_thumbnail_bytes,
+            video_uuid=video_uuid,
+            body=first_frame_bytes,
+            content_type=first_frame_mime,
+            settings=settings,
+        )
+        updated = await cf_store.set_thumbnail_if_absent(video_uuid, key)
+        if updated:
+            await job_store.invalidate_user_check_history_cache(auth_user_id)
+            logger.info("Stored scan thumbnail for %s at %s", video_uuid, key)
+    except Exception:
+        logger.exception("Failed to store scan thumbnail for %s", video_uuid)
 
 
 def build_check_start_response(
@@ -214,6 +271,68 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def healthz() -> dict[str, str]:
         return {"status": "ok"}
 
+    def _billing_return_html(title: str, message: str) -> str:
+        return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>{title}</title>
+  <style>
+    body {{
+      font-family: system-ui, sans-serif;
+      background: #0d1520;
+      color: #e2e8f0;
+      display: grid;
+      place-items: center;
+      min-height: 100vh;
+      margin: 0;
+      padding: 24px;
+    }}
+    main {{
+      max-width: 420px;
+      text-align: center;
+      line-height: 1.5;
+    }}
+    h1 {{ color: #07c7aa; font-size: 1.25rem; }}
+    p {{ color: #94a3b8; }}
+  </style>
+</head>
+<body>
+  <main>
+    <h1>{title}</h1>
+    <p>{message}</p>
+  </main>
+</body>
+</html>"""
+
+    @app.get("/billing/return/success", response_class=HTMLResponse)
+    async def billing_return_success() -> HTMLResponse:
+        return HTMLResponse(
+            _billing_return_html(
+                "Payment received",
+                "Close this tab and return to the VERI-Real extension.",
+            )
+        )
+
+    @app.get("/billing/return/cancel", response_class=HTMLResponse)
+    async def billing_return_cancel() -> HTMLResponse:
+        return HTMLResponse(
+            _billing_return_html(
+                "Checkout canceled",
+                "Return to the VERI-Real extension to try again.",
+            )
+        )
+
+    @app.get("/billing/return/portal", response_class=HTMLResponse)
+    async def billing_return_portal() -> HTMLResponse:
+        return HTMLResponse(
+            _billing_return_html(
+                "Billing updated",
+                "Close this tab and return to the VERI-Real extension.",
+            )
+        )
+
     @app.get("/v1/me/account")
     async def get_my_account(
         user: AuthUser = Depends(get_current_user),
@@ -228,6 +347,64 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         account = await resolve_account_for_user(user, accounts, settings)
         return account_to_response(account, settings)
 
+    @app.get("/v1/me/checks", response_model=UserCheckHistoryResponse)
+    async def get_my_checks(
+        user: AuthUser = Depends(get_current_user),
+        limit: int = Query(default=10, ge=1, le=100),
+        offset: int = Query(default=0, ge=0),
+        all: bool = Query(default=False, alias="all"),
+        refresh: bool = Query(default=False),
+        sessions: UserVideoChecksStore | None = Depends(get_user_video_checks_store),
+        job_store: JobStore = Depends(get_job_store),
+        settings: Settings = Depends(get_settings),
+    ) -> UserCheckHistoryResponse:
+        if sessions is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="user database is not enabled",
+            )
+
+        if all:
+            if refresh:
+                await job_store.invalidate_user_check_history_cache(user.user_id)
+            cached = await job_store.get_user_check_history_cache(user.user_id)
+            if cached is not None:
+                checks = [history_row_to_item(row, settings=settings) for row in cached]
+                total = len(checks)
+                return UserCheckHistoryResponse(
+                    checks=checks,
+                    total=total,
+                    limit=total,
+                    offset=0,
+                )
+            rows = await sessions.list_all_for_user(
+                user.user_id,
+                max_rows=settings.history_cache_max_rows,
+            )
+            await job_store.set_user_check_history_cache(user.user_id, rows)
+            checks = [history_row_to_item(row, settings=settings) for row in rows]
+            total = len(checks)
+            return UserCheckHistoryResponse(
+                checks=checks,
+                total=total,
+                limit=total,
+                offset=0,
+            )
+
+        total = await sessions.count_for_user(user.user_id)
+        rows = await sessions.list_recent_for_user(
+            user.user_id,
+            limit=limit,
+            offset=offset,
+        )
+        checks = [history_row_to_item(row, settings=settings) for row in rows]
+        return UserCheckHistoryResponse(
+            checks=checks,
+            total=total,
+            limit=limit,
+            offset=offset,
+        )
+
     @app.post("/v1/check/start", response_model=CheckStartResponse)
     async def check_start(
         body: CheckStartRequest,
@@ -236,6 +413,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         accounts: UserAccountsStore | None = Depends(get_user_accounts_store),
         sessions: UserVideoChecksStore | None = Depends(get_user_video_checks_store),
         cf_store: CheckFirstStore | None = Depends(get_check_first_store),
+        job_store: JobStore = Depends(get_job_store),
     ) -> CheckStartResponse:
         if accounts is None or sessions is None:
             raise HTTPException(
@@ -263,6 +441,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             video_uuid=body.video_uuid,
             checked_from_second=body.current_timestamp_seconds,
         )
+        await job_store.invalidate_user_check_history_cache(user.user_id)
         session_id = int(session["id"]) if session.get("id") is not None else None
         return build_check_start_response(row, session_id=session_id)
 
@@ -333,7 +512,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if auth_user is not None:
             await sync_phone_if_needed(auth_user, accounts)
         auth_user_id = await resolve_user_id(body.user_id, auth_user, settings=settings)
-        frames_out: list[dict[str, Any]] = []
+        decoded_frames: list[DecodedFrameUpload] = []
+        first_frame_bytes: bytes | None = None
+        first_frame_mime: str | None = None
         for frame in body.frames:
             if not frame.image_base64:
                 raise HTTPException(
@@ -341,24 +522,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     detail=f"Frame {frame.sequence_id} missing image_base64",
                 )
             raw = decode_image_base64(frame.image_base64)
-            key = await asyncio.to_thread(
-                upload_frame_bytes,
-                user_id=auth_user_id,
-                video_id=video_id,
-                scan_id=body.scan_id,
-                sequence_id=frame.sequence_id,
-                body=raw,
-                content_type=frame.mime_type,
-                settings=settings,
+            if first_frame_bytes is None:
+                first_frame_bytes = raw
+                first_frame_mime = frame.mime_type
+            decoded_frames.append(
+                DecodedFrameUpload(
+                    sequence_id=frame.sequence_id,
+                    timestamp_seconds=frame.timestamp_seconds,
+                    mime_type=frame.mime_type,
+                    body=raw,
+                )
             )
-            frames_out.append(
-                {
-                    "sequence_id": frame.sequence_id,
-                    "timestamp_seconds": frame.timestamp_seconds,
-                    "mime_type": frame.mime_type,
-                    "object_key": key,
-                }
-            )
+        frames_out = await upload_frames_parallel(
+            decoded_frames,
+            user_id=auth_user_id,
+            video_id=video_id,
+            scan_id=body.scan_id,
+            settings=settings,
+        )
 
         channel_id = body.channel_id or body.channel_name
         manifest = {
@@ -406,6 +587,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 channel_id=channel_id,
                 video_length_seconds=float(body.video_total_seconds),
             )
+            if first_frame_bytes is not None and first_frame_mime is not None:
+                await maybe_save_scan_thumbnail(
+                    body=body,
+                    video_id=video_id,
+                    cf_store=cf_store,
+                    job_store=job_store,
+                    auth_user_id=auth_user_id,
+                    settings=settings,
+                    first_frame_bytes=first_frame_bytes,
+                    first_frame_mime=first_frame_mime,
+                )
 
         return {
             "ok": True,

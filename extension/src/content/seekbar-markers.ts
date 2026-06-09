@@ -1,4 +1,10 @@
 import type { FrameMarker, FrameMarkerKind } from '../shared/types';
+import { getActiveAdapter } from './platforms';
+
+function seekbarSupported(): boolean {
+  const key = getActiveAdapter()?.key;
+  return key === 'youtube' || key === 'twitter' || key === 'tiktok';
+}
 
 const OVERLAY_ID = 'veri-real-seekbar-overlay';
 const STYLE_ID = 'veri-real-seekbar-style';
@@ -18,6 +24,11 @@ const processingBatchesByVideoId = new Map<
 
 let lastOverlayVideoId: string | null = null;
 let lastOverlayExtensionEnabled = false;
+let seekbarHintElement: HTMLVideoElement | null = null;
+
+export function setSeekbarHintElement(el: HTMLVideoElement | null): void {
+  seekbarHintElement = el;
+}
 
 type SeekbarSegment = {
   kind: FrameMarkerKind;
@@ -105,12 +116,27 @@ function injectSeekbarStyles(): void {
       width: 100%;
       height: 100%;
       pointer-events: none;
-      transform: scaleY(0.92) translateY(-18%) translateY(1.5px);
+      transform: none;
       z-index: 2147483640;
       isolation: isolate;
       transition: transform 0.1s cubic-bezier(0, 0, 0.2, 1);
       list-style: none;
       box-sizing: border-box;
+    }
+
+    #veri-real-seekbar-overlay[data-layout="tiktok-feed"] {
+      top: auto;
+      bottom: 0;
+      height: 14px;
+    }
+
+    .ytp-progress-bar #veri-real-seekbar-overlay,
+    .ytp-progress-list #veri-real-seekbar-overlay,
+    .ytChapteredProgressBarHost #veri-real-seekbar-overlay,
+    .ytProgressBarLineHost #veri-real-seekbar-overlay,
+    .YtChapteredProgressBarHost #veri-real-seekbar-overlay,
+    .YtProgressBarLineHost #veri-real-seekbar-overlay {
+      transform: scaleY(0.92) translateY(-18%) translateY(1.5px);
     }
 
     .YtPlayerProgressBarProgressBar #veri-real-seekbar-overlay {
@@ -148,6 +174,15 @@ function injectSeekbarStyles(): void {
       pointer-events: none;
       box-sizing: border-box;
       border: 1px solid rgba(255, 255, 255, 0.25);
+    }
+
+    #veri-real-seekbar-overlay[data-layout="tiktok-feed"] .veri-real-seekbar-segment {
+      top: auto;
+      bottom: 0;
+      height: 6px;
+      min-height: 6px;
+      border-radius: 0;
+      transform: none;
     }
 
     .veri-real-seekbar-segment--authentic {
@@ -238,7 +273,117 @@ function pickElement(selector: string, visibleOnly: boolean): HTMLElement | null
   return all[0] ?? null;
 }
 
+function normalizeTikTokSeekbarElement(el: HTMLElement): HTMLElement {
+  const feedContainer = el.closest(
+    '[data-e2e="feed-video"], [data-e2e="browse-video"], [data-e2e="video-detail"], [data-e2e="recipe-container"], article'
+  ) as HTMLElement | null;
+  if (feedContainer && isElementVisible(feedContainer)) {
+    const feedRect = feedContainer.getBoundingClientRect();
+    const barRect = el.getBoundingClientRect();
+    if (feedRect.height >= 120 && feedRect.bottom - barRect.bottom <= 24) {
+      return feedContainer;
+    }
+  }
+
+  const sliderAncestor = el.closest('[role="slider"]') as HTMLElement | null;
+  if (sliderAncestor && isElementVisible(sliderAncestor)) {
+    return sliderAncestor;
+  }
+
+  if (el.matches('[data-e2e="progress-bar"], [class*="DivProgressBar"]')) {
+    const baseRect = el.getBoundingClientRect();
+    let candidate: HTMLElement | null = el.parentElement;
+    for (let depth = 0; candidate && depth < 5; depth += 1, candidate = candidate.parentElement) {
+      if (!isElementVisible(candidate)) {
+        continue;
+      }
+      const rect = candidate.getBoundingClientRect();
+      if (rect.width >= baseRect.width + 12 && rect.height >= Math.max(baseRect.height, 4)) {
+        return candidate;
+      }
+    }
+  }
+
+  return el;
+}
+
+function isTikTokFeedOverlayParent(el: HTMLElement): boolean {
+  if (getActiveAdapter()?.key !== 'tiktok') {
+    return false;
+  }
+
+  if (
+    el.matches(
+      '[data-e2e="feed-video"], [data-e2e="browse-video"], [data-e2e="video-detail"], [data-e2e="recipe-container"], article'
+    )
+  ) {
+    return true;
+  }
+
+  const rect = el.getBoundingClientRect();
+  return rect.height >= 120;
+}
+
+function normalizeTwitterSeekbarElement(el: HTMLElement): HTMLElement {
+  // el is [role="slider"] (the moving thumb). Walk up to find the track container.
+  const thumbRect = el.getBoundingClientRect();
+  let candidate: HTMLElement | null = el.parentElement;
+  for (let depth = 0; candidate && depth < 6; depth++, candidate = candidate.parentElement as HTMLElement | null) {
+    if (candidate.matches('[data-testid="videoPlayer"]')) break;
+    const rect = candidate.getBoundingClientRect();
+    // Track is wide (>3x thumb width) and thin (height < 60px)
+    if (rect.width > thumbRect.width * 3 && rect.height > 0 && rect.height < 60) {
+      return candidate;
+    }
+  }
+  return el.parentElement as HTMLElement ?? el;
+}
+
+function normalizeSeekbarAttachElement(el: HTMLElement): HTMLElement {
+  const key = getActiveAdapter()?.key;
+  if (key === 'tiktok') {
+    return normalizeTikTokSeekbarElement(el);
+  }
+  if (key === 'twitter' && el.matches('[role="slider"]')) {
+    return normalizeTwitterSeekbarElement(el);
+  }
+  return el;
+}
+
 export function getSeekbarAttachElement(): HTMLElement | null {
+  const adapterKey = getActiveAdapter()?.key;
+
+  // For feed-based platforms with multiple simultaneous videos, constrain the search
+  // to the container of the hint video so we don't attach to the wrong player.
+  if (seekbarHintElement?.isConnected && (adapterKey === 'twitter' || adapterKey === 'tiktok')) {
+    const containerSelector =
+      adapterKey === 'twitter'
+        ? '[data-testid="videoPlayer"], article'
+        : '[data-e2e="feed-video"], [data-e2e="browse-video"], [data-e2e="video-detail"], [data-e2e="recipe-container"], article';
+    const playerContainer = seekbarHintElement.closest(containerSelector) as HTMLElement | null;
+    if (playerContainer) {
+      const feedSelectors =
+        adapterKey === 'twitter'
+          ? [
+              '[data-testid="videoProgressBar"]',
+              '[role="slider"]',
+              '[role="progressbar"]'
+            ]
+          : [
+              '[data-e2e="progress-bar"]',
+              '[class*="DivSeekBar"], [class*="DivProgressBar"]'
+            ];
+      for (const sel of feedSelectors) {
+        const el = playerContainer.querySelector(sel) as HTMLElement | null;
+        if (el) {
+          const normalized = normalizeSeekbarAttachElement(el);
+          console.debug('[VERI-Real seekbar] hint attach element found', sel, '→', normalized);
+          return normalized;
+        }
+      }
+    }
+  }
+
   const options: { selector: string; visibleOnly: boolean }[] = [
     {
       selector:
@@ -262,19 +407,35 @@ export function getSeekbarAttachElement(): HTMLElement | null {
       selector: '.ytp-progress-bar-container > .html5-progress-bar > .ytp-progress-list',
       visibleOnly: false
     },
-    { selector: '.yssi-slider > div.ytu-ss-timeline-container', visibleOnly: false }
+    { selector: '.yssi-slider > div.ytu-ss-timeline-container', visibleOnly: false },
+    // Twitter/X — controls may be hidden when not hovering; use visibleOnly: false
+    // Try the full progress bar track first; fall back to slider thumb (normalized to track)
+    { selector: '[data-testid="videoProgressBar"]', visibleOnly: false },
+    { selector: '[data-testid="videoPlayer"] [role="slider"]', visibleOnly: false },
+    { selector: '[data-testid="videoPlayer"] [role="progressbar"]', visibleOnly: false },
+    // TikTok
+    { selector: '[data-e2e="progress-bar"]', visibleOnly: true },
+    { selector: '[class*="DivSeekBar"], [class*="DivProgressBar"]', visibleOnly: true }
   ];
 
   for (const opt of options) {
     const el = pickElement(opt.selector, opt.visibleOnly);
     if (el) {
-      return el;
+      const normalized = normalizeSeekbarAttachElement(el);
+      console.debug('[VERI-Real seekbar] attach element found', opt.selector, '→', normalized);
+      return normalized;
     }
   }
+  console.debug('[VERI-Real seekbar] no attach element found; adapter=', getActiveAdapter()?.key);
   return null;
 }
 
 function getLargestVideoDurationSeconds(): number {
+  // Prefer the hint element (the specific video being analyzed) to avoid picking a
+  // different-aspect-ratio video's duration off a multi-video feed page.
+  if (seekbarHintElement?.isConnected && Number.isFinite(seekbarHintElement.duration) && seekbarHintElement.duration > 0) {
+    return seekbarHintElement.duration;
+  }
   const videos = document.querySelectorAll('video');
   let best: HTMLVideoElement | null = null;
   let bestArea = 0;
@@ -295,7 +456,7 @@ export function mergeSeekbarMarkers(
   newMarkers: FrameMarker[],
   durationHintSeconds: number
 ): void {
-  if (newMarkers.length === 0) {
+  if (!seekbarSupported() || newMarkers.length === 0) {
     return;
   }
 
@@ -332,6 +493,7 @@ export function addProcessingBatch(
   endSeconds: number,
   durationHintSeconds: number
 ): void {
+  if (!seekbarSupported()) return;
   injectSeekbarStyles();
   let byScan = processingBatchesByVideoId.get(videoId);
   if (!byScan) {
@@ -383,7 +545,7 @@ export function mergeSeekbarRanges(
   ranges: Array<{ kind: FrameMarkerKind; start_seconds: number; end_seconds: number }>,
   durationHintSeconds: number
 ): void {
-  if (ranges.length === 0) return;
+  if (!seekbarSupported() || ranges.length === 0) return;
   injectSeekbarStyles();
   const existing = rangesByVideoId.get(videoId) ?? [];
   rangesByVideoId.set(videoId, [...existing, ...ranges]);
@@ -409,26 +571,36 @@ export function updateSeekbarOverlay(
   currentVideoId: string | null,
   extensionEnabled: boolean
 ): void {
-  lastOverlayVideoId = currentVideoId;
+  // Only update lastOverlayVideoId when we have a real ID — null means "no URL context"
+  // (e.g. Twitter inline feed), not "no video". Preserving the cached ID lets markers
+  // persist through session end and video loops on platforms where the ID isn't in the URL.
+  if (currentVideoId !== null) {
+    lastOverlayVideoId = currentVideoId;
+  }
   lastOverlayExtensionEnabled = extensionEnabled;
 
-  if (!extensionEnabled) {
+  const effectiveVideoId = currentVideoId ?? lastOverlayVideoId;
+
+  if (!extensionEnabled || !seekbarSupported()) {
+    console.debug('[VERI-Real seekbar] skip: enabled=', extensionEnabled, 'supported=', seekbarSupported(), 'adapter=', getActiveAdapter()?.key);
     document.getElementById(OVERLAY_ID)?.remove();
     return;
   }
 
-  if (!currentVideoId) {
+  if (!effectiveVideoId) {
     document.getElementById(OVERLAY_ID)?.remove();
     return;
   }
 
-  const markers = markersByVideoId.get(currentVideoId) ?? [];
-  const processingByScan = processingBatchesByVideoId.get(currentVideoId);
+  const markers = markersByVideoId.get(effectiveVideoId) ?? [];
+  const processingByScan = processingBatchesByVideoId.get(effectiveVideoId);
   const hasProcessing =
     processingByScan !== undefined &&
     [...processingByScan.values()].some((byBatch) => byBatch.size > 0);
 
-  const hasRanges = (rangesByVideoId.get(currentVideoId)?.length ?? 0) > 0;
+  const hasRanges = (rangesByVideoId.get(effectiveVideoId)?.length ?? 0) > 0;
+
+  console.debug('[VERI-Real seekbar] update videoId=', effectiveVideoId, 'markers=', markers.length, 'processing=', hasProcessing, 'ranges=', hasRanges);
 
   if (markers.length === 0 && !hasProcessing && !hasRanges) {
     document.getElementById(OVERLAY_ID)?.remove();
@@ -437,7 +609,7 @@ export function updateSeekbarOverlay(
 
   injectSeekbarStyles();
 
-  let duration = durationByVideoId.get(currentVideoId) ?? 0;
+  let duration = durationByVideoId.get(effectiveVideoId) ?? 0;
   const live = getLargestVideoDurationSeconds();
   duration = Math.max(duration, live, 1);
   if (!Number.isFinite(duration) || duration <= 0) {
@@ -449,12 +621,22 @@ export function updateSeekbarOverlay(
     return;
   }
 
+  if (getComputedStyle(parent).position === 'static') {
+    parent.style.position = 'relative';
+  }
+
   let ul = document.getElementById(OVERLAY_ID) as HTMLUListElement | null;
   if (!ul || ul.parentElement !== parent) {
     document.getElementById(OVERLAY_ID)?.remove();
     ul = document.createElement('ul');
     ul.id = OVERLAY_ID;
     parent.appendChild(ul);
+  }
+
+  if (isTikTokFeedOverlayParent(parent)) {
+    ul.dataset.layout = 'tiktok-feed';
+  } else {
+    delete ul.dataset.layout;
   }
 
   const overlayRoot = ul;
@@ -464,7 +646,7 @@ export function updateSeekbarOverlay(
   overlayRoot.replaceChildren();
 
   const parentWidth = Math.max(parent.clientWidth, 1);
-  const segments = buildMergedSegments(currentVideoId, markers);
+  const segments = buildMergedSegments(effectiveVideoId, markers);
 
   const appendSegmentLi = (seg: SeekbarSegment, className: string): void => {
     const li = document.createElement('li');

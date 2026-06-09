@@ -15,7 +15,8 @@ SELECT_COLUMNS = """
     id, video_uuid, url, channel_id, platform_name, video_length_seconds,
     final_status, coverage_status, analysis_status, checked_ranges,
     deepfake_found_at_second, deepfake_evidence_range, confidence_score,
-    search_count, first_checked_at, last_checked_at, last_searched_at, error_message
+    search_count, first_checked_at, last_checked_at, last_searched_at, error_message,
+    thumbnail_object_key
 """
 
 
@@ -505,6 +506,29 @@ class CheckFirstStore:
                 now,
             )
 
+    async def get_thumbnail_object_key(self, video_uuid: str) -> str | None:
+        async with self._pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT thumbnail_object_key FROM public.check_first WHERE video_uuid = $1",
+                video_uuid,
+            )
+            if row is None:
+                return None
+            key = row["thumbnail_object_key"]
+            return str(key) if key else None
+
+    async def set_thumbnail_if_absent(self, video_uuid: str, object_key: str) -> bool:
+        async with self._pool.acquire() as conn:
+            result = await conn.execute(
+                """
+                UPDATE public.check_first
+                SET thumbnail_object_key = $2
+                WHERE video_uuid = $1 AND thumbnail_object_key IS NULL
+                """,
+                video_uuid,
+                object_key,
+            )
+            return result.endswith("1")
 
     async def update_audio_result(
         self,
