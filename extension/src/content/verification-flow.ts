@@ -73,7 +73,13 @@ export function hasAnyCheckingVerification(): boolean {
 
 export function getCheckingIdentity(): string | null {
   if (contentStore.shortsScanSession.active && contentStore.shortsScanSession.sendAuthorized) {
-    return contentStore.activeFrameCaptureSession?.contentIdentity ?? null;
+    const captureIdentity = contentStore.activeFrameCaptureSession?.contentIdentity;
+    if (captureIdentity) {
+      const captureState = contentStore.verificationByIdentity.get(captureIdentity);
+      if (captureState?.status === 'checking') {
+        return captureIdentity;
+      }
+    }
   }
 
   for (const [identity, identityState] of contentStore.verificationByIdentity.entries()) {
@@ -148,6 +154,17 @@ export function syncActiveStateFromVisibleMedia(preferredIdentity?: string): voi
   } else {
     hideStatusDot();
   }
+}
+
+
+export function syncVerificationUi(contentIdentity: string): void {
+  syncActiveStateFromVisibleMedia(contentIdentity);
+  const identityState = contentStore.verificationByIdentity.get(contentIdentity);
+  if (identityState?.status === 'done' || identityState?.status === 'error') {
+    resetAnalysisPillSession();
+  }
+  updateAllButtonDisabledStates();
+  scheduleReposition();
 }
 
 
@@ -284,7 +301,7 @@ export async function verifyMedia(
     requestId,
     lastMediaRef: media
   });
-  syncActiveStateFromVisibleMedia(contentIdentity);
+  syncVerificationUi(contentIdentity);
 }
 
 export function gatePillMessage(code: string, backendMessage?: string): string {
@@ -444,7 +461,7 @@ export function applyCheckFirstCachedState(
     requestId: contentStore.nextVerificationRequestId,
     lastMediaRef: media
   });
-  syncActiveStateFromVisibleMedia(contentIdentity);
+  syncVerificationUi(contentIdentity);
 
   const durationHint = metadata.duration_seconds;
   const record = lookup.record;
@@ -502,9 +519,11 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
   }
 
   const adapter = getActiveAdapter();
+  let frameBatchVerificationActive = false;
   if (media instanceof HTMLVideoElement && adapter && extracted?.platform === adapter.key) {
     const metadata = adapter.extractMetadata(media);
     if (metadata) {
+      frameBatchVerificationActive = true;
       if (
         contentStore.activeFrameCaptureSession?.metadata.video_id === metadata.video_id &&
         !contentStore.activeFrameCaptureSession.stopped &&
@@ -575,6 +594,10 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
     contentStore.activeFrameCaptureSession.media !== media
   ) {
     stopFrameCaptureSession('media-switched');
+  }
+
+  if (frameBatchVerificationActive) {
+    return;
   }
 
   if (!mediaUrl && !frameDataUrl && !extracted?.url) {

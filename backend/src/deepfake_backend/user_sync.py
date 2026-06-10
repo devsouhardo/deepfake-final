@@ -65,6 +65,11 @@ async def sync_user_tables_after_job(
         status = "processing"
         if check_first_row.get("analysis_status") == "completed":
             status = "completed"
+        elif (
+            check_first_row.get("coverage_status") == "full"
+            and check_first_row.get("final_status") == "Real"
+        ):
+            status = "completed"
         elif check_first_row.get("analysis_status") == "paused":
             status = "interrupted"
 

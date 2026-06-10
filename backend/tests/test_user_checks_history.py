@@ -18,6 +18,8 @@ def _sample_check(check_id: int) -> dict:
         "result_shown": "Real",
         "session_status": "completed",
         "final_status": "Real",
+        "coverage_status": "full",
+        "analysis_status": "completed",
         "confidence_score": 92.5,
         "started_at": f"2026-01-{check_id:02d}T12:00:00+00:00",
         "ended_at": f"2026-01-{check_id:02d}T12:05:00+00:00",

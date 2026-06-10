@@ -142,6 +142,8 @@ class UserCheckHistoryItem(BaseModel):
     result_shown: str | None = None
     session_status: str
     final_status: str | None = None
+    coverage_status: str | None = None
+    analysis_status: str | None = None
     confidence_score: float | None = None
     started_at: datetime | str
     ended_at: datetime | str | None = None

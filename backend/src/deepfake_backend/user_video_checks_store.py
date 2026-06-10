@@ -162,6 +162,8 @@ class UserVideoChecksStore:
                         cf.channel_id,
                         cf.confidence_score,
                         cf.final_status,
+                        cf.coverage_status,
+                        cf.analysis_status,
                         cf.thumbnail_object_key
                     FROM public.user_video_checks uvc
                     LEFT JOIN public.check_first cf ON cf.video_uuid = uvc.video_uuid
@@ -190,6 +192,8 @@ class UserVideoChecksStore:
                         cf.channel_id,
                         cf.confidence_score,
                         cf.final_status,
+                        cf.coverage_status,
+                        cf.analysis_status,
                         cf.thumbnail_object_key
                     FROM public.user_video_checks uvc
                     LEFT JOIN public.check_first cf ON cf.video_uuid = uvc.video_uuid

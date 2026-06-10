@@ -11,18 +11,66 @@ const TERMINAL_CHECK_RESULTS = new Set(['Deepfake', 'Real', 'Not Sure']);
 export function resolvedCheckResult(item: UserCheckHistoryItem): string | null {
   const final = item.final_status;
   const shown = item.result_shown;
+  const coverage = item.coverage_status ?? null;
+
+  if (final === 'Deepfake') {
+    return 'Deepfake';
+  }
+
   if (final && TERMINAL_CHECK_RESULTS.has(final)) {
     return final;
   }
+
+  if (coverage === 'full') {
+    return 'Real';
+  }
+
+  if (shown && (TERMINAL_CHECK_RESULTS.has(shown) || shown === 'Partial Clean')) {
+    return shown;
+  }
+
+  if (coverage === 'partial') {
+    return shown ?? 'Partial Clean';
+  }
+
   return shown ?? final;
 }
 
 export function trustLevelForCheck(item: UserCheckHistoryItem): TrustLevel {
-  return trustLevelForVerdict(resolvedCheckResult(item), { sessionStatus: item.session_status });
+  if (item.final_status === 'Deepfake') {
+    return 'red';
+  }
+  if (item.coverage_status === 'full' && item.final_status !== 'Deepfake') {
+    return 'green';
+  }
+
+  const resolved = resolvedCheckResult(item);
+  return trustLevelForVerdict(resolved, {
+    analysisStatus: item.analysis_status ?? undefined,
+    sessionStatus: item.session_status
+  });
 }
 
 export function verdictLabelForCheck(item: UserCheckHistoryItem): string {
-  return verdictLabelForFinalStatus(resolvedCheckResult(item), { sessionStatus: item.session_status });
+  if (item.final_status === 'Deepfake') {
+    return 'Deepfake';
+  }
+  if (item.coverage_status === 'full' && item.final_status !== 'Deepfake') {
+    return 'Authentic';
+  }
+
+  const resolved = resolvedCheckResult(item);
+  if (resolved === 'Partial Clean') {
+    return 'Partially verified';
+  }
+  if (resolved && TERMINAL_CHECK_RESULTS.has(resolved)) {
+    return resolved;
+  }
+  if (item.coverage_status === 'partial') {
+    return 'Partially verified';
+  }
+
+  return verdictLabelForFinalStatus(resolved, { sessionStatus: item.session_status });
 }
 
 export function scannedAtForCheck(item: UserCheckHistoryItem): string {

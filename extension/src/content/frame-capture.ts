@@ -44,6 +44,7 @@ import {
   sendRuntimeMessage,
   sleep,
   syncActiveStateFromVisibleMedia,
+  syncVerificationUi,
   upsertIdentityState
 } from './verification-flow';
 import {
@@ -839,7 +840,11 @@ export function frameBatchTimestampSpan(frames: CapturedFrame[]): { startSec: nu
 
 
 export async function flushCapturedFrames(session: FrameCaptureSession, options?: { final?: boolean }): Promise<void> {
-  if (contentStore.activeFrameCaptureSession !== session || session.stopped) {
+  if (
+    contentStore.deepfakeDetectedScanIds.has(session.scanId) ||
+    contentStore.activeFrameCaptureSession !== session ||
+    session.stopped
+  ) {
     return;
   }
 
@@ -940,6 +945,105 @@ export async function flushCapturedFrames(session: FrameCaptureSession, options?
 }
 
 
+function shouldSyncUiForBatchResponse(session: FrameCaptureSession): boolean {
+  const active = contentStore.activeFrameCaptureSession;
+  if (
+    active?.contentIdentity === session.contentIdentity &&
+    active.scanId !== session.scanId
+  ) {
+    return false;
+  }
+  return true;
+}
+
+
+function isDeepfakeBatchHit(
+  normalized: VerifyResult,
+  agent: VideoFramesBatchRuntimeResponse['agent']
+): boolean {
+  if (normalized.isDeepfake === true) {
+    return true;
+  }
+  return agent?.batch_verdict === 'deepfake';
+}
+
+
+function isVisualVerificationComplete(
+  session: FrameCaptureSession,
+  normalized: VerifyResult,
+  agent: VideoFramesBatchRuntimeResponse['agent']
+): boolean {
+  if (normalized.isDeepfake === false) {
+    return true;
+  }
+  if (normalized.isDeepfake === true) {
+    return false;
+  }
+  if (agent?.batch_verdict !== 'authentic') {
+    return false;
+  }
+  return session.stopped || session.captureComplete;
+}
+
+
+function buildVisualCompleteResult(
+  normalized: VerifyResult,
+  agent: VideoFramesBatchRuntimeResponse['agent']
+): VerifyResult {
+  if (normalized.isDeepfake === false) {
+    return normalized;
+  }
+  return normalizeCardResult({
+    trustLevel: 'green',
+    label: 'Authentic',
+    reason: 'Visual scan completed without deepfake evidence.',
+    confidence: typeof agent?.confidence === 'number' ? agent.confidence : normalized.confidence,
+    source: 'agent',
+    isDeepfake: false
+  });
+}
+
+
+function handleDeepfakeDetected(
+  session: FrameCaptureSession,
+  normalized: VerifyResult,
+  current: ReturnType<typeof contentStore.verificationByIdentity.get>
+): void {
+  contentStore.deepfakeDetectedScanIds.add(session.scanId);
+  discardAudioCapture();
+  stopFrameCaptureSession('deepfake-detected', { session, keepAudio: false });
+  markFrameCaptureCompleted(session.metadata);
+
+  const contentIdentity = session.contentIdentity;
+  const deepfakeResult = normalizeCardResult({
+    ...normalized,
+    trustLevel: 'red',
+    label: 'Deepfake: True',
+    isDeepfake: true,
+    reason: normalized.reason || 'At least one frame batch was deepfake.',
+    source: normalized.source ?? 'agent'
+  });
+
+  upsertIdentityState(contentIdentity, {
+    status: 'done',
+    result: deepfakeResult,
+    startedAt: current?.startedAt ?? Date.now(),
+    requestId: current?.requestId ?? contentStore.nextVerificationRequestId++,
+    lastMediaRef: session.media
+  });
+
+  pushAnalysisPillFact('Deepfake detected. Analysis stopped.');
+  if (shouldSyncUiForBatchResponse(session)) {
+    syncVerificationUi(contentIdentity);
+  }
+
+  console.log('[VERI-Real] Deepfake detected; stopped capture and skipped audio:', {
+    video_id: session.metadata.video_id,
+    scan_id: session.scanId
+  });
+}
+
+
 export function buildBatchReplyPillFact(
   agent: VideoFramesBatchRuntimeResponse['agent'],
   normalized: VerifyResult
@@ -1001,7 +1105,12 @@ export function applyFrameBatchRuntimeResponse(
     ) {
       return;
     }
-    const isCurrentCaptureSession = contentStore.activeFrameCaptureSession?.scanId === session.scanId;
+
+    if (contentStore.deepfakeDetectedScanIds.has(session.scanId)) {
+      return;
+    }
+
+    const shouldSyncUi = shouldSyncUiForBatchResponse(session);
 
     console.log('[VERI-Real] Agent reply received:', {
       video_id: session.metadata.video_id,
@@ -1030,41 +1139,41 @@ export function applyFrameBatchRuntimeResponse(
 
     if (batchResponse.aggregate) {
       const normalized = normalizeCardResult(batchResponse.aggregate);
+
+      if (isDeepfakeBatchHit(normalized, batchResponse.agent)) {
+        handleDeepfakeDetected(session, normalized, current);
+        return;
+      }
+
       pushAnalysisPillFact(buildBatchReplyPillFact(batchResponse.agent, normalized));
-      if (normalized.isDeepfake === false) {
+      if (isVisualVerificationComplete(session, normalized, batchResponse.agent)) {
+        const completeResult = buildVisualCompleteResult(normalized, batchResponse.agent);
         if (hasPendingAudioAnalysis(session)) {
           setAudioProcessingState(session);
           sendAudioForAnalysis(session);
         } else {
           upsertIdentityState(contentIdentity, {
             status: 'done',
-            result: normalized,
+            result: completeResult,
             startedAt: current?.startedAt ?? Date.now(),
             requestId: current?.requestId ?? contentStore.nextVerificationRequestId++,
             lastMediaRef: session.media
           });
-          if (isCurrentCaptureSession) {
-            syncActiveStateFromVisibleMedia(contentIdentity);
-            updateAllButtonDisabledStates();
-            scheduleReposition();
+          if (shouldSyncUi) {
+            syncVerificationUi(contentIdentity);
           }
         }
       } else {
         upsertIdentityState(contentIdentity, {
-          status: normalized.isDeepfake === undefined ? 'checking' : 'done',
+          status: 'checking',
           result: normalized,
           startedAt: current?.startedAt ?? Date.now(),
           requestId: current?.requestId ?? contentStore.nextVerificationRequestId++,
           lastMediaRef: session.media
         });
-        if (isCurrentCaptureSession) {
-          syncActiveStateFromVisibleMedia(contentIdentity);
-          updateAllButtonDisabledStates();
-          scheduleReposition();
+        if (shouldSyncUi) {
+          syncVerificationUi(contentIdentity);
         }
-      }
-      if (normalized.isDeepfake === true && contentStore.activeFrameCaptureSession?.scanId === session.scanId) {
-        stopFrameCaptureSession('deepfake-detected');
       }
       return;
     }
@@ -1084,10 +1193,8 @@ export function applyFrameBatchRuntimeResponse(
         requestId: current?.requestId ?? contentStore.nextVerificationRequestId++,
         lastMediaRef: session.media
       });
-      if (isCurrentCaptureSession) {
-        syncActiveStateFromVisibleMedia(contentIdentity);
-        updateAllButtonDisabledStates();
-        scheduleReposition();
+      if (shouldSyncUi) {
+        syncVerificationUi(contentIdentity);
       }
     }
   } finally {
@@ -1096,9 +1203,12 @@ export function applyFrameBatchRuntimeResponse(
 }
 
 
-export function stopFrameCaptureSession(reason: string, { keepAudio = false }: { keepAudio?: boolean } = {}): void {
-  const session = contentStore.activeFrameCaptureSession;
-  if (!session) {
+export function stopFrameCaptureSession(
+  reason: string,
+  { keepAudio = false, session: targetSession }: { keepAudio?: boolean; session?: FrameCaptureSession } = {}
+): void {
+  const session = targetSession ?? contentStore.activeFrameCaptureSession;
+  if (!session || session.stopped) {
     return;
   }
 
@@ -1115,7 +1225,9 @@ export function stopFrameCaptureSession(reason: string, { keepAudio = false }: {
     video_id: session.metadata.video_id,
     captured_total: session.capturedFrames.length
   });
-  contentStore.activeFrameCaptureSession = null;
+  if (contentStore.activeFrameCaptureSession === session) {
+    contentStore.activeFrameCaptureSession = null;
+  }
 }
 
 

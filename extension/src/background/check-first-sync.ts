@@ -130,40 +130,63 @@ function agentProgressVerifyResult(state: VideoAgentAnalysisState): VerifyResult
   };
 }
 
+function buildAgentAggregate(
+  payload: VideoFramesBatchPayload,
+  agentResponse: AgentBatchAnalysisResponse
+): VerifyResult {
+  trackAgentBatchProgress(payload, agentResponse);
+  const key = payload.scan_id || buildVideoUuid(payload.platform, payload.video_id);
+  const state = videoAgentAnalysisState.get(key);
+  return state
+    ? agentProgressVerifyResult(state)
+    : agentProgressVerifyResult({
+        uid: agentResponse.uid,
+        videoId: payload.video_id,
+        seenBatches: new Set([agentResponse.batch_index]),
+        finalBatchSeen: payload.is_final_batch,
+        deepfakeFound: agentResponse.batch_verdict === 'deepfake',
+        maxConfidence: agentResponse.confidence,
+        suspiciousFrames: new Set(agentResponse.suspicious_frame_numbers),
+        lastUpdatedAt: Date.now()
+      });
+}
+
 async function resolveBatchAggregate(
   payload: VideoFramesBatchPayload,
   agentResponse: AgentBatchAnalysisResponse
 ): Promise<VerifyResult> {
-  if (USE_BACKEND_ORCHESTRATOR) {
-    const videoUuid = buildVideoUuid(payload.platform, payload.video_id);
-    const record = await fetchCheckFirst(videoUuid, payload.url);
-    if (
-      record &&
-      (record.final_status === 'Deepfake' ||
-        record.final_status === 'Real' ||
-        record.coverage_status === 'full' ||
-        record.coverage_status === 'partial')
-    ) {
-      return checkFirstToVerifyResult(record);
-    }
-    if (record?.analysis_status === 'processing') {
-      return checkFirstToVerifyResult(record);
-    }
+  const agentAggregate = buildAgentAggregate(payload, agentResponse);
+
+  if (!USE_BACKEND_ORCHESTRATOR) {
+    return agentAggregate;
   }
 
-  trackAgentBatchProgress(payload, agentResponse);
-  const key = payload.scan_id || buildVideoUuid(payload.platform, payload.video_id);
-  const state = videoAgentAnalysisState.get(key);
-  return state ? agentProgressVerifyResult(state) : agentProgressVerifyResult({
-    uid: agentResponse.uid,
-    videoId: payload.video_id,
-    seenBatches: new Set([agentResponse.batch_index]),
-    finalBatchSeen: payload.is_final_batch,
-    deepfakeFound: agentResponse.batch_verdict === 'deepfake',
-    maxConfidence: agentResponse.confidence,
-    suspiciousFrames: new Set(agentResponse.suspicious_frame_numbers),
-    lastUpdatedAt: Date.now()
-  });
+  const videoUuid = buildVideoUuid(payload.platform, payload.video_id);
+  const record = await fetchCheckFirst(videoUuid, payload.url);
+
+  if (record?.final_status === 'Deepfake') {
+    return checkFirstToVerifyResult(record);
+  }
+
+  // Prefer a definitive agent scan result over a global "processing" stub.
+  if (agentAggregate.isDeepfake === true || agentAggregate.isDeepfake === false) {
+    return agentAggregate;
+  }
+
+  if (
+    record &&
+    (record.final_status === 'Real' ||
+      record.coverage_status === 'full' ||
+      record.coverage_status === 'partial')
+  ) {
+    return checkFirstToVerifyResult(record);
+  }
+
+  if (record?.analysis_status === 'processing') {
+    return checkFirstToVerifyResult(record);
+  }
+
+  return agentAggregate;
 }
 
 export async function handleVideoFramesBatch(

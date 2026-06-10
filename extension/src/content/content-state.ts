@@ -81,6 +81,8 @@ export const contentStore = {
       metadata: VideoMetadataPayload;
     }
   >(),
+  /** Scan IDs where a deepfake was found; suppresses further batches and audio for that scan. */
+  deepfakeDetectedScanIds: new Set<string>(),
 
   rafId: null as number | null
 };

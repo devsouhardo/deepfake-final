@@ -25,6 +25,8 @@ export type UserCheckHistoryItem = {
   result_shown: string | null;
   session_status: string;
   final_status: string | null;
+  coverage_status?: string | null;
+  analysis_status?: string | null;
   confidence_score: number | null;
   started_at: string;
   ended_at: string | null;

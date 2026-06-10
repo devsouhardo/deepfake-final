@@ -2,17 +2,17 @@ import type { AudioAnalysisRequestMessage, Platform, VerifyResult } from '../sha
 import { pushAnalysisPillFact } from './analysis-status-pill';
 import { mergeSeekbarMarkers, updateSeekbarOverlay } from './seekbar-markers';
 import { buildVideoUuid } from './platforms';
-import { hasChromeRuntimeApi } from './page-detection';
 import {
-  syncActiveStateFromVisibleMedia,
-  upsertIdentityState,
-  sendRuntimeMessage
+  syncVerificationUi,
+  upsertIdentityState
 } from './verification-flow';
-import { normalizeCardResult, updateAllButtonDisabledStates, scheduleReposition } from './overlay-ui';
 import { contentStore } from './content-state';
 import type { AudioCaptureSession, FrameCaptureSession } from './content-types';
 
 export function hasPendingAudioAnalysis(session: FrameCaptureSession): boolean {
+  if (contentStore.deepfakeDetectedScanIds.has(session.scanId)) {
+    return false;
+  }
   return (
     contentStore.activeAudioCaptureSession?.scanId === session.scanId &&
     !contentStore.activeAudioCaptureSession.stopped &&
@@ -37,9 +37,7 @@ export function setAudioProcessingState(session: FrameCaptureSession): void {
     requestId: current?.requestId ?? contentStore.nextVerificationRequestId++,
     lastMediaRef: session.media
   });
-  syncActiveStateFromVisibleMedia(contentIdentity);
-  updateAllButtonDisabledStates();
-  scheduleReposition();
+  syncVerificationUi(contentIdentity);
 }
 
 
@@ -53,11 +51,13 @@ export function startAudioCapture(
   try {
     const captureStream = (media as HTMLVideoElement & { captureStream?: () => MediaStream }).captureStream;
     if (typeof captureStream !== 'function') {
+      console.log('[VERI-Real] Audio capture skipped: captureStream unavailable', { videoId, platform });
       return;
     }
     const stream = captureStream.call(media);
     const audioTracks = stream.getAudioTracks();
     if (audioTracks.length === 0) {
+      console.log('[VERI-Real] Audio capture skipped: no audio tracks', { videoId, platform });
       return;
     }
     const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
@@ -81,7 +81,7 @@ export function startAudioCapture(
         session.chunks.push(e.data);
       }
     });
-    recorder.start();
+    recorder.start(1000);
     contentStore.activeAudioCaptureSession = session;
     console.log('[VERI-Real] Starting audio capture:', { scanId, videoId, platform, mimeType });
   } catch (err) {
@@ -109,6 +109,10 @@ export function discardAudioCapture(): void {
 
 
 export function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
+  if (contentStore.deepfakeDetectedScanIds.has(frameSession.scanId)) {
+    discardAudioCapture();
+    return;
+  }
   const audioSession = contentStore.activeAudioCaptureSession;
   if (!audioSession || audioSession.stopped || audioSession.scanId !== frameSession.scanId) {
     return;
@@ -153,7 +157,7 @@ export function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
           requestId: current?.requestId ?? contentStore.nextVerificationRequestId++,
           lastMediaRef: frameSession.media
         });
-        syncActiveStateFromVisibleMedia(contentIdentity);
+        syncVerificationUi(contentIdentity);
         return;
       }
 
@@ -207,7 +211,7 @@ export function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
           requestId: current?.requestId ?? contentStore.nextVerificationRequestId++,
           lastMediaRef: frameSession.media
         });
-        syncActiveStateFromVisibleMedia(contentIdentity);
+        syncVerificationUi(contentIdentity);
         return;
       }
 
@@ -237,7 +241,7 @@ export function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
           requestId: current?.requestId ?? contentStore.nextVerificationRequestId++,
           lastMediaRef: frameSession.media
         });
-        syncActiveStateFromVisibleMedia(contentIdentity);
+        syncVerificationUi(contentIdentity);
         return;
       }
 
@@ -259,7 +263,7 @@ export function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
           lastMediaRef: frameSession.media
         });
         pushAnalysisPillFact('Audio analysis complete. No deepfake found.');
-        syncActiveStateFromVisibleMedia(contentIdentity);
+        syncVerificationUi(contentIdentity);
         return;
       }
 
@@ -287,9 +291,27 @@ export function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
       );
       updateSeekbarOverlay(audioSession.videoId, contentStore.extensionEnabled);
       pushAnalysisPillFact('Audio deepfake detected.');
-      syncActiveStateFromVisibleMedia(contentIdentity);
+      syncVerificationUi(contentIdentity);
     } catch (err) {
       console.warn('[VERI-Real] Audio analysis failed:', err instanceof Error ? err.message : String(err));
+      const contentIdentity = frameSession.contentIdentity;
+      const current = contentStore.verificationByIdentity.get(contentIdentity);
+      if (current?.status === 'checking') {
+        upsertIdentityState(contentIdentity, {
+          status: 'error',
+          result: {
+            trustLevel: 'gray',
+            label: 'Error',
+            reason: 'Audio analysis failed after visual scan completed.',
+            source: 'audio',
+            isDeepfake: undefined
+          },
+          startedAt: current.startedAt,
+          requestId: current.requestId,
+          lastMediaRef: frameSession.media
+        });
+        syncVerificationUi(contentIdentity);
+      }
     }
   })();
 }
