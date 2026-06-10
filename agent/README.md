@@ -53,10 +53,7 @@ cp .env.example .env
 ### Run the Service
 
 ```bash
-# Start HTTP server on localhost:8080 (default) or set AGENT_PORT=8002
-deepfake-agent serve
-
-# Or specify custom host/port:
+# Start HTTP server (default port 8080; production/dev stack uses 8002)
 deepfake-agent serve --host 127.0.0.1 --port 8002
 ```
 
@@ -78,18 +75,16 @@ deepfake-agent analyze-images ./frames --save-grid-dir ./artifacts/manual_grids
 
 # Exercise the production multipart frame flow with a local channel video.
 # Requires a running agent service and ffmpeg/ffprobe on PATH.
-# Note: test-channel uses 4 fps for first 5 s then 1 fps (CLI tool sampling schedule).
+# Default sampling: 4 fps for first 5 s, then 1 fps.
 deepfake-agent serve --host 127.0.0.1 --port 8002
 deepfake-agent test-channel ./channels/Unbox-Therapy --video V9 --agent-url http://127.0.0.1:8002
 
-# Diagnostic variant: sample the whole video at 4 fps
-deepfake-agent test-channel-4fps ./channels/Unbox-Therapy --video V9 --agent-url http://127.0.0.1:8002
+# Constant 4 fps for the whole video
+deepfake-agent test-channel ./channels/Unbox-Therapy --video V9 --fps 4 --agent-url http://127.0.0.1:8002
 
-# Run every video in a channel with normal sampling
-deepfake-agent test-channel-all ./channels/Unbox-Therapy --agent-url http://127.0.0.1:8002
-
-# Run every video in a channel at full-video 4 fps
-deepfake-agent test-channel-all-4fps ./channels/Unbox-Therapy --agent-url http://127.0.0.1:8002
+# Run every video in a channel
+deepfake-agent test-channel ./channels/Unbox-Therapy --all --agent-url http://127.0.0.1:8002
+deepfake-agent test-channel ./channels/Unbox-Therapy --all --fps 4 --agent-url http://127.0.0.1:8002
 
 # Optionally write batch responses as JSONL and keep extracted test frames
 deepfake-agent test-channel ./channels/Unbox-Therapy --video V9 \
@@ -106,7 +101,7 @@ GEMINI_API_KEY=your_key_here                        # REQUIRED
 GEMINI_MODEL=gemini-3.1-flash-lite-preview          # default
 GEMINI_FALLBACK_MODEL=gemini-3-flash-preview        # fallback
 REQUEST_TIMEOUT_SECONDS=90                          # timeout per request
-AGENT_PORT=8080                                     # default port
+AGENT_PORT=8002                                     # dev stack default
 ```
 
 ---
@@ -128,7 +123,7 @@ Agent Service  (this service)
 
 Backend API
   → aggregates batch results, writes final verdict to check_first table
-  → extension polls GET /v1/jobs/{id} → shows verdict overlay
+  → extension streams GET /v1/jobs/{id}/stream (or polls GET /v1/jobs/{id}) and reads GET /v1/check-first/{uuid}
 ```
 
 ### Roles & Responsibilities
@@ -194,7 +189,16 @@ Backend API
 
 The agent is exposed as an HTTP service. Visual batches should use multipart binary transport. Legacy JSON/base64 requests remain supported during migration.
 
-**Endpoint:** `POST /v1/analyze/batch`
+**Endpoints:**
+
+| Route | Caller | Transport |
+|-------|--------|-----------|
+| `GET /healthz` | ops / compose | JSON status |
+| `POST /v1/analyze/batch` | extension (dev) | `multipart/form-data` or legacy JSON/base64 |
+| `POST /v1/analyze/batch/s3` | backend worker | JSON with `object_key` per frame (see [`BATCH_CONTRACT.md`](../BATCH_CONTRACT.md)) |
+| `POST /v1/analyze/audio` | backend `/v1/videos/{id}/audio` | `multipart/form-data` or JSON/base64 |
+
+Primary batch endpoint for direct clients:
 
 **Headers:**
 ```
@@ -203,7 +207,13 @@ Accept: application/json
 X-Request-Id: <request-id>
 ```
 
-### Request Contract
+### Canonical Batch Contract
+
+See also [`../BATCH_CONTRACT.md`](../BATCH_CONTRACT.md) for the shared contract across extension, backend, and agent.
+
+This is the single source of truth shared by the extension, backend, and agent. All producers must map their internal frame ids to `frame_number` before calling the agent.
+
+**Naming alignment:** upstream code may use `sequence_id` (extension) or `frame_number` (backend S3 manifest). The agent contract always uses `frame_number` — a continuous, 1-based global index across the video. Map `sequence_id → frame_number` at the producer boundary.
 
 Preferred transport is `multipart/form-data`:
 
@@ -215,11 +225,9 @@ Preferred transport is `multipart/form-data`:
 {
   "request_id": "req_01J9X7K8V3Q8M8R1D4A5B6C7D8",
   "uid": "youtube:yt_abc123",
-  "video_total_seconds": 183,
   "batch_index": 4,
   "batch_start_frame": 61,
   "batch_end_frame": 80,
-  "is_final_batch": false,
   "frame_count": 20,
   "frames": [
     {
@@ -240,25 +248,24 @@ Preferred transport is `multipart/form-data`:
 
 Legacy `application/json` requests are also accepted. In that mode each frame uses `content_type` and `image_base64` instead of `field_name` plus a binary part.
 
-**Field Reference:**
+**Field Reference (agent-required fields only):**
 
 | Field | Type | Required | Rule |
 |-------|------|----------|------|
 | `request_id` | string | ✅ | Unique request-scoped idempotency key |
 | `uid` | string | ✅ | Stable video identifier (e.g. `youtube:{video_id}`) |
-| `video_total_seconds` | integer | ✅ | Total duration reported by extension |
-| `batch_index` | integer | ✅ | 1-based batch sequence number |
+| `batch_index` | integer | ✅ | Batch sequence within a scan. Schema allows `≥0`; the Chrome extension sends **1-based** values starting at `1`. |
 | `batch_start_frame` | integer | ✅ | Global 1-based frame number of first frame |
 | `batch_end_frame` | integer | ✅ | Global 1-based frame number of last frame |
-| `is_final_batch` | boolean | ✅ | True only for final partial or final full batch |
 | `frame_count` | integer | ✅ | Number of frames in batch |
 | `frames` | array | ✅ | Ordered list of raw frames |
-| `frames[].frame_number` | integer | ✅ | Continuous 1-based frame number (global) |
+| `frames[].frame_number` | integer | ✅ | Continuous 1-based global index (maps from upstream `sequence_id`) |
 | `frames[].timestamp_ms` | integer | ✅ | Capture time in milliseconds |
 | `frames[].field_name` | string | ✅ multipart | Matching multipart frame part name |
 | `frames[].content_type` | string | ❌ multipart / ✅ JSON | MIME type (e.g., `image/jpeg`) |
 | `frames[].image_base64` | string | ✅ JSON only | Base64-encoded image bytes for legacy clients |
-| `vector_match` | object | ❌ | Optional backend metadata; agent accepts but does not act on it |
+
+Producers may include extra metadata (`video_total_seconds`, `is_final_batch`, etc.) for their own bookkeeping; the agent ignores fields it does not use.
 
 **Frame Ordering Rules:**
 - Frames sorted by `frame_number` ascending
@@ -365,7 +372,7 @@ Treat the batch as a **timeline**, not a collage:
 
 ### For The Extension Team
 
-- Send `uid`, `video_total_seconds`, and continuous frame batches
+- Send `uid` and continuous frame batches with `frame_number` (from internal `sequence_id`)
 - Preserve 1-based global frame numbering
 - Use 20-frame batches; flush final partial batch
 - Do not attempt verdict logic in client

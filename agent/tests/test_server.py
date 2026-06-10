@@ -104,7 +104,7 @@ class _FakeClient:
 
 
 def test_http_server_returns_json_response(monkeypatch) -> None:
-    monkeypatch.setattr("deepfake_grid_analyzer.gemini_client.genai.Client", lambda api_key: _FakeClient())
+    monkeypatch.setattr("deepfake_grid_analyzer.analyzer.create_gemini_client", lambda settings: _FakeClient())
 
     server = DeepfakeAgentHTTPServer(
         ("127.0.0.1", 0),
@@ -135,7 +135,7 @@ def test_http_server_returns_json_response(monkeypatch) -> None:
 
 
 def test_http_server_accepts_multipart_binary_frames(monkeypatch) -> None:
-    monkeypatch.setattr("deepfake_grid_analyzer.gemini_client.genai.Client", lambda api_key: _FakeClient())
+    monkeypatch.setattr("deepfake_grid_analyzer.analyzer.create_gemini_client", lambda settings: _FakeClient())
 
     server = DeepfakeAgentHTTPServer(
         ("127.0.0.1", 0),
@@ -168,7 +168,7 @@ def test_http_server_accepts_multipart_binary_frames(monkeypatch) -> None:
 
 
 def test_http_server_rejects_missing_multipart_frame(monkeypatch) -> None:
-    monkeypatch.setattr("deepfake_grid_analyzer.gemini_client.genai.Client", lambda api_key: _FakeClient())
+    monkeypatch.setattr("deepfake_grid_analyzer.analyzer.create_gemini_client", lambda settings: _FakeClient())
 
     server = DeepfakeAgentHTTPServer(
         ("127.0.0.1", 0),
@@ -200,7 +200,7 @@ def test_http_server_rejects_missing_multipart_frame(monkeypatch) -> None:
 
 
 def test_http_server_rejects_duplicate_multipart_field(monkeypatch) -> None:
-    monkeypatch.setattr("deepfake_grid_analyzer.gemini_client.genai.Client", lambda api_key: _FakeClient())
+    monkeypatch.setattr("deepfake_grid_analyzer.analyzer.create_gemini_client", lambda settings: _FakeClient())
 
     server = DeepfakeAgentHTTPServer(
         ("127.0.0.1", 0),

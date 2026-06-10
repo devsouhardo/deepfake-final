@@ -7,8 +7,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 AGENT_DIR="$ROOT/agent"
 BACKEND_DIR="$ROOT/backend"
 
-if [[ ! -f "$AGENT_DIR/start.sh" ]]; then
-  echo "Missing $AGENT_DIR/start.sh" >&2
+if [[ ! -d "$AGENT_DIR" ]]; then
+  echo "Missing agent directory: $AGENT_DIR" >&2
   exit 1
 fi
 
@@ -107,7 +107,23 @@ AGENT_PORT="$(
 )"
 
 echo "Starting agent on port $AGENT_PORT (background)..."
-bash "$AGENT_DIR/start.sh" &
+(
+  cd "$AGENT_DIR"
+  if [[ -f .env ]]; then
+    set -a
+    # shellcheck disable=SC1091
+    source .env
+    set +a
+  fi
+  if command -v uv >/dev/null 2>&1; then
+    exec uv run deepfake-agent serve --host "${AGENT_HOST:-127.0.0.1}" --port "$AGENT_PORT"
+  fi
+  if [[ -x .venv/bin/deepfake-agent ]]; then
+    exec .venv/bin/deepfake-agent serve --host "${AGENT_HOST:-127.0.0.1}" --port "$AGENT_PORT"
+  fi
+  export PYTHONPATH="${AGENT_DIR}/src${PYTHONPATH:+:${PYTHONPATH}}"
+  exec python3 -m deepfake_grid_analyzer.cli serve --host "${AGENT_HOST:-127.0.0.1}" --port "$AGENT_PORT"
+) &
 agent_pid=$!
 
 wait_tcp() {

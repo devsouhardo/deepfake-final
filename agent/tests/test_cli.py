@@ -7,6 +7,7 @@ from PIL import Image
 
 from deepfake_grid_analyzer.cli import (
     ExtractedFrame,
+    build_arg_parser,
     _build_manual_request,
     _build_constant_fps_timestamps,
     _build_multipart_batch,
@@ -23,6 +24,12 @@ def _write_image(path: Path, color: str = "white") -> None:
     buffer = BytesIO()
     Image.new("RGB", (16, 16), color=color).save(buffer, format="PNG")
     path.write_bytes(buffer.getvalue())
+
+
+def test_serve_defaults_to_port_8002(monkeypatch) -> None:
+    monkeypatch.delenv("AGENT_PORT", raising=False)
+    args = build_arg_parser().parse_args(["serve"])
+    assert args.port == 8002
 
 
 def test_resolve_input_images_supports_files_and_directories(tmp_path: Path) -> None:
@@ -128,10 +135,8 @@ def test_build_multipart_batch_contains_metadata_and_binary_parts(tmp_path: Path
 
     body, content_type = _build_multipart_batch(
         uid="Channel:V9",
-        video_total_seconds=10,
         batch_index=1,
         frames=frames,
-        is_final_batch=True,
     )
 
     assert content_type.startswith("multipart/form-data; boundary=")

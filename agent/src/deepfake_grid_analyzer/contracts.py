@@ -3,11 +3,20 @@ from __future__ import annotations
 import base64
 import json
 from dataclasses import dataclass
+from email import policy as email_policy
+from email.parser import BytesParser
 from typing import Any, Mapping
 
 
 class ValidationError(ValueError):
     pass
+
+
+@dataclass(frozen=True, slots=True)
+class MultipartPart:
+    name: str
+    payload: bytes
+    content_type: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -20,25 +29,14 @@ class FramePayload:
 
 
 @dataclass(frozen=True, slots=True)
-class VectorMatchInfo:
-    enabled: bool
-    match_found: bool
-    matched_verdict: str | None
-    matched_uid: str | None
-
-
-@dataclass(frozen=True, slots=True)
 class BatchAnalysisRequest:
     request_id: str
     uid: str
-    video_total_seconds: int
     batch_index: int
     batch_start_frame: int
     batch_end_frame: int
-    is_final_batch: bool
     frame_count: int
     frames: tuple[FramePayload, ...]
-    vector_match: VectorMatchInfo | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,7 +77,6 @@ class AudioAnalysisRequest:
     video_uuid: str
     audio_bytes: bytes
     mime_type: str
-    duration_seconds: float | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -144,6 +141,35 @@ def _decode_base64(value: str, *, field: str) -> bytes:
         raise ValidationError(f"{field} must be valid base64") from exc
 
 
+def parse_multipart_form(raw_body: bytes, content_type: str) -> tuple[MultipartPart, ...]:
+    message_bytes = (
+        f"Content-Type: {content_type}\r\n"
+        "MIME-Version: 1.0\r\n"
+        "\r\n"
+    ).encode("utf-8") + raw_body
+    message = BytesParser(policy=email_policy.default).parsebytes(message_bytes)
+    if not message.is_multipart():
+        raise ValidationError("multipart request must contain form-data parts")
+
+    parts: list[MultipartPart] = []
+    seen_fields: set[str] = set()
+    for part in message.iter_parts():
+        name = part.get_param("name", header="content-disposition")
+        if not name:
+            raise ValidationError("multipart part is missing a form-data name")
+        if name in seen_fields:
+            raise ValidationError(f"duplicate multipart field: {name}")
+        seen_fields.add(name)
+        parts.append(
+            MultipartPart(
+                name=name,
+                payload=part.get_payload(decode=True) or b"",
+                content_type=part.get_content_type() or "application/octet-stream",
+            )
+        )
+    return tuple(parts)
+
+
 def parse_batch_request(
     payload: Any,
     *,
@@ -154,11 +180,9 @@ def parse_batch_request(
 
     request_id = _require_str(data, "request_id")
     uid = _require_str(data, "uid")
-    video_total_seconds = _require_int(data, "video_total_seconds", min_value=1)
     batch_index = _require_int(data, "batch_index", min_value=0)
     batch_start_frame = _require_int(data, "batch_start_frame", min_value=1)
     batch_end_frame = _require_int(data, "batch_end_frame", min_value=batch_start_frame)
-    is_final_batch = _require_bool(data, "is_final_batch")
     frame_count = _require_int(data, "frame_count", min_value=1)
 
     raw_frames = data.get("frames")
@@ -222,36 +246,14 @@ def parse_batch_request(
     if frames[-1].frame_number != batch_end_frame:
         raise ValidationError("batch_end_frame must match the last frame number")
 
-    vector_match_value = data.get("vector_match")
-    vector_match: VectorMatchInfo | None = None
-    if vector_match_value is not None:
-        vector_match_data = _require_mapping(vector_match_value, "vector_match")
-        enabled = _require_bool(vector_match_data, "enabled")
-        match_found = _require_bool(vector_match_data, "match_found")
-        matched_verdict = vector_match_data.get("matched_verdict")
-        if matched_verdict is not None and matched_verdict not in {"deepfake", "authentic"}:
-            raise ValidationError("matched_verdict must be deepfake, authentic, or null")
-        matched_uid = vector_match_data.get("matched_uid")
-        if matched_uid is not None and (not isinstance(matched_uid, str) or not matched_uid.strip()):
-            raise ValidationError("matched_uid must be a non-empty string or null")
-        vector_match = VectorMatchInfo(
-            enabled=enabled,
-            match_found=match_found,
-            matched_verdict=matched_verdict,
-            matched_uid=matched_uid.strip() if isinstance(matched_uid, str) else None,
-        )
-
     return BatchAnalysisRequest(
         request_id=request_id,
         uid=uid,
-        video_total_seconds=video_total_seconds,
         batch_index=batch_index,
         batch_start_frame=batch_start_frame,
         batch_end_frame=batch_end_frame,
-        is_final_batch=is_final_batch,
         frame_count=frame_count,
         frames=tuple(frames),
-        vector_match=vector_match,
     )
 
 
@@ -263,53 +265,27 @@ def parse_audio_request(payload: Any) -> AudioAnalysisRequest:
     mime_type = _require_str(data, "mime_type")
     audio_bytes = _decode_base64(audio_base64, field="audio_base64")
 
-    duration_seconds = data.get("duration_seconds")
-    if duration_seconds is not None:
-        if not isinstance(duration_seconds, (int, float)) or duration_seconds < 0:
-            raise ValidationError("duration_seconds must be a non-negative number")
-        duration_seconds = float(duration_seconds)
-
     return AudioAnalysisRequest(
         request_id=request_id,
         video_uuid=video_uuid,
         audio_bytes=audio_bytes,
         mime_type=mime_type,
-        duration_seconds=duration_seconds,
     )
 
 
 def parse_multipart_audio_request(raw_body: bytes, content_type: str) -> AudioAnalysisRequest:
-    from email import policy as email_policy
-    from email.parser import BytesParser
-
-    message_bytes = (
-        f"Content-Type: {content_type}\r\n"
-        "MIME-Version: 1.0\r\n"
-        "\r\n"
-    ).encode("utf-8") + raw_body
-    message = BytesParser(policy=email_policy.default).parsebytes(message_bytes)
-    if not message.is_multipart():
-        raise ValidationError("multipart audio request must contain form-data parts")
+    parts = parse_multipart_form(raw_body, content_type)
 
     fields: dict[str, str] = {}
     audio_bytes: bytes | None = None
-    seen: set[str] = set()
-
-    for part in message.iter_parts():
-        name = part.get_param("name", header="content-disposition")
-        if not name:
-            raise ValidationError("multipart part is missing a form-data name")
-        if name in seen:
-            raise ValidationError(f"duplicate multipart field: {name}")
-        seen.add(name)
-        payload_bytes = part.get_payload(decode=True) or b""
-        if name == "audio":
-            audio_bytes = payload_bytes
+    for part in parts:
+        if part.name == "audio":
+            audio_bytes = part.payload
         else:
             try:
-                fields[name] = payload_bytes.decode("utf-8").strip()
+                fields[part.name] = part.payload.decode("utf-8").strip()
             except UnicodeDecodeError as exc:
-                raise ValidationError(f"multipart field {name} must be UTF-8 text") from exc
+                raise ValidationError(f"multipart field {part.name} must be UTF-8 text") from exc
 
     if audio_bytes is None:
         raise ValidationError("multipart audio request must include audio part")
@@ -326,20 +302,38 @@ def parse_multipart_audio_request(raw_body: bytes, content_type: str) -> AudioAn
     if not mime_type:
         raise ValidationError("mime_type must be a non-empty string")
 
-    duration_seconds: float | None = None
-    raw_dur = fields.get("duration_seconds")
-    if raw_dur is not None:
-        try:
-            duration_seconds = float(raw_dur)
-            if duration_seconds < 0:
-                raise ValueError
-        except ValueError as exc:
-            raise ValidationError("duration_seconds must be a non-negative number") from exc
-
     return AudioAnalysisRequest(
         request_id=request_id,
         video_uuid=video_uuid,
         audio_bytes=audio_bytes,
         mime_type=mime_type,
-        duration_seconds=duration_seconds,
+    )
+
+
+def parse_multipart_batch_request(raw_body: bytes, content_type: str) -> BatchAnalysisRequest:
+    parts = parse_multipart_form(raw_body, content_type)
+
+    metadata_payload: bytes | None = None
+    frame_bytes_by_field: dict[str, bytes] = {}
+    frame_content_types_by_field: dict[str, str] = {}
+
+    for part in parts:
+        if part.name == "metadata":
+            metadata_payload = part.payload
+            continue
+        frame_bytes_by_field[part.name] = part.payload
+        frame_content_types_by_field[part.name] = part.content_type
+
+    if metadata_payload is None:
+        raise ValidationError("multipart request must include metadata part")
+
+    try:
+        metadata = json.loads(metadata_payload.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValidationError("metadata part must be valid UTF-8 JSON") from exc
+
+    return parse_batch_request(
+        metadata,
+        frame_bytes_by_field=frame_bytes_by_field,
+        frame_content_types_by_field=frame_content_types_by_field,
     )

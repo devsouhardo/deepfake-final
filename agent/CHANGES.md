@@ -98,8 +98,8 @@ A new diagnostic CLI command exercises the production multipart flow using local
 Start the agent:
 
 ```bash
-cd deepfake-web2/agent
-source .venv/bin/activate
+cd agent
+uv sync
 deepfake-agent serve --host 127.0.0.1 --port 8002
 ```
 
@@ -114,22 +114,26 @@ deepfake-agent test-channel ./channels/Unbox-Therapy \
 Run a local video at 4 fps for the full duration:
 
 ```bash
-deepfake-agent test-channel-4fps ./channels/Unbox-Therapy \
+deepfake-agent test-channel ./channels/Unbox-Therapy \
   --video V9 \
+  --fps 4 \
   --agent-url http://127.0.0.1:8002
 ```
 
 Run every video in a channel:
 
 ```bash
-deepfake-agent test-channel-all ./channels/Unbox-Therapy \
+deepfake-agent test-channel ./channels/Unbox-Therapy \
+  --all \
   --agent-url http://127.0.0.1:8002
 ```
 
 Run every video in a channel at 4 fps:
 
 ```bash
-deepfake-agent test-channel-all-4fps ./channels/Unbox-Therapy \
+deepfake-agent test-channel ./channels/Unbox-Therapy \
+  --all \
+  --fps 4 \
   --agent-url http://127.0.0.1:8002
 ```
 
@@ -145,9 +149,9 @@ deepfake-agent test-channel ./channels/Unbox-Therapy \
 Sampling policy:
 
 ```text
-test-channel: first 5 seconds at 4 fps, then 1 fps
-test-channel-4fps: full video at 4 fps
-batch size: 20 frames for both commands
+test-channel (default): first 5 seconds at 4 fps, then 1 fps
+test-channel --fps 4: full video at 4 fps
+batch size: 20 frames
 ```
 
 This command requires `ffmpeg` and `ffprobe` on `PATH`.
@@ -156,7 +160,6 @@ This command requires `ffmpeg` and `ffprobe` on `PATH`.
 
 - Audio analysis remains JSON/base64.
 - The agent response contract remains JSON.
-- Vector/cache metadata remains accepted as optional request metadata.
 - The agent still returns batch-level verdicts only.
 - No Git remote operations are required for these changes.
 
@@ -165,5 +168,5 @@ This command requires `ffmpeg` and `ffprobe` on `PATH`.
 The updated agent test suite passed locally:
 
 ```text
-38 passed
+42 passed
 ```

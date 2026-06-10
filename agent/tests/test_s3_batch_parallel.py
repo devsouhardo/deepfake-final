@@ -53,7 +53,6 @@ def test_download_frames_parallel_preserves_order_and_overlaps(monkeypatch: pyte
         "is_final_batch": False,
         "frame_count": 4,
         "frames": [_frame_payload(i) for i in range(1, 5)],
-        "vector_match": None,
     }
 
     started = time.monotonic()
