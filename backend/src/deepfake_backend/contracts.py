@@ -76,17 +76,6 @@ class FramesUploadBody(BaseModel):
         return self
 
 
-class AnalyzeRequest(BaseModel):
-    user_id: str = Field(..., min_length=1)
-    scan_id: str = Field(..., min_length=1)
-    """Enqueue agent jobs for all batches previously uploaded for this scan."""
-
-    uid: str | None = Field(
-        default=None,
-        description="Optional uid forwarded to agent metadata (e.g. youtube:VIDEO_ID)",
-    )
-
-
 class JobStatusResponse(BaseModel):
     job_id: str
     status: Literal["queued", "running", "completed", "failed", "rate_limited"]
@@ -96,19 +85,6 @@ class JobStatusResponse(BaseModel):
     batch_index: int | None = None
     error: str | None = None
     agent_response: dict[str, Any] | None = None
-
-
-class VideoResultsResponse(BaseModel):
-    video_id: str
-    scan_id: str
-    user_id: str | None = None
-    total_jobs: int
-    completed_jobs: int
-    failed_jobs: int
-    verdict: Literal["pending", "deepfake", "authentic", "error"] = "pending"
-    max_confidence: int = 0
-    suspicious_frame_numbers: list[int] = Field(default_factory=list)
-    job_ids: list[str] = Field(default_factory=list)
 
 
 class CheckFirstResponse(BaseModel):
@@ -187,15 +163,9 @@ class CheckStartResponse(BaseModel):
     outcome: Literal["deepfake", "real", "partial", "new"]
     session_id: int | None = None
     message: str | None = None
-    final_status: Literal["Deepfake", "Real", "Not Sure"] | None = None
     checked_ranges: list[CheckedRange] = Field(default_factory=list)
     check_first: CheckFirstResponse | None = None
-    account: AccountResponse | None = None
 
 
 class CheckoutSessionResponse(BaseModel):
     url: str
-
-
-# Alias used by check_start module
-AccountSnapshot = AccountResponse

@@ -8,6 +8,7 @@ import asyncpg
 from .auth import AuthUser
 from .config import Settings, get_settings
 from .db import get_pool
+from .db_rows import account_row_to_dict
 
 ACCOUNT_COLUMNS = """
     user_id, full_name, email, phone_number, phone_verified_at, signup_method,
@@ -18,27 +19,6 @@ ACCOUNT_COLUMNS = """
     deepfake_found_today, real_found_today, partial_clean_today, not_sure_today,
     last_checked_at, last_payment_checked_at, created_at, updated_at
 """
-
-
-def _row_to_dict(record: asyncpg.Record) -> dict[str, Any]:
-    d = dict(record)
-    for key in (
-        "phone_verified_at",
-        "card_added_at",
-        "trial_started_at",
-        "trial_ends_at",
-        "last_checked_at",
-        "last_payment_checked_at",
-        "created_at",
-        "updated_at",
-    ):
-        val = d.get(key)
-        if val is not None and hasattr(val, "isoformat"):
-            d[key] = val.isoformat()
-    usage = d.get("usage_date")
-    if isinstance(usage, date):
-        d["usage_date"] = usage.isoformat()
-    return d
 
 
 class UserAccountsStore:
@@ -63,7 +43,7 @@ class UserAccountsStore:
             )
             if not row:
                 return None
-            account = _row_to_dict(row)
+            account = account_row_to_dict(row)
             return await self._maybe_reset_daily(conn, account)
 
     async def ensure_account(self, user_id: str) -> dict[str, Any]:
@@ -141,7 +121,38 @@ class UserAccountsStore:
             f"SELECT {ACCOUNT_COLUMNS} FROM public.user_accounts WHERE user_id = $1",
             account["user_id"],
         )
-        return _row_to_dict(row) if row else account
+        return account_row_to_dict(row) if row else account
+
+    async def _sync_phone(
+        self,
+        user_id: str,
+        *,
+        phone_number: str | None,
+        verified_at: datetime | None,
+        email: str | None = None,
+        full_name: str | None = None,
+    ) -> None:
+        async with self._pool.acquire() as conn:
+            await conn.execute(
+                """
+                UPDATE public.user_accounts SET
+                    phone_number = COALESCE($2, phone_number),
+                    phone_verified_at = COALESCE(phone_verified_at, $3),
+                    onboarding_status = CASE
+                        WHEN onboarding_status = 'phone_required' THEN 'card_required'
+                        ELSE onboarding_status
+                    END,
+                    email = COALESCE($4, email),
+                    full_name = COALESCE($5, full_name),
+                    updated_at = NOW()
+                WHERE user_id = $1
+                """,
+                user_id,
+                phone_number,
+                verified_at,
+                email,
+                full_name,
+            )
 
     async def sync_phone_from_jwt(
         self,
@@ -155,24 +166,11 @@ class UserAccountsStore:
             return account
         if account.get("phone_verified_at"):
             return account
-        now = datetime.now(tz=UTC)
-        async with self._pool.acquire() as conn:
-            await conn.execute(
-                """
-                UPDATE public.user_accounts SET
-                    phone_number = COALESCE($2, phone_number),
-                    phone_verified_at = COALESCE(phone_verified_at, $3),
-                    onboarding_status = CASE
-                        WHEN onboarding_status = 'phone_required' THEN 'card_required'
-                        ELSE onboarding_status
-                    END,
-                    updated_at = NOW()
-                WHERE user_id = $1
-                """,
-                user_id,
-                phone_number,
-                now,
-            )
+        await self._sync_phone(
+            user_id,
+            phone_number=phone_number,
+            verified_at=datetime.now(tz=UTC),
+        )
         refreshed = await self.get_account(user_id)
         return refreshed or account
 
@@ -196,28 +194,14 @@ class UserAccountsStore:
             return account
 
         phone_number = auth_user.phone or account.get("phone_number")
-        now = datetime.now(tz=UTC)
-        async with self._pool.acquire() as conn:
-            await conn.execute(
-                """
-                UPDATE public.user_accounts SET
-                    phone_number = COALESCE($2, phone_number),
-                    phone_verified_at = COALESCE(phone_verified_at, $3),
-                    onboarding_status = CASE
-                        WHEN onboarding_status = 'phone_required' THEN 'card_required'
-                        ELSE onboarding_status
-                    END,
-                    email = COALESCE($4, email),
-                    full_name = COALESCE($5, full_name),
-                    updated_at = NOW()
-                WHERE user_id = $1
-                """,
-                auth_user.user_id,
-                phone_number,
-                now,
-                auth_user.email,
-                auth_user.user_metadata.get("full_name") or auth_user.user_metadata.get("name"),
-            )
+        await self._sync_phone(
+            auth_user.user_id,
+            phone_number=phone_number,
+            verified_at=datetime.now(tz=UTC),
+            email=auth_user.email,
+            full_name=auth_user.user_metadata.get("full_name")
+            or auth_user.user_metadata.get("name"),
+        )
         refreshed = await self.get_account(auth_user.user_id)
         return refreshed or account
 

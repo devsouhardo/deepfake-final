@@ -4,9 +4,10 @@ from unittest.mock import MagicMock
 import pytest
 
 from deepfake_backend.config import Settings
+from deepfake_common import create_s3_client
+
 from deepfake_backend.storage import (
     DecodedFrameUpload,
-    _s3_client_for_config,
     delete_objects_by_keys,
     frame_object_key,
     sanitize_segment,
@@ -56,9 +57,9 @@ def test_delete_objects_by_keys_calls_delete_object(monkeypatch: pytest.MonkeyPa
 
 
 def test_upload_frame_bytes_accepts_unhashable_settings(monkeypatch: pytest.MonkeyPatch) -> None:
-    _s3_client_for_config.cache_clear()
+    create_s3_client.cache_clear()
     mock_client = MagicMock()
-    monkeypatch.setattr("deepfake_backend.storage.boto3.client", lambda *_, **__: mock_client)
+    monkeypatch.setattr("deepfake_common.s3_client.boto3.client", lambda *_, **__: mock_client)
     settings = Settings(
         supabase_s3_endpoint="http://localhost:9000",
         supabase_s3_bucket="mybucket",
@@ -86,9 +87,9 @@ def test_thumbnail_object_key_shape() -> None:
 
 
 def test_upload_thumbnail_bytes_uses_thumbnails_bucket(monkeypatch: pytest.MonkeyPatch) -> None:
-    _s3_client_for_config.cache_clear()
+    create_s3_client.cache_clear()
     mock_client = MagicMock()
-    monkeypatch.setattr("deepfake_backend.storage.boto3.client", lambda *_, **__: mock_client)
+    monkeypatch.setattr("deepfake_common.s3_client.boto3.client", lambda *_, **__: mock_client)
     settings = Settings(
         supabase_s3_endpoint="http://localhost:9000",
         supabase_s3_bucket="frames",

@@ -9,6 +9,12 @@ src/deepfake_backend/check_start.py
 src/deepfake_backend/config.py
 src/deepfake_backend/contracts.py
 src/deepfake_backend/db.py
+src/deepfake_backend/db_rows.py
+src/deepfake_backend/deps.py
+src/deepfake_backend/helpers.py
+src/deepfake_backend/job_data.py
+src/deepfake_backend/job_helpers.py
+src/deepfake_backend/job_status.py
 src/deepfake_backend/main.py
 src/deepfake_backend/redis_store.py
 src/deepfake_backend/response_mappers.py
@@ -25,6 +31,14 @@ src/deepfake_backend.egg-info/top_level.txt
 src/deepfake_backend/billing/__init__.py
 src/deepfake_backend/billing/stripe_service.py
 src/deepfake_backend/routes/__init__.py
+src/deepfake_backend/routes/account.py
+src/deepfake_backend/routes/billing.py
+src/deepfake_backend/routes/check.py
+src/deepfake_backend/routes/deps.py
+src/deepfake_backend/routes/health.py
+src/deepfake_backend/routes/helpers.py
+src/deepfake_backend/routes/jobs.py
+src/deepfake_backend/routes/videos.py
 tests/test_account_gates.py
 tests/test_app.py
 tests/test_auth.py
@@ -36,3 +50,5 @@ tests/test_delete_frames.py
 tests/test_redis_store.py
 tests/test_storage.py
 tests/test_stripe_checkout.py
+tests/test_user_checks_history.py
+tests/test_user_sync.py

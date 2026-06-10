@@ -1,88 +1,14 @@
-import json
-from datetime import UTC, datetime, timedelta
-
-import jwt
 import pytest
 from fastapi.testclient import TestClient
 
 from deepfake_backend.config import Settings
 from deepfake_backend.main import create_app, get_settings
-
-
-def _bearer(secret: str = "test-secret") -> dict[str, str]:
-    token = jwt.encode(
-        {
-            "sub": "user-1",
-            "exp": datetime.now(tz=UTC) + timedelta(hours=1),
-            "aud": "authenticated",
-        },
-        secret,
-        algorithm="HS256",
-    )
-    return {"Authorization": f"Bearer {token}"}
-
-
-class FakeJobStore:
-    async def get_job(self, job_id: str) -> dict[str, str]:
-        return {
-            "job_id": job_id,
-            "status": "completed",
-            "user_id": "user-1",
-            "video_id": "video-1",
-            "scan_id": "scan-1",
-            "batch_index": "1",
-            "error": "",
-            "agent_response": json.dumps({"status": "ok", "confidence": 88}),
-        }
-
-
-class FakeUploadJobStore:
-    async def register_batch_manifest(
-        self,
-        *,
-        video_id: str,
-        scan_id: str,
-        batch_index: int,
-        manifest: dict,
-    ) -> None:
-        self.manifest = {
-            "video_id": video_id,
-            "scan_id": scan_id,
-            "batch_index": batch_index,
-            "manifest": manifest,
-        }
-
-    async def enqueue_job_if_absent(
-        self,
-        *,
-        user_id: str,
-        video_id: str,
-        scan_id: str,
-        batch_index: int,
-        uid: str | None,
-    ) -> tuple[str, bool]:
-        return "job-1", True
-
-    async def invalidate_user_check_history_cache(self, user_id: str) -> None:
-        self.invalidated_user = user_id
-
-
-class FakeCheckFirstStore:
-    def __init__(self) -> None:
-        self.thumbnails: dict[str, str] = {}
-        self.touch_calls = 0
-
-    async def touch_processing(self, **kwargs: object) -> None:
-        self.touch_calls += 1
-
-    async def get_thumbnail_object_key(self, video_uuid: str) -> str | None:
-        return self.thumbnails.get(video_uuid)
-
-    async def set_thumbnail_if_absent(self, video_uuid: str, object_key: str) -> bool:
-        if video_uuid in self.thumbnails:
-            return False
-        self.thumbnails[video_uuid] = object_key
-        return True
+from fakes import (
+    FakeCheckFirstStore,
+    FakeJobStore,
+    FakeUploadJobStore,
+    bearer,
+)
 
 
 def _frames_payload(*, batch_index: int = 1) -> dict:
@@ -154,7 +80,7 @@ def test_upload_frames_offloads_s3_upload(monkeypatch: pytest.MonkeyPatch) -> No
 
     response = client.post(
         "/v1/videos/video-1/frames",
-        headers=_bearer("test-secret"),
+        headers=bearer("test-secret"),
         json=_frames_payload(batch_index=1),
     )
 
@@ -184,7 +110,7 @@ def test_upload_frames_first_batch_stores_thumbnail(monkeypatch: pytest.MonkeyPa
     job_store = FakeUploadJobStore()
     app = create_app(settings)
     monkeypatch.setattr("deepfake_backend.storage.upload_frame_bytes", fake_upload_frame_bytes)
-    monkeypatch.setattr("deepfake_backend.main.upload_thumbnail_bytes_async", fake_upload_thumbnail_bytes_async)
+    monkeypatch.setattr("deepfake_backend.helpers.upload_thumbnail_bytes_async", fake_upload_thumbnail_bytes_async)
     client = TestClient(app)
     app.state.check_first_store = cf_store
     app.state.job_store = job_store
@@ -192,7 +118,7 @@ def test_upload_frames_first_batch_stores_thumbnail(monkeypatch: pytest.MonkeyPa
 
     response = client.post(
         "/v1/videos/video-1/frames",
-        headers=_bearer("test-secret"),
+        headers=bearer("test-secret"),
         json=_frames_payload(batch_index=1),
     )
 
@@ -205,7 +131,7 @@ def test_upload_frames_first_batch_stores_thumbnail(monkeypatch: pytest.MonkeyPa
     thumb_calls.clear()
     second = client.post(
         "/v1/videos/video-1/frames",
-        headers=_bearer("test-secret"),
+        headers=bearer("test-secret"),
         json=_frames_payload(batch_index=1),
     )
     assert second.status_code == 200
@@ -230,7 +156,7 @@ def test_upload_frames_later_batch_skips_thumbnail(monkeypatch: pytest.MonkeyPat
     cf_store = FakeCheckFirstStore()
     app = create_app(settings)
     monkeypatch.setattr("deepfake_backend.storage.upload_frame_bytes", fake_upload_frame_bytes)
-    monkeypatch.setattr("deepfake_backend.main.upload_thumbnail_bytes_async", fake_upload_thumbnail_bytes_async)
+    monkeypatch.setattr("deepfake_backend.helpers.upload_thumbnail_bytes_async", fake_upload_thumbnail_bytes_async)
     client = TestClient(app)
     app.state.check_first_store = cf_store
     app.state.job_store = FakeUploadJobStore()
@@ -243,7 +169,7 @@ def test_upload_frames_later_batch_skips_thumbnail(monkeypatch: pytest.MonkeyPat
 
     response = client.post(
         "/v1/videos/video-1/frames",
-        headers=_bearer("test-secret"),
+        headers=bearer("test-secret"),
         json=payload,
     )
 

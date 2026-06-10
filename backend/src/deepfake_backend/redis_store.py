@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import uuid
 import zlib
 from collections import OrderedDict
@@ -15,6 +16,8 @@ import httpx
 from .check_first_store import sync_check_first_after_job
 from .config import Settings, get_settings
 from .storage import delete_objects_by_keys
+
+logger = logging.getLogger(__name__)
 
 KEY_USERS_ACTIVE = "df:users:active"
 KEY_SCHEDULER_CURSOR = "df:scheduler:user_cursor"
@@ -173,6 +176,17 @@ class JobStore:
         pipe.expire(_scan_batch_indices_key(video_id, scan_id), ttl)
         await pipe.execute()
 
+    async def get_batch_manifest(
+        self,
+        video_id: str,
+        scan_id: str,
+        batch_index: int,
+    ) -> dict[str, Any] | None:
+        raw = await self._r.get(_scan_batch_manifest_key(video_id, scan_id, batch_index))
+        if not raw:
+            return None
+        return json.loads(raw)
+
     async def enqueue_job_if_absent(
         self,
         *,
@@ -189,10 +203,9 @@ class JobStore:
         if existing:
             return existing, False
 
-        raw = await self._r.get(_scan_batch_manifest_key(video_id, scan_id, batch_index))
-        if not raw:
+        manifest = await self.get_batch_manifest(video_id, scan_id, batch_index)
+        if not manifest:
             raise ValueError(f"missing manifest for batch {batch_index}")
-        manifest = json.loads(raw)
         job_id = str(uuid.uuid4())
         agent_payload = self._build_agent_s3_payload(
             manifest=manifest,
@@ -231,32 +244,6 @@ class JobStore:
         await pipe.execute()
         return job_id, True
 
-    async def enqueue_analyze_scan(
-        self,
-        *,
-        user_id: str,
-        video_id: str,
-        scan_id: str,
-        uid: str | None,
-    ) -> list[str]:
-        """Enqueue one job per stored batch that is not already enqueued; return newly created job ids."""
-        indices = await self._r.smembers(_scan_batch_indices_key(video_id, scan_id))
-        if not indices:
-            return []
-        batch_indices = sorted(int(x) for x in indices)
-        created: list[str] = []
-        for bi in batch_indices:
-            job_id, was_created = await self.enqueue_job_if_absent(
-                user_id=user_id,
-                video_id=video_id,
-                scan_id=scan_id,
-                batch_index=bi,
-                uid=uid,
-            )
-            if was_created:
-                created.append(job_id)
-        return created
-
     def _build_agent_s3_payload(
         self,
         *,
@@ -288,21 +275,11 @@ class JobStore:
             "is_final_batch": meta["is_final_batch"],
             "frame_count": meta["frame_count"],
             "frames": frames_meta,
-            "vector_match": None,
         }
 
     async def get_job(self, job_id: str) -> dict[str, Any] | None:
         data = await self._r.hgetall(_job_key(job_id))
         return data if data else None
-
-    async def get_scan_results(self, video_id: str, scan_id: str) -> dict[str, Any] | None:
-        prog = await self._r.hgetall(_scan_progress_key(video_id, scan_id))
-        if not prog:
-            return None
-        job_ids = await self._r.lrange(_scan_job_ids_key(video_id, scan_id), 0, -1)
-        prog = dict(prog)
-        prog["job_ids"] = job_ids
-        return prog
 
     async def fair_dequeue_job_id(self) -> str | None:
         """Round-robin across users with pending jobs (atomic Lua, single round-trip)."""
@@ -335,8 +312,13 @@ class JobStore:
         await self._increment_scan_progress(data["video_id"], data["scan_id"], success=True, response=response)
         try:
             await sync_check_first_after_job(self, job_id, agent_response=response)
-        except Exception:
-            pass  # check_first must not break job completion
+        except Exception as exc:
+            logger.error(
+                "check_first sync failed after job completion job_id=%s: %s",
+                job_id,
+                exc,
+                exc_info=True,
+            )
 
     async def mark_job_failed(
         self,
@@ -362,8 +344,13 @@ class JobStore:
                         failed=True,
                         error_message=error,
                     )
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.warning(
+                        "check_first sync failed after job failure job_id=%s: %s",
+                        job_id,
+                        exc,
+                        exc_info=True,
+                    )
 
     async def requeue_job_front(self, job_id: str) -> None:
         """Put job back at tail of user's queue after rate limit wait."""

@@ -1,0 +1,96 @@
+from __future__ import annotations
+
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+
+from ..auth import AuthUser, get_current_user
+from ..config import Settings, get_settings
+from ..contracts import AccountResponse, UserCheckHistoryResponse
+from ..redis_store import JobStore
+from ..user_accounts_store import UserAccountsStore
+from ..user_video_checks_store import UserVideoChecksStore
+from ..deps import get_job_store, get_user_accounts_store, get_user_video_checks_store
+from ..helpers import account_to_response, history_row_to_item, resolve_account_for_user
+
+router = APIRouter()
+
+
+@router.get("/v1/me/account")
+async def get_my_account(
+    user: AuthUser = Depends(get_current_user),
+    settings: Settings = Depends(get_settings),
+    accounts: UserAccountsStore | None = Depends(get_user_accounts_store),
+) -> AccountResponse:
+    if accounts is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="user database is not enabled",
+        )
+    account = await resolve_account_for_user(user, accounts, settings)
+    return account_to_response(account, settings)
+
+
+@router.get("/v1/me/checks", response_model=UserCheckHistoryResponse)
+async def get_my_checks(
+    user: AuthUser = Depends(get_current_user),
+    limit: int = Query(default=10, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    cursor: str | None = Query(default=None),
+    all: bool = Query(default=False, alias="all"),
+    refresh: bool = Query(default=False),
+    sessions: UserVideoChecksStore | None = Depends(get_user_video_checks_store),
+    job_store: JobStore = Depends(get_job_store),
+    settings: Settings = Depends(get_settings),
+) -> UserCheckHistoryResponse:
+    if sessions is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="user database is not enabled",
+        )
+
+    if all:
+        if refresh:
+            await job_store.invalidate_user_check_history_cache(user.user_id)
+        cached = await job_store.get_user_check_history_cache(user.user_id)
+        if cached is not None:
+            checks = [history_row_to_item(row, settings=settings) for row in cached]
+            total = len(checks)
+            return UserCheckHistoryResponse(
+                checks=checks,
+                total=total,
+                limit=total,
+                offset=0,
+            )
+        rows = await sessions.list_all_for_user(
+            user.user_id,
+            max_rows=settings.history_cache_max_rows,
+        )
+        await job_store.set_user_check_history_cache(user.user_id, rows)
+        checks = [history_row_to_item(row, settings=settings) for row in rows]
+        total = len(checks)
+        return UserCheckHistoryResponse(
+            checks=checks,
+            total=total,
+            limit=total,
+            offset=0,
+        )
+
+    total = await sessions.count_for_user(user.user_id)
+    rows = await sessions.list_recent_for_user(
+        user.user_id,
+        limit=limit,
+        offset=offset,
+        before_started_at=cursor,
+    )
+    checks = [history_row_to_item(row, settings=settings) for row in rows]
+    next_cursor: str | None = None
+    if len(rows) == limit and rows:
+        last_started = rows[-1].get("started_at")
+        if last_started:
+            next_cursor = str(last_started)
+    return UserCheckHistoryResponse(
+        checks=checks,
+        total=total,
+        limit=limit,
+        offset=offset,
+        next_cursor=next_cursor,
+    )

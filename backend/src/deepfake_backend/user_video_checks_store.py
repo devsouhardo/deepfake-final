@@ -7,24 +7,13 @@ import asyncpg
 
 from .config import Settings, get_settings
 from .db import get_pool
+from .db_rows import session_row_to_dict
 
 SESSION_COLUMNS = """
     id, user_id, video_uuid, checked_from_second, checked_to_second,
     result_shown, session_status, frames_sent_count, agent_batches_completed,
     started_at, ended_at, created_at
 """
-
-
-def _row_to_dict(record: asyncpg.Record) -> dict[str, Any]:
-    d = dict(record)
-    for key in ("started_at", "ended_at", "created_at"):
-        val = d.get(key)
-        if val is not None and hasattr(val, "isoformat"):
-            d[key] = val.isoformat()
-    for key in ("checked_from_second", "checked_to_second"):
-        if d.get(key) is not None:
-            d[key] = float(d[key])
-    return d
 
 
 class UserVideoChecksStore:
@@ -69,27 +58,7 @@ class UserVideoChecksStore:
                 f"SELECT {SESSION_COLUMNS} FROM public.user_video_checks WHERE id = $1",
                 session_id,
             )
-            return _row_to_dict(full)  # type: ignore[arg-type]
-
-    async def find_active_session(
-        self,
-        user_id: str,
-        video_uuid: str,
-    ) -> dict[str, Any] | None:
-        async with self._pool.acquire() as conn:
-            row = await conn.fetchrow(
-                f"""
-                SELECT {SESSION_COLUMNS}
-                FROM public.user_video_checks
-                WHERE user_id = $1 AND video_uuid = $2
-                  AND session_status IN ('started', 'processing')
-                ORDER BY started_at DESC
-                LIMIT 1
-                """,
-                user_id,
-                video_uuid,
-            )
-            return _row_to_dict(row) if row else None
+            return session_row_to_dict(full)  # type: ignore[arg-type]
 
     async def find_latest_session(
         self,
@@ -110,36 +79,7 @@ class UserVideoChecksStore:
                 user_id,
                 video_uuid,
             )
-            return _row_to_dict(row) if row else None
-
-    async def mark_processing(self, session_id: int) -> None:
-        async with self._pool.acquire() as conn:
-            await conn.execute(
-                """
-                UPDATE public.user_video_checks
-                SET session_status = 'processing'
-                WHERE id = $1 AND session_status = 'started'
-                """,
-                session_id,
-            )
-
-    async def increment_frames(self, session_id: int, count: int) -> None:
-        if count <= 0:
-            return
-        async with self._pool.acquire() as conn:
-            await conn.execute(
-                """
-                UPDATE public.user_video_checks
-                SET frames_sent_count = frames_sent_count + $2,
-                    session_status = CASE
-                        WHEN session_status = 'started' THEN 'processing'
-                        ELSE session_status
-                    END
-                WHERE id = $1
-                """,
-                session_id,
-                count,
-            )
+            return session_row_to_dict(row) if row else None
 
     async def increment_batches(self, session_id: int) -> None:
         async with self._pool.acquire() as conn:
@@ -263,7 +203,7 @@ class UserVideoChecksStore:
                 )
             out: list[dict[str, Any]] = []
             for row in rows:
-                item = _row_to_dict(row)
+                item = session_row_to_dict(row)
                 score = item.get("confidence_score")
                 if score is not None:
                     item["confidence_score"] = float(score)

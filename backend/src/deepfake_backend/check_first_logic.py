@@ -35,10 +35,6 @@ def merge_ranges(
     return merged
 
 
-def total_covered_seconds(ranges: list[dict[str, float]]) -> float:
-    return sum(max(0.0, r["end_seconds"] - r["start_seconds"]) for r in ranges)
-
-
 def compute_coverage(
     checked_ranges: list[dict[str, float]],
     video_length_seconds: float,

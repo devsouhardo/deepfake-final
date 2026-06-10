@@ -4,6 +4,7 @@ Version: 0.1.0
 Summary: Orchestrator: Supabase S3 frame storage, Redis scheduling, Gemini quota limits
 Requires-Python: <3.14,>=3.11
 Description-Content-Type: text/markdown
+Requires-Dist: deepfake-common
 Requires-Dist: fastapi<1,>=0.115
 Requires-Dist: uvicorn[standard]<1,>=0.32
 Requires-Dist: redis<6,>=5.2
@@ -53,6 +54,7 @@ See [.env.example](.env.example).
 - `GET /billing/return/success` — Stripe checkout success page (close tab, return to extension)
 - `GET /billing/return/cancel` — Stripe checkout canceled
 - `GET /billing/return/portal` — Stripe customer portal return
+- `GET /v1/me/checks` — user check history (requires auth when `USER_DB_ENABLED=true`)
 - `GET /v1/me/account` — user account status (requires auth when `USER_DB_ENABLED=true`)
 - `POST /v1/billing/checkout-session` — create Stripe Checkout URL
 - `POST /v1/billing/portal-session` — create Stripe Customer Portal URL
@@ -73,5 +75,13 @@ CHECK_FIRST_ENABLED=true
 If you use the **Transaction pooler** (port `6543`), also set `DATABASE_USE_TRANSACTION_POOLER=true`.
 
 Workers update `check_first` after each batch job completes or fails. The Chrome extension reads via `GET /v1/check-first/...` when `VITE_BACKEND_BASE` is set.
+
+### History thumbnails
+
+1. Create a **`thumbnails`** bucket in Supabase Storage and enable **public read** on that bucket only (keep `frames` private).
+2. Run [`migrations/007_check_first_thumbnail.sql`](migrations/007_check_first_thumbnail.sql) after prior migrations.
+3. Set `SUPABASE_S3_THUMBNAILS_BUCKET=thumbnails` in `.env`.
+
+On the first frame batch of a scan (`batch_index=0`), the backend stores the first captured frame in the thumbnails bucket and records its key on `check_first`. History API responses include a public `thumbnail_url`.
 
 Set `CHECK_FIRST_ENABLED=false` to run without Postgres (Redis-only mode).

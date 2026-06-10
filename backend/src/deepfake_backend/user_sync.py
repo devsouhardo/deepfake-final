@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-import json
 import logging
 from typing import Any
 
 from .check_first_logic import video_uuid_from_job
+from .job_helpers import uid_from_job_data
 from .user_accounts_store import UserAccountsStore
 from .user_video_checks_store import UserVideoChecksStore
 
@@ -24,7 +24,6 @@ async def sync_user_tables_after_job(
     job_store: Any,
     job_id: str,
     *,
-    agent_response: dict[str, Any] | None = None,
     failed: bool = False,
     check_first_row: dict[str, Any] | None = None,
 ) -> None:
@@ -40,14 +39,7 @@ async def sync_user_tables_after_job(
     if not user_id:
         return
 
-    raw_payload = data.get("agent_payload")
-    uid: str | None = None
-    if raw_payload:
-        try:
-            uid = json.loads(raw_payload).get("uid")
-        except json.JSONDecodeError:
-            uid = None
-
+    uid = uid_from_job_data(data)
     video_uuid = video_uuid_from_job(video_id=data.get("video_id", ""), uid=uid)
     session = await sessions.find_latest_session(user_id, video_uuid)
     if session is None:
