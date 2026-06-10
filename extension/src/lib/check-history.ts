@@ -1,16 +1,9 @@
 import type { TrustLevel } from '../shared/types';
+import { platformLabelFromUuid } from '../shared/platform';
+import { trustLevelForVerdict, verdictLabelForFinalStatus } from '../shared/trust';
 import type { UserCheckHistoryItem } from './backend-api';
 
-export function platformLabelFromUuid(videoUuid: string, platformName: string | null): string {
-  if (platformName) {
-    return platformName;
-  }
-  const prefix = videoUuid.split(':')[0]?.toLowerCase();
-  if (prefix === 'youtube') return 'YouTube';
-  if (prefix === 'twitter') return 'Twitter / X';
-  if (prefix === 'tiktok') return 'TikTok';
-  return prefix ?? 'Video';
-}
+export { platformLabelFromUuid };
 
 const TERMINAL_CHECK_RESULTS = new Set(['Deepfake', 'Real', 'Not Sure']);
 
@@ -25,22 +18,11 @@ export function resolvedCheckResult(item: UserCheckHistoryItem): string | null {
 }
 
 export function trustLevelForCheck(item: UserCheckHistoryItem): TrustLevel {
-  const result = resolvedCheckResult(item);
-  if (result === 'Deepfake') return 'red';
-  if (result === 'Real') return 'green';
-  if (result === 'Not Sure' || result === 'Partial Clean') return 'yellow';
-  if (item.session_status === 'started' || item.session_status === 'processing') return 'yellow';
-  return 'gray';
+  return trustLevelForVerdict(resolvedCheckResult(item), { sessionStatus: item.session_status });
 }
 
 export function verdictLabelForCheck(item: UserCheckHistoryItem): string {
-  const result = resolvedCheckResult(item);
-  if (result) return result;
-  if (item.session_status === 'processing') return 'Checking';
-  if (item.session_status === 'started') return 'In progress';
-  if (item.session_status === 'failed') return 'Failed';
-  if (item.session_status === 'interrupted') return 'Interrupted';
-  return 'Unverified';
+  return verdictLabelForFinalStatus(resolvedCheckResult(item), { sessionStatus: item.session_status });
 }
 
 export function scannedAtForCheck(item: UserCheckHistoryItem): string {
@@ -88,7 +70,6 @@ function bucketForTimestamp(
     month: 'short',
     day: 'numeric'
   });
-  // sortOrder 3+; older days sort by date descending via key
   return { key: `day-${dateKey}`, label, sortOrder: 3 };
 }
 
@@ -115,7 +96,6 @@ export function groupChecksByTime(checks: UserCheckHistoryItem[]): HistoryTimeGr
       if (a.sortOrder !== b.sortOrder) {
         return a.sortOrder - b.sortOrder;
       }
-      // Same calendar day bucket — keys are day-YYYY-MM-DD, newer dates first
       return b.key.localeCompare(a.key);
     })
     .map(({ key, label, items }) => ({ key, label, items }));

@@ -1,0 +1,86 @@
+import type { VideoMetadataPayload, VerifyResult } from '../shared/types';
+import type {
+  AudioCaptureSession,
+  FrameCaptureSession,
+  MediaElement,
+  ShortsScanSession,
+  VerificationIdentityState
+} from './content-types';
+
+export const contentStore = {
+  OVERLAY_ID: 'veri-real-overlay-root',
+  CLASS_BADGE: 'veri-real-badge',
+  CLASS_CHECK_BUTTON: 'veri-real-check-button',
+  CLASS_STATUS_DOT: 'veri-real-status-dot',
+  CLASS_STATUS_TOOLTIP: 'veri-real-status-tooltip',
+  CLASS_CHECK_BUTTON_CHECKING_ACTIVE: 'is-checking-active',
+  VERIFY_MIN_INTERVAL_MS: 3000,
+  MAX_CONCURRENT_VERIFICATIONS: 3,
+  MAX_FRAME_DATA_URL_CHARS: 2_000_000,
+  BACKGROUND_RESPONSE_TIMEOUT_MS: 130_000,
+  VERIFICATION_TTL_MS: 10 * 60 * 1000,
+  MAX_VERIFICATION_IDENTITIES: 50,
+  FRAME_BATCH_SIZE: 20,
+  FRAME_CAPTURE_FPS: 4,
+  FRAME_CAPTURE_INTERVAL_MS: 1000 / 4,
+  FRAME_CAPTURE_WIDTH: 270,
+  FRAME_CAPTURE_HEIGHT: 480,
+  FRAME_CAPTURE_JPEG_QUALITY: 0.82,
+  SHORTS_SCROLL_SCAN_DEBOUNCE_MS: 450,
+  SHORTS_RESTART_THRESHOLD_SECONDS: 2,
+  MAX_CONTEXT_RECOVERY_ATTEMPTS: 3,
+
+  extensionEnabled: true,
+  nextId: 1,
+  inFlightVerifications: 0,
+  hoveredMedia: null as MediaElement | null,
+  lastPointerTarget: null as Element | null,
+  cardMedia: null as MediaElement | null,
+  extensionContextInvalid: false,
+  contextRecoveryAttempts: 0,
+
+  checkButtonsByMedia: new Map<MediaElement, HTMLButtonElement>(),
+  statusDotEl: null as HTMLButtonElement | null,
+  statusTooltipEl: null as HTMLDivElement | null,
+  activeMedia: null as MediaElement | null,
+  activeResult: null as VerifyResult | null,
+  isCheckingActive: false,
+  activeMediaContentIdentity: null as string | null,
+  nextVerificationRequestId: 1,
+  lastScrollY: typeof window !== 'undefined' ? window.scrollY : 0,
+  verificationByIdentity: new Map<string, VerificationIdentityState>(),
+  verificationState: new WeakMap<
+    MediaElement,
+    {
+      lastSignature: string;
+      lastCheckedAt: number;
+      inFlight: boolean;
+    }
+  >(),
+
+  activeFrameCaptureSession: null as FrameCaptureSession | null,
+  activeAudioCaptureSession: null as AudioCaptureSession | null,
+  shortsScanSession: {
+    active: false,
+    startedByUser: false,
+    platform: null,
+    currentVideoId: null,
+    currentScanId: null,
+    scrollTimerId: null,
+    restarting: false,
+    sendAuthorized: false
+  } as ShortsScanSession,
+  regularVideoScanState: {
+    currentVideoId: null as string | null,
+    scanTriggered: false
+  },
+  completedFrameCaptureKeys: new Map<
+    string,
+    {
+      completedAt: string;
+      metadata: VideoMetadataPayload;
+    }
+  >(),
+
+  rafId: null as number | null
+};

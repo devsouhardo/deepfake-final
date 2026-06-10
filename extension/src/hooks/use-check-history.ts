@@ -2,11 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { getUserCheckHistoryAll, type UserCheckHistoryItem } from '../lib/backend-api';
 import { isBackendUnreachableError, friendlyHistoryError } from '../lib/onboarding-errors';
+import { CHECK_HISTORY_BUMP_KEY } from '../shared/storage-keys';
 
 export const HISTORY_PAGE_SIZE = 20;
-const CHECK_HISTORY_BUMP_KEY = 'veriCheckHistoryBump';
 const HISTORY_REFRESH_DEBOUNCE_MS = 400;
-const HISTORY_FINAL_REFRESH_DELAY_MS = 2000;
 
 export function useCheckHistory(session: Session | null) {
   const [allChecks, setAllChecks] = useState<UserCheckHistoryItem[]>([]);
@@ -80,39 +79,21 @@ export function useCheckHistory(session: Session | null) {
     void loadAll(true);
   }, [loadAll]);
 
-  const refetch = useCallback(() => {
-    void loadAll(false);
-  }, [loadAll]);
-
-  const refetchFresh = useCallback(() => {
-    void loadAll(true);
-  }, [loadAll]);
-
   useEffect(() => {
     if (!session?.access_token) {
       return;
     }
 
     let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-    let finalRefreshTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const runRefresh = () => {
-      setPage(1);
-      void loadAll(true);
-    };
 
     const scheduleRefresh = () => {
       if (debounceTimer) {
         clearTimeout(debounceTimer);
       }
-      debounceTimer = setTimeout(runRefresh, HISTORY_REFRESH_DEBOUNCE_MS);
-    };
-
-    const scheduleFinalRefresh = () => {
-      if (finalRefreshTimer) {
-        clearTimeout(finalRefreshTimer);
-      }
-      finalRefreshTimer = setTimeout(runRefresh, HISTORY_FINAL_REFRESH_DELAY_MS);
+      debounceTimer = setTimeout(() => {
+        setPage(1);
+        void loadAll(true);
+      }, HISTORY_REFRESH_DEBOUNCE_MS);
     };
 
     const onStorageChanged = (
@@ -124,30 +105,12 @@ export function useCheckHistory(session: Session | null) {
       }
     };
 
-    const onRuntimeMessage = (message: unknown) => {
-      if (
-        message &&
-        typeof message === 'object' &&
-        (message as { type?: string }).type === 'CHECK_HISTORY_UPDATED'
-      ) {
-        scheduleRefresh();
-        if ((message as { final?: boolean }).final) {
-          scheduleFinalRefresh();
-        }
-      }
-    };
-
     chrome.storage.onChanged.addListener(onStorageChanged);
-    chrome.runtime.onMessage.addListener(onRuntimeMessage);
     return () => {
       if (debounceTimer) {
         clearTimeout(debounceTimer);
       }
-      if (finalRefreshTimer) {
-        clearTimeout(finalRefreshTimer);
-      }
       chrome.storage.onChanged.removeListener(onStorageChanged);
-      chrome.runtime.onMessage.removeListener(onRuntimeMessage);
     };
   }, [session?.access_token, loadAll]);
 
@@ -161,8 +124,6 @@ export function useCheckHistory(session: Session | null) {
     error,
     isBackendUnreachable: error ? isBackendUnreachableError(error) : false,
     goToPage,
-    refresh,
-    refetch,
-    refetchFresh
+    refresh
   };
 }

@@ -1,0 +1,270 @@
+import type {
+  AudioAnalysisRequestMessage,
+  CheckFirstLookupMessage,
+  CheckStartServiceResponse,
+  RuntimeMessage,
+  VerifyMediaMessage,
+  VerifyResult
+} from '../shared/types';
+import { AGENT_BATCH_TIMEOUT_MS, USE_BACKEND_ORCHESTRATOR } from '../shared/config';
+import { CHECK_HISTORY_BUMP_KEY, PENDING_ACCOUNT_FOCUS_KEY } from '../shared/storage-keys';
+import { checkFirstToVerifyResult } from '../shared/trust';
+import { postAudioThroughBackend, postCheckStart, fetchCheckFirst, clearSupabaseSession, storeSupabaseSession } from './backend-client';
+import { postAudioToAgent } from './agent-client';
+import { handleVideoFramesBatch } from './check-first-sync';
+import { setTabIconTrust, updateTabIcon } from './tab-icons';
+
+export async function notifyCheckHistoryUpdated(): Promise<void> {
+  try {
+    await chrome.storage.local.set({ [CHECK_HISTORY_BUMP_KEY]: Date.now() });
+  } catch (err) {
+    console.warn('[VERI-Real] Failed to bump check history:', err);
+  }
+}
+
+function buildAgentOnlyVerifyResult(payload: VerifyMediaMessage['payload']): VerifyResult {
+  if (payload.mediaType === 'video') {
+    return {
+      trustLevel: 'yellow',
+      label: 'Checking',
+      reason: 'Agent frame analysis is running. The extension badge will update as frame batches complete.',
+      source: 'agent',
+      isDeepfake: undefined
+    };
+  }
+
+  return {
+    trustLevel: 'gray',
+    label: 'Neutral (Unverified)',
+    reason: 'Direct agent mode currently analyzes video frame batches only.',
+    source: 'agent',
+    isDeepfake: undefined
+  };
+}
+
+async function handleAudioAnalysis(
+  payload: AudioAnalysisRequestMessage['payload']
+): Promise<{ verdict: 'deepfake' | 'authentic'; confidence: number | null }> {
+  const controller = new AbortController();
+  const timeoutId = setTimeout(() => controller.abort(), AGENT_BATCH_TIMEOUT_MS);
+  try {
+    const binaryStr = atob(payload.audio_base64);
+    const bytes = new Uint8Array(binaryStr.length);
+    for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i);
+    const audioBlob = new Blob([bytes], { type: payload.mime_type.split(';')[0].trim() });
+
+    if (USE_BACKEND_ORCHESTRATOR) {
+      const form = new FormData();
+      form.append('audio', audioBlob, 'audio.webm');
+      form.append('scan_id', payload.scan_id);
+      form.append('mime_type', payload.mime_type);
+      if (payload.duration_seconds != null) form.append('duration_seconds', String(payload.duration_seconds));
+      if (payload.uid) form.append('uid', payload.uid);
+      return await postAudioThroughBackend(payload.video_id, form, controller.signal);
+    }
+
+    const form = new FormData();
+    form.append('audio', audioBlob, 'audio.webm');
+    form.append('request_id', `${payload.scan_id}:audio`);
+    form.append('video_uuid', payload.video_uuid);
+    form.append('mime_type', payload.mime_type);
+    if (payload.duration_seconds != null) form.append('duration_seconds', String(payload.duration_seconds));
+    return await postAudioToAgent(form, controller.signal);
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') {
+      throw new Error('Audio analysis request timed out.');
+    }
+    throw err;
+  } finally {
+    clearTimeout(timeoutId);
+  }
+}
+
+export function registerMessageHandlers(): void {
+  chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendResponse) => {
+    console.log('[VERI-Real] Service Worker received message:', message);
+
+    if (message.type === 'VIDEO_METADATA') {
+      void (async () => {
+        try {
+          console.log('[VERI-Real] Metadata payload:', {
+            timestamp: new Date().toISOString(),
+            ...message.payload
+          });
+          sendResponse({ ok: true });
+        } catch (err) {
+          console.error('[VERI-Real] Metadata forwarding failed:', err);
+          sendResponse({
+            ok: false,
+            error: err instanceof Error ? err.message : String(err)
+          });
+        }
+      })();
+      return true;
+    }
+
+    if (message.type === 'SUPABASE_SESSION') {
+      void (async () => {
+        try {
+          await storeSupabaseSession(message.session);
+          sendResponse({ ok: true });
+        } catch (err) {
+          sendResponse({
+            ok: false,
+            error: err instanceof Error ? err.message : String(err)
+          });
+        }
+      })();
+      return true;
+    }
+
+    if (message.type === 'SIGN_OUT') {
+      void (async () => {
+        try {
+          await clearSupabaseSession();
+          sendResponse({ ok: true });
+        } catch (err) {
+          sendResponse({
+            ok: false,
+            error: err instanceof Error ? err.message : String(err)
+          });
+        }
+      })();
+      return true;
+    }
+
+    if (message.type === 'OPEN_ACCOUNT_SETUP') {
+      void (async () => {
+        try {
+          const tabId = sender.tab?.id;
+          if (tabId !== undefined) {
+            await chrome.sidePanel.open({ tabId });
+          }
+          await chrome.storage.local.set({ [PENDING_ACCOUNT_FOCUS_KEY]: true });
+          await chrome.action.setBadgeText({ text: '!' });
+          await chrome.action.setBadgeBackgroundColor({ color: '#07c7aa' });
+          sendResponse({ ok: true });
+        } catch (err) {
+          sendResponse({
+            ok: false,
+            error: err instanceof Error ? err.message : String(err)
+          });
+        }
+      })();
+      return true;
+    }
+
+    if (message.type === 'CHECK_START') {
+      void (async () => {
+        try {
+          const result = await postCheckStart(message.payload);
+          if (result.ok) {
+            void notifyCheckHistoryUpdated();
+          }
+          sendResponse(result);
+        } catch (err) {
+          console.error('[VERI-Real] check/start failed:', err);
+          sendResponse({
+            ok: false,
+            error: err instanceof Error ? err.message : String(err)
+          } satisfies CheckStartServiceResponse);
+        }
+      })();
+      return true;
+    }
+
+    if (message.type === 'CHECK_FIRST_LOOKUP') {
+      void (async () => {
+        try {
+          const lookup = message as CheckFirstLookupMessage;
+          const record = await fetchCheckFirst(lookup.payload.video_uuid, lookup.payload.url);
+          if (!record) {
+            sendResponse({ ok: true, found: false });
+            return;
+          }
+          sendResponse({
+            ok: true,
+            found: true,
+            record,
+            verifyResult: checkFirstToVerifyResult(record)
+          });
+        } catch (err) {
+          console.error('[VERI-Real] check_first lookup failed:', err);
+          sendResponse({
+            ok: false,
+            found: false,
+            error: err instanceof Error ? err.message : String(err)
+          });
+        }
+      })();
+      return true;
+    }
+
+    if (message.type === 'VIDEO_FRAMES_BATCH') {
+      void (async () => {
+        try {
+          const result = await handleVideoFramesBatch(message.payload, sender.tab?.id);
+          if (USE_BACKEND_ORCHESTRATOR) {
+            void notifyCheckHistoryUpdated();
+          }
+          sendResponse(result);
+        } catch (err) {
+          console.error('[VERI-Real] Agent frame batch forwarding failed:', err);
+          if (sender.tab?.id) {
+            await setTabIconTrust(sender.tab.id, 'gray').catch(() => {});
+          }
+          sendResponse({
+            ok: false,
+            error: err instanceof Error ? err.message : String(err)
+          });
+        }
+      })();
+      return true;
+    }
+
+    if (message.type === 'AUDIO_ANALYSIS_REQUEST') {
+      void (async () => {
+        try {
+          const result = await handleAudioAnalysis(message.payload);
+          sendResponse({ ok: true, ...result });
+        } catch (err) {
+          console.warn('[VERI-Real] Audio analysis failed:', err);
+          sendResponse({
+            ok: false,
+            error: err instanceof Error ? err.message : String(err)
+          });
+        }
+      })();
+      return true;
+    }
+
+    if (message.type !== 'VERIFY_MEDIA') {
+      return false;
+    }
+
+    void (async () => {
+      try {
+        const result = buildAgentOnlyVerifyResult(message.payload);
+        console.log('[VERI-Real] Verification result:', result);
+
+        if (sender.tab?.id) {
+          await updateTabIcon(sender.tab.id, result.trustLevel).catch(() => {});
+        }
+
+        sendResponse(result);
+      } catch (err) {
+        console.error('[VERI-Real] Service Worker Error:', err);
+
+        const fallback: VerifyResult = {
+          trustLevel: 'gray',
+          label: 'Neutral (Unverified)',
+          reason: err instanceof Error ? err.message : 'Backend connection failed',
+          source: 'extension-fallback'
+        };
+        sendResponse(fallback);
+      }
+    })();
+
+    return true;
+  });
+}

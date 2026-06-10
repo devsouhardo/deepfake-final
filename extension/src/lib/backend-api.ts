@@ -1,3 +1,4 @@
+import { AGENT_BASE, BACKEND_BASE, USE_BACKEND_ORCHESTRATOR } from '../shared/config';
 import { friendlyApiError } from './onboarding-errors';
 
 export type UserAccount = {
@@ -32,7 +33,12 @@ export type UserCheckHistoryItem = {
   thumbnail_url?: string | null;
 };
 
-const backendBase = (import.meta.env.VITE_BACKEND_BASE ?? 'http://127.0.0.1:8003').trim();
+function requireBackendBase(): string {
+  if (!USE_BACKEND_ORCHESTRATOR) {
+    throw new Error(backendUnreachableMessage());
+  }
+  return BACKEND_BASE;
+}
 
 function authHeaders(accessToken: string): HeadersInit {
   return {
@@ -42,8 +48,14 @@ function authHeaders(accessToken: string): HeadersInit {
 }
 
 export function backendUnreachableMessage(): string {
+  if (!USE_BACKEND_ORCHESTRATOR) {
+    return (
+      `Account APIs require the orchestrator backend (set VITE_BACKEND_BASE). ` +
+      `Agent-only dev uses ${AGENT_BASE} for frame analysis only.`
+    );
+  }
   return (
-    `Cannot reach backend at ${backendBase}. ` +
+    `Cannot reach backend at ${BACKEND_BASE}. ` +
     'Ensure the backend is running and VITE_BACKEND_BASE is correct.'
   );
 }
@@ -51,7 +63,7 @@ export function backendUnreachableMessage(): string {
 export async function getAccount(accessToken: string): Promise<UserAccount> {
   let res: Response;
   try {
-    res = await fetch(`${backendBase}/v1/me/account`, {
+    res = await fetch(`${requireBackendBase()}/v1/me/account`, {
       headers: authHeaders(accessToken),
       cache: 'no-store'
     });
@@ -85,35 +97,7 @@ export async function getUserCheckHistoryAll(
     if (refresh) {
       params.set('refresh', 'true');
     }
-    res = await fetch(`${backendBase}/v1/me/checks?${params}`, {
-      headers: authHeaders(accessToken),
-      cache: 'no-store'
-    });
-  } catch (err) {
-    if (err instanceof TypeError) {
-      throw new Error(backendUnreachableMessage());
-    }
-    throw err;
-  }
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(friendlyApiError(res.status, text || `Check history fetch failed (${res.status})`));
-  }
-  return res.json() as Promise<UserCheckHistoryResponse>;
-}
-
-export async function getUserCheckHistory(
-  accessToken: string,
-  limit = 10,
-  offset = 0
-): Promise<UserCheckHistoryResponse> {
-  let res: Response;
-  try {
-    const params = new URLSearchParams({
-      limit: String(limit),
-      offset: String(offset)
-    });
-    res = await fetch(`${backendBase}/v1/me/checks?${params}`, {
+    res = await fetch(`${requireBackendBase()}/v1/me/checks?${params}`, {
       headers: authHeaders(accessToken),
       cache: 'no-store'
     });
@@ -133,7 +117,7 @@ export async function getUserCheckHistory(
 export async function createCheckoutSession(accessToken: string): Promise<string> {
   let res: Response;
   try {
-    res = await fetch(`${backendBase}/v1/billing/checkout-session`, {
+    res = await fetch(`${requireBackendBase()}/v1/billing/checkout-session`, {
       method: 'POST',
       headers: authHeaders(accessToken)
     });
@@ -154,7 +138,7 @@ export async function createCheckoutSession(accessToken: string): Promise<string
 export async function createPortalSession(accessToken: string): Promise<string> {
   let res: Response;
   try {
-    res = await fetch(`${backendBase}/v1/billing/portal-session`, {
+    res = await fetch(`${requireBackendBase()}/v1/billing/portal-session`, {
       method: 'POST',
       headers: authHeaders(accessToken)
     });

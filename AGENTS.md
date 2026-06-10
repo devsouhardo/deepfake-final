@@ -10,6 +10,7 @@ This repository is a three-part deepfake detection stack. `extension/` is a Mani
 - `scripts/stop.sh`: stop local agent/backend listeners and the helper Redis container.
 - `scripts/docker-up.sh`: start the Redis, agent, and backend compose stack.
 - `cd extension && pnpm dev`: build the unpacked extension into `dist/`; use `pnpm build` for production.
+- `cd extension && pnpm exec tsc --noEmit`: type-check extension TypeScript (not yet wired into `pnpm build`; run before commits that touch `src/`).
 - `cd backend && uv sync && uv run pytest`: install backend dependencies and run tests.
 - `cd agent && uv sync && uv run pytest`: install agent dependencies and run tests.
 
@@ -19,7 +20,7 @@ Use TypeScript for extension code. Follow existing naming: kebab-case files, Pas
 
 ## Testing Guidelines
 
-Python tests use pytest and are named `test_*.py`. Add or update tests beside the affected package, especially for contract, parsing, storage, auth, and Redis behavior. Validate extension UI changes with `pnpm build`.
+Python tests use pytest and are named `test_*.py`. Add or update tests beside the affected package, especially for contract, parsing, storage, auth, and Redis behavior. Validate extension changes with `pnpm exec tsc --noEmit` and `pnpm build`.
 
 ## Commit & Pull Request Guidelines
 
