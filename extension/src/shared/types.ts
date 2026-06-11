@@ -190,6 +190,29 @@ export interface PingMessage {
   type: 'PING';
 }
 
+export type ActiveTabScanState =
+  | 'unsupported'
+  | 'no_video'
+  | 'ready'
+  | 'checking'
+  | 'result'
+  | 'paused'
+  | 'error';
+
+export interface ActiveTabStatusRequestMessage {
+  type: 'GET_ACTIVE_TAB_STATUS';
+}
+
+export interface ActiveTabStatusResponse {
+  state: ActiveTabScanState;
+  platform?: Platform;
+  platformName?: string;
+  videoId?: string | null;
+  label?: string;
+  reason?: string;
+  trustLevel?: TrustLevel;
+}
+
 export type RuntimeMessage =
   | VerifyMediaMessage
   | VideoMetadataMessage
@@ -200,6 +223,7 @@ export type RuntimeMessage =
   | SignOutMessage
   | OpenAccountSetupMessage
   | AudioAnalysisRequestMessage
+  | ActiveTabStatusRequestMessage
   | PingMessage;
 
 export interface VerifyResult {
@@ -221,4 +245,3 @@ export interface FrameMarker {
   timestamp_seconds: number;
   kind: FrameMarkerKind;
 }
-

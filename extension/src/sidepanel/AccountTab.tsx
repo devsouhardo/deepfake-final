@@ -188,9 +188,9 @@ export function AccountTab({ session }: { session: Session | null }) {
     return (
       <div className="tab-panel">
         <div className="card">
-          <h3 className="section-heading">Sign in to VERI-Real</h3>
+          <h3 className="section-heading">Sign in to ODIN</h3>
           <p className="info-text">
-            Create an account or sign in to verify videos and manage your subscription.
+            Live checks can run from the status bar. Sign in to save history and manage plan limits.
           </p>
         </div>
 
@@ -300,7 +300,7 @@ export function AccountTab({ session }: { session: Session | null }) {
         <div className="card">
           <h3 className="section-heading">Start your free trial</h3>
           <p className="info-text">
-            Add a payment method to unlock video checks. You are not charged until the trial ends.
+            Add a payment method to unlock saved history and your daily check limit. You are not charged until the trial ends.
           </p>
           {displayError ? <p className="form-error" role="alert">{displayError}</p> : null}
           <button
@@ -319,8 +319,8 @@ export function AccountTab({ session }: { session: Session | null }) {
           <h3 className="section-heading">Confirming subscription</h3>
           <p className="info-text">
             {polling
-              ? 'Waiting for Stripe to confirm your subscription…'
-              : 'Your account is still being set up.'}
+              ? 'Waiting for Stripe to confirm your plan…'
+              : 'Your account is almost ready.'}
           </p>
           {pollTimedOut ? (
             <>
@@ -343,7 +343,7 @@ export function AccountTab({ session }: { session: Session | null }) {
 
           {blocked ? (
             <p className="notice error-notice">
-              Your account needs attention before video checks can run.
+              Your plan needs attention before saved history and daily limits can update.
             </p>
           ) : null}
 

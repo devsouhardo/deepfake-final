@@ -1,4 +1,4 @@
-# VERI-Real Browser Extension
+# ODIN Browser Extension
 
 Manifest V3 Chrome extension — TypeScript + Vite + @crxjs. The extension is the sole user-facing product surface: auth, billing, and video scanning all live in the side panel.
 
@@ -9,7 +9,7 @@ Manifest V3 Chrome extension — TypeScript + Vite + @crxjs. The extension is th
 - Side panel: scanning toggle, scan history, account management, badge legend
 - In-extension auth (email/password + Google OAuth via Supabase)
 - Stripe trial checkout and subscription management (opens Stripe in new tab; extension polls account status)
-- On/off toggle persisted in `chrome.storage.sync` (`veriRealEnabled`)
+- On/off toggle persisted in `chrome.storage.sync` (`odinEnabled`)
 
 ## Run (development)
 

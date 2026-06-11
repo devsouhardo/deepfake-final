@@ -31,8 +31,8 @@ export async function hydrateEnabledState(): Promise<void> {
     return;
   }
 
-  const storageState = await chrome.storage.sync.get('veriRealEnabled');
-  contentStore.extensionEnabled = storageState.veriRealEnabled !== false;
+  const storageState = await chrome.storage.sync.get('odinEnabled');
+  contentStore.extensionEnabled = storageState.odinEnabled !== false;
 }
 
 
@@ -147,7 +147,7 @@ export function ensureCheckButton(media: MediaElement): HTMLButtonElement {
   const btn = document.createElement('button');
   btn.className = contentStore.CLASS_CHECK_BUTTON;
   btn.type = 'button';
-  btn.innerHTML = `<img src="${iconUrl}" alt="VERI-Real check" />`;
+  btn.innerHTML = `<img src="${iconUrl}" alt="ODIN check" />`;
   btn.title = 'Check Deepfake';
   btn.style.display = 'none';
   btn.addEventListener('click', (e) => {
@@ -186,8 +186,8 @@ export function ensureCheckButton(media: MediaElement): HTMLButtonElement {
     const confidenceText = formatConfidence(normalized.confidence);
     
     contentStore.statusTooltipEl.innerHTML = [
-      `<div class="veri-real-tooltip-title">Deepfake: ${escapeHtml(deepfakeText)}</div>`,
-      `<div class="veri-real-tooltip-sub">${escapeHtml(confidenceText)}</div>`
+      `<div class="odin-tooltip-title">Deepfake: ${escapeHtml(deepfakeText)}</div>`,
+      `<div class="odin-tooltip-sub">${escapeHtml(confidenceText)}</div>`
     ].join('');
     contentStore.statusTooltipEl.dataset.trustLevel = normalized.trustLevel;
     contentStore.statusTooltipEl.style.display = 'block';
@@ -242,7 +242,7 @@ export function collectVerifiableMedia(): MediaElement[] {
     if (!contentData) {
       const adapter = getActiveAdapter();
       if (adapter && (adapter.key === 'twitter' || adapter.key === 'tiktok')) {
-        console.log(`[VERI-Real][${adapter.key}] collectVerifiableMedia: video excluded — extractContentData null`, {
+        console.log(`[ODIN][${adapter.key}] collectVerifiableMedia: video excluded — extractContentData null`, {
           src: node.currentSrc?.slice(0, 80),
           readyState: node.readyState,
           paused: node.paused,
@@ -310,7 +310,7 @@ export function ensureUiElements(): void {
     dot.type = 'button';
     dot.className = `${contentStore.CLASS_BADGE} ${contentStore.CLASS_STATUS_DOT}`;
     dot.style.display = 'none';
-    dot.innerHTML = `<span class="veri-real-status-dot-core"></span>`;
+    dot.innerHTML = `<span class="odin-status-dot-core"></span>`;
     dot.addEventListener('mouseenter', () => {
       if (!contentStore.statusTooltipEl || !contentStore.activeResult || !contentStore.activeMedia) {
         return;
@@ -319,8 +319,8 @@ export function ensureUiElements(): void {
       const statusText = normalized.isDeepfake === true ? 'Deepfake' : normalized.isDeepfake === false ? 'Natural' : normalized.label;
       const confidenceText = formatConfidence(normalized.confidence);
       contentStore.statusTooltipEl.innerHTML = [
-        `<div class="veri-real-tooltip-title">${escapeHtml(statusText)}</div>`,
-        `<div class="veri-real-tooltip-sub">${escapeHtml(confidenceText)}</div>`
+        `<div class="odin-tooltip-title">${escapeHtml(statusText)}</div>`,
+        `<div class="odin-tooltip-sub">${escapeHtml(confidenceText)}</div>`
       ].join('');
       contentStore.statusTooltipEl.style.display = 'block';
       positionStatusTooltip(contentStore.activeMedia, contentStore.statusTooltipEl);
@@ -569,14 +569,14 @@ export function scheduleReposition(): void {
 
 
 export function injectStyles(): void {
-  if (document.getElementById('veri-real-style')) {
+  if (document.getElementById('odin-style')) {
     return;
   }
 
   const style = document.createElement('style');
-  style.id = 'veri-real-style';
+  style.id = 'odin-style';
   style.textContent = `
-    .veri-real-check-button {
+    .odin-check-button {
       position: fixed;
       display: none;
       pointer-events: auto;
@@ -594,24 +594,24 @@ export function injectStyles(): void {
       z-index: 2147483647;
     }
 
-    .veri-real-check-button.is-disabled {
+    .odin-check-button.is-disabled {
       opacity: 0.45;
       cursor: not-allowed;
       filter: grayscale(0.5);
     }
 
-    .veri-real-check-button img {
+    .odin-check-button img {
       width: 44px;
       height: 44px;
       object-fit: contain;
       pointer-events: none;
     }
 
-    .veri-real-check-button.is-checking-active {
+    .odin-check-button.is-checking-active {
       cursor: progress;
     }
 
-    .veri-real-check-button.is-checking-active::after {
+    .odin-check-button.is-checking-active::after {
       content: '';
       position: absolute;
       inset: -2px;
@@ -620,11 +620,11 @@ export function injectStyles(): void {
       background: conic-gradient(from 0deg, #a8762b 0deg, #ea8d28 180deg, #ceae7b 360deg);
       -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 2px));
       mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 2px));
-      animation: veri-real-spin 0.9s linear infinite;
+      animation: odin-spin 0.9s linear infinite;
       pointer-events: none;
     }
 
-    .veri-real-check-button.is-result-ready::after {
+    .odin-check-button.is-result-ready::after {
       content: '';
       position: absolute;
       inset: -2px;
@@ -635,23 +635,23 @@ export function injectStyles(): void {
       animation: none;
     }
 
-    .veri-real-check-button.is-result-ready[data-trust-level="green"]::after {
+    .odin-check-button.is-result-ready[data-trust-level="green"]::after {
       border-color: #16a34a;
     }
 
-    .veri-real-check-button.is-result-ready[data-trust-level="red"]::after {
+    .odin-check-button.is-result-ready[data-trust-level="red"]::after {
       border-color: #dc2626;
     }
 
-    .veri-real-check-button.is-result-ready[data-trust-level="yellow"]::after {
+    .odin-check-button.is-result-ready[data-trust-level="yellow"]::after {
       border-color: #f59e0b;
     }
 
-    .veri-real-check-button.is-result-ready[data-trust-level="gray"]::after {
+    .odin-check-button.is-result-ready[data-trust-level="gray"]::after {
       border-color: #64748b;
     }
 
-    .veri-real-status-dot {
+    .odin-status-dot {
       position: fixed;
       display: none;
       pointer-events: auto;
@@ -665,30 +665,30 @@ export function injectStyles(): void {
       box-shadow: 0 8px 18px rgba(0, 0, 0, 0.24);
     }
 
-    .veri-real-status-dot-core {
+    .odin-status-dot-core {
       width: 100%;
       height: 100%;
       border-radius: 50%;
       background: transparent;
     }
 
-    .veri-real-status-dot[data-trust-level="green"] {
+    .odin-status-dot[data-trust-level="green"] {
       border-color: #16a34a;
     }
 
-    .veri-real-status-dot[data-trust-level="red"] {
+    .odin-status-dot[data-trust-level="red"] {
       border-color: #dc2626;
     }
 
-    .veri-real-status-dot[data-trust-level="yellow"] {
+    .odin-status-dot[data-trust-level="yellow"] {
       border-color: #f59e0b;
     }
 
-    .veri-real-status-dot[data-trust-level="gray"] {
+    .odin-status-dot[data-trust-level="gray"] {
       border-color: #64748b;
     }
 
-    .veri-real-status-tooltip {
+    .odin-status-tooltip {
       position: fixed;
       display: none;
       min-width: 128px;
@@ -704,34 +704,34 @@ export function injectStyles(): void {
       z-index: 2147483647;
     }
 
-    .veri-real-tooltip-title {
+    .odin-tooltip-title {
       font-size: 12px;
       font-weight: 700;
       margin-bottom: 2px;
     }
 
-    .veri-real-status-tooltip[data-trust-level="green"] .veri-real-tooltip-title {
+    .odin-status-tooltip[data-trust-level="green"] .odin-tooltip-title {
       color: #16a34a;
     }
 
-    .veri-real-status-tooltip[data-trust-level="red"] .veri-real-tooltip-title {
+    .odin-status-tooltip[data-trust-level="red"] .odin-tooltip-title {
       color: #dc2626;
     }
 
-    .veri-real-status-tooltip[data-trust-level="yellow"] .veri-real-tooltip-title {
+    .odin-status-tooltip[data-trust-level="yellow"] .odin-tooltip-title {
       color: #f59e0b;
     }
 
-    .veri-real-status-tooltip[data-trust-level="gray"] .veri-real-tooltip-title {
+    .odin-status-tooltip[data-trust-level="gray"] .odin-tooltip-title {
       color: #64748b;
     }
 
-    .veri-real-tooltip-sub {
+    .odin-tooltip-sub {
       font-size: 11px;
       opacity: 0.92;
     }
 
-    @keyframes veri-real-spin {
+    @keyframes odin-spin {
       from {
         transform: rotate(0deg);
       }

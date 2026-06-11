@@ -2,8 +2,9 @@ import { useCallback, useEffect, useState } from 'react';
 
 export type Theme = 'light' | 'dark';
 
-const STORAGE_KEY = 'veriTheme';
-const MIRROR_KEY = 'veriTheme';
+const STORAGE_KEY = 'odinTheme';
+const MIRROR_KEY = 'odinTheme';
+const LEGACY_MIRROR_KEY = 'veriTheme';
 
 function systemTheme(): Theme {
   if (typeof window === 'undefined') {
@@ -17,6 +18,12 @@ export function readStoredTheme(): Theme {
     const mirrored = localStorage.getItem(MIRROR_KEY);
     if (mirrored === 'light' || mirrored === 'dark') {
       return mirrored;
+    }
+    const legacy = localStorage.getItem(LEGACY_MIRROR_KEY);
+    if (legacy === 'light' || legacy === 'dark') {
+      localStorage.setItem(MIRROR_KEY, legacy);
+      localStorage.removeItem(LEGACY_MIRROR_KEY);
+      return legacy;
     }
   } catch {
     /* ignore */

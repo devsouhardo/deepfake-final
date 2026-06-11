@@ -76,21 +76,23 @@ export function trustLevelForCheck(item: UserCheckHistoryItem): TrustLevel {
 
 export function verdictLabelForCheck(item: UserCheckHistoryItem): string {
   if (item.final_status === 'Deepfake') {
-    return 'Deepfake';
+    return 'Likely manipulated';
   }
   if (item.coverage_status === 'full' && item.final_status !== 'Deepfake') {
-    return 'Authentic';
+    return 'Looks authentic';
   }
 
   const resolved = resolvedCheckResult(item);
   if (resolved === 'Partial Clean') {
-    return 'Partially verified';
+    return 'Partly checked';
   }
   if (resolved && TERMINAL_CHECK_RESULTS.has(resolved)) {
-    return resolved;
+    if (resolved === 'Real') return 'Looks authentic';
+    if (resolved === 'Deepfake') return 'Likely manipulated';
+    if (resolved === 'Not Sure') return 'Still checking';
   }
   if (item.coverage_status === 'partial') {
-    return 'Partially verified';
+    return 'Partly checked';
   }
 
   return verdictLabelForFinalStatus(resolved, { sessionStatus: item.session_status });

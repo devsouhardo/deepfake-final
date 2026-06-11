@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
+import type { ActiveTabStatusResponse } from '../shared/types';
 import { useAuthSession } from '../hooks/use-auth-session';
 import { HISTORY_PAGE_SIZE, useCheckHistory } from '../hooks/use-check-history';
 import { PENDING_ACCOUNT_FOCUS_KEY } from '../shared/storage-keys';
@@ -48,6 +49,132 @@ function ScanIcon() {
   );
 }
 
+function ProtectionStatus({
+  enabled,
+  saved,
+  pageStatus,
+  onToggle,
+  onDetails
+}: {
+  enabled: boolean;
+  saved: boolean;
+  pageStatus: ActiveTabStatusResponse | null;
+  onToggle: (v: boolean) => void;
+  onDetails: () => void;
+}) {
+  const status = enabled
+    ? pageStatus
+    : {
+        state: 'paused',
+        label: 'Protection is paused',
+        reason: 'Turn it on to check supported videos on this page.'
+      };
+
+  return (
+    <section className={`protection-status${enabled ? ' is-on' : ' is-off'}`} aria-label="Protection status">
+      <div className="protection-copy">
+        <div className="protection-kicker">
+          <span className="protection-dot" aria-hidden />
+          {enabled ? 'Protection on' : 'Protection paused'}
+        </div>
+        <p className="protection-title">
+          {enabled ? 'ODIN is checking supported videos.' : 'Turn on checks before you browse.'}
+        </p>
+        {status ? (
+          <div className={`current-page-status status-${status.state}`}>
+            <span className="current-page-label">{status.label}</span>
+            {status.reason ? <span className="current-page-reason">{status.reason}</span> : null}
+          </div>
+        ) : (
+          <div className="current-page-status status-ready">
+            <span className="current-page-label">Checking the active tab</span>
+            <span className="current-page-reason">Open a supported video page to see live status.</span>
+          </div>
+        )}
+        <button className="protection-details-btn" type="button" onClick={onDetails}>
+          YouTube, TikTok, and X
+        </button>
+      </div>
+      <label className="toggle protection-toggle">
+        <input
+          type="checkbox"
+          checked={enabled}
+          onChange={(e) => onToggle(e.target.checked)}
+          aria-label={enabled ? 'Pause ODIN protection' : 'Turn on ODIN protection'}
+        />
+        <span className="toggle-track" />
+      </label>
+      {saved && <span className="protection-saved" role="status">Saved</span>}
+    </section>
+  );
+}
+
+async function getActiveTabStatus(): Promise<ActiveTabStatusResponse> {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  if (!tab?.id) {
+    return {
+      state: 'unsupported',
+      label: 'No active tab found',
+      reason: 'Open a supported video page to check it.'
+    };
+  }
+
+  try {
+    return await chrome.tabs.sendMessage(tab.id, { type: 'GET_ACTIVE_TAB_STATUS' });
+  } catch {
+    return statusFromTabUrl(tab.url);
+  }
+}
+
+function statusFromTabUrl(url: string | undefined): ActiveTabStatusResponse {
+  if (!url) {
+    return {
+      state: 'unsupported',
+      label: 'No page URL available',
+      reason: 'Open YouTube, TikTok, or X to check videos.'
+    };
+  }
+
+  try {
+    const host = new URL(url).hostname.replace(/^www\./, '');
+    if (host === 'youtube.com' || host === 'm.youtube.com' || host === 'youtu.be') {
+      return {
+        state: 'ready',
+        platform: 'youtube',
+        platformName: 'YouTube',
+        label: 'YouTube is supported',
+        reason: 'Open or play a video to start a check.'
+      };
+    }
+    if (host === 'tiktok.com' || host === 'm.tiktok.com') {
+      return {
+        state: 'ready',
+        platform: 'tiktok',
+        platformName: 'TikTok',
+        label: 'TikTok is supported',
+        reason: 'Open or play a video to start a check.'
+      };
+    }
+    if (host === 'x.com' || host === 'twitter.com') {
+      return {
+        state: 'ready',
+        platform: 'twitter',
+        platformName: 'X',
+        label: 'X is supported',
+        reason: 'Open or play a video to start a check.'
+      };
+    }
+  } catch {
+    /* fall through */
+  }
+
+  return {
+    state: 'unsupported',
+    label: 'No supported video site here',
+    reason: 'Open YouTube, TikTok, or X to check videos.'
+  };
+}
+
 function HistorySkeleton() {
   return (
     <div className="tab-panel" aria-busy="true" aria-label="Loading history">
@@ -70,15 +197,32 @@ export function App() {
   const [tab, setTab] = useState<Tab>('history');
   const [enabled, setEnabled] = useState(true);
   const [saved, setSaved] = useState(false);
+  const [pageStatus, setPageStatus] = useState<ActiveTabStatusResponse | null>(null);
   const { session } = useAuthSession();
   const history = useCheckHistory(session);
   const { theme, toggleTheme } = useTheme();
 
-  useEffect(() => {
-    void chrome.storage.sync.get('veriRealEnabled').then((data) => {
-      setEnabled(data.veriRealEnabled !== false);
+  const refreshActiveTabStatus = useCallback(() => {
+    void getActiveTabStatus().then(setPageStatus).catch(() => {
+      setPageStatus({
+        state: 'unsupported',
+        label: 'Active tab unavailable',
+        reason: 'Open a supported video page to check it.'
+      });
     });
   }, []);
+
+  useEffect(() => {
+    void chrome.storage.sync.get('odinEnabled').then((data) => {
+      setEnabled(data.odinEnabled !== false);
+    });
+  }, []);
+
+  useEffect(() => {
+    refreshActiveTabStatus();
+    const interval = window.setInterval(refreshActiveTabStatus, 3000);
+    return () => window.clearInterval(interval);
+  }, [refreshActiveTabStatus]);
 
   useEffect(() => {
     const handler = (
@@ -106,8 +250,17 @@ export function App() {
 
   async function toggle(checked: boolean) {
     setEnabled(checked);
-    await chrome.storage.sync.set({ veriRealEnabled: checked });
+    await chrome.storage.sync.set({ odinEnabled: checked });
     setSaved(true);
+    if (!checked) {
+      setPageStatus({
+        state: 'paused',
+        label: 'Protection is paused',
+        reason: 'Turn it on to check supported videos on this page.'
+      });
+    } else {
+      refreshActiveTabStatus();
+    }
     setTimeout(() => setSaved(false), 1200);
   }
 
@@ -135,11 +288,19 @@ export function App() {
             fill="none"
           />
         </svg>
-        <span className="logo-text">VERI-Real</span>
+        <span className="logo-text">ODIN</span>
         <div className="header-actions">
           <ThemeToggle theme={theme} onToggle={toggleTheme} />
         </div>
       </header>
+
+      <ProtectionStatus
+        enabled={enabled}
+        saved={saved}
+        pageStatus={pageStatus}
+        onToggle={toggle}
+        onDetails={() => setTab('scanning')}
+      />
 
       <nav className="tab-bar" role="tablist">
         {tabs.map(({ id, label, icon }) => (
@@ -174,7 +335,7 @@ export function App() {
         )}
         {tab === 'account' && <AccountTab session={session} />}
         {tab === 'scanning' && (
-          <ScanningTab enabled={enabled} saved={saved} onToggle={toggle} />
+          <ScanningTab enabled={enabled} />
         )}
       </div>
     </div>
@@ -212,8 +373,8 @@ function HistoryTab({
         <div className="empty-icon">
           <HistoryIcon size={36} />
         </div>
-        <p className="empty-title">Sign in to view history</p>
-        <p className="empty-sub">Your video checks are saved to your account.</p>
+        <p className="empty-title">Sign in to save checks</p>
+        <p className="empty-sub">Protection can run now. Sign in when you want a saved history.</p>
         <button className="secondary-btn history-sign-in-btn" type="button" onClick={onSignIn}>
           Go to Account
         </button>
@@ -258,8 +419,8 @@ function HistoryTab({
         <div className="empty-icon">
           <HistoryIcon size={36} />
         </div>
-        <p className="empty-title">No scans yet</p>
-        <p className="empty-sub">Videos you analyze will appear here.</p>
+        <p className="empty-title">No saved checks yet</p>
+        <p className="empty-sub">Supported videos you check will appear here.</p>
         <button className="secondary-btn history-sign-in-btn" type="button" onClick={onRefresh}>
           Refresh
         </button>
@@ -386,7 +547,11 @@ function HistoryItem({
   const platformName = platformLabelFromUuid(entry.video_uuid, entry.platform_name);
   const trustLevel = trustLevelForCheck(entry);
   const verdict = verdictLabelForCheck(entry);
-  const displayTitle = entry.url ?? entry.video_uuid;
+  const displayTitle = historySourceLabel(entry.url, entry.video_uuid);
+  const sourceDetail = historySourceDetail(entry.url, entry.video_uuid);
+  const evidenceNote = historyEvidenceNote(entry);
+  const coverageLabel = historyCoverageLabel(entry.coverage_status);
+  const analysisLabel = historyAnalysisLabel(entry.analysis_status, entry.session_status);
   const href = entry.url ?? '#';
   const showThumb = Boolean(entry.thumbnail_url) && !thumbFailed;
 
@@ -404,20 +569,40 @@ function HistoryItem({
         ) : (
           <div className="h-thumb h-thumb-placeholder" aria-hidden />
         )}
-        <span className={`h-verdict vc-${trustLevel}`}>{verdict}</span>
       </div>
       <div className="h-body">
+        <div className="h-result-row">
+          <span className={`h-verdict vc-${trustLevel}`}>{verdict}</span>
+          <span className="h-time">{formatHistoryTime(scannedAtForCheck(entry), groupKey)}</span>
+        </div>
         <div className="h-title" title={displayTitle}>
           {displayTitle}
         </div>
-        <div className="h-meta">
-          <span className="h-platform">{platformName}</span>
-          <span className="h-time">{formatHistoryTime(scannedAtForCheck(entry), groupKey)}</span>
-        </div>
-        <div className="h-footer">
+        <div className="h-source" title={sourceDetail}>{sourceDetail}</div>
+        <div className="h-evidence-row">
           {entry.confidence_score != null ? (
-            <span className="h-confidence">{Math.round(entry.confidence_score)}%</span>
+            <span className="h-confidence">{Math.round(entry.confidence_score)}% confidence</span>
           ) : null}
+          <span className="h-platform">{platformName}</span>
+        </div>
+        <details className="h-details">
+          <summary>Evidence</summary>
+          <dl className="h-evidence-list">
+            <div>
+              <dt>Status</dt>
+              <dd>{analysisLabel}</dd>
+            </div>
+            <div>
+              <dt>Coverage</dt>
+              <dd>{coverageLabel}</dd>
+            </div>
+            <div>
+              <dt>Result</dt>
+              <dd>{evidenceNote}</dd>
+            </div>
+          </dl>
+        </details>
+        <div className="h-footer">
           {href !== '#' && (
             <a className="h-link" href={href} target="_blank" rel="noreferrer">
               Open
@@ -429,37 +614,93 @@ function HistoryItem({
   );
 }
 
+function historySourceLabel(url: string | null | undefined, fallback: string): string {
+  if (!url) return fallback;
+  try {
+    const parsed = new URL(url);
+    return parsed.hostname.replace(/^www\./, '');
+  } catch {
+    return url;
+  }
+}
+
+function historyEvidenceNote(entry: UserCheckHistoryItem): string {
+  if (entry.final_status === 'Deepfake') {
+    return 'A previous check found signs of manipulation.';
+  }
+  if (entry.coverage_status === 'full' && entry.final_status !== 'Deepfake') {
+    return 'A full check did not find signs of manipulation.';
+  }
+  if (entry.coverage_status === 'partial') {
+    return 'Only part of this video has been checked.';
+  }
+  if (entry.analysis_status === 'processing' || entry.session_status === 'processing') {
+    return 'The check is still running.';
+  }
+  if (entry.analysis_status === 'failed' || entry.session_status === 'failed') {
+    return 'The previous check did not finish.';
+  }
+  return 'Saved check details from ODIN.';
+}
+
+function historyCoverageLabel(coverage: string | null | undefined): string {
+  if (coverage === 'full') return 'Full video';
+  if (coverage === 'partial') return 'Partial video';
+  if (coverage === 'none') return 'Not checked';
+  return 'Unknown';
+}
+
+function historyAnalysisLabel(
+  analysis: string | null | undefined,
+  sessionStatus: string | null | undefined
+): string {
+  const status = analysis ?? sessionStatus;
+  if (status === 'completed') return 'Completed';
+  if (status === 'processing' || status === 'pending') return 'Checking';
+  if (status === 'paused') return 'Paused';
+  if (status === 'failed') return 'Failed';
+  if (status === 'interrupted') return 'Stopped';
+  return 'Saved';
+}
+
+function historySourceDetail(url: string | null | undefined, fallback: string): string {
+  if (!url) return fallback;
+  try {
+    const parsed = new URL(url);
+    const path = `${parsed.pathname}${parsed.search}`;
+    return path === '/' ? parsed.href : path;
+  } catch {
+    return url;
+  }
+}
+
 const LEGEND_ITEMS = [
   {
     trust: 'green',
-    label: 'Authentic',
-    desc: 'Video verified as authentic. No synthetic manipulation detected across all analyzed frames.'
+    label: 'Looks authentic',
+    desc: 'No signs of synthetic manipulation were found in the checked video.'
   },
   {
     trust: 'yellow',
-    label: 'Checking',
-    desc: 'Analysis in progress or only partially complete. Verdict may update as more frames are scanned.'
+    label: 'Still checking',
+    desc: 'The check is still running or only part of the video has been reviewed.'
   },
   {
     trust: 'gray',
-    label: 'Unverified',
-    desc: 'No verdict available. Scan not started, source unavailable, or analysis was skipped.'
+    label: 'Not checked',
+    desc: 'ODIN has not checked this video yet, or the check could not finish.'
   },
   {
     trust: 'red',
-    label: 'Deepfake',
-    desc: 'AI detected synthetic manipulation in one or more frame batches.'
+    label: 'Likely manipulated',
+    desc: 'The check found signs that the video may contain synthetic manipulation.'
   }
 ] as const;
 
 function ScanningTab({
-  enabled,
-  saved,
-  onToggle
+  enabled
 }: {
   enabled: boolean;
-  saved: boolean;
-  onToggle: (v: boolean) => void;
 }) {
   const platforms = [
     { name: 'YouTube', colorClass: 'dot-yt' },
@@ -469,24 +710,13 @@ function ScanningTab({
 
   return (
     <div className="tab-panel">
-      <div className="card">
-        <div className="card-row">
-          <div>
-            <div className="card-label">Live Scanning</div>
-            <div className="card-sublabel">
-              {enabled ? 'Trust badges are active.' : 'Trust badges are paused.'}
-            </div>
-          </div>
-          <label className="toggle">
-            <input
-              type="checkbox"
-              checked={enabled}
-              onChange={(e) => onToggle(e.target.checked)}
-            />
-            <span className="toggle-track" />
-          </label>
-        </div>
-        {saved && <div className="saved-notice">Saved</div>}
+      <div className="scan-summary">
+        <h3 className="section-heading">Where checks run</h3>
+        <p className="info-text">
+          {enabled
+            ? 'ODIN checks supported video pages while you browse.'
+            : 'Protection is paused. Turn it on from the status bar above.'}
+        </p>
       </div>
 
       <div className="section-label">Supported platforms</div>
@@ -505,8 +735,7 @@ function ScanningTab({
 
       <div className="card info-card">
         <p className="info-text">
-          VERI-Real scans video frames in real-time and overlays a verdict badge on each video.
-          Frames are analyzed using AI and compared against a global deepfake database.
+          ODIN checks video frames and shows a badge when a result is ready.
         </p>
       </div>
 

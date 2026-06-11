@@ -1,7 +1,5 @@
 import type { CheckFirstRecord, TrustLevel, VerifyResult } from './types';
 
-const TERMINAL_VERDICTS = new Set(['Deepfake', 'Real', 'Not Sure']);
-
 export function trustLevelForVerdict(
   finalStatus: string | null | undefined,
   options?: { analysisStatus?: string; sessionStatus?: string }
@@ -18,14 +16,20 @@ export function verdictLabelForFinalStatus(
   finalStatus: string | null | undefined,
   options?: { sessionStatus?: string }
 ): string {
-  if (finalStatus && TERMINAL_VERDICTS.has(finalStatus)) {
-    return finalStatus;
+  if (finalStatus === 'Deepfake') {
+    return 'Likely manipulated';
   }
-  if (options?.sessionStatus === 'processing') return 'Checking';
-  if (options?.sessionStatus === 'started') return 'In progress';
-  if (options?.sessionStatus === 'failed') return 'Failed';
-  if (options?.sessionStatus === 'interrupted') return 'Interrupted';
-  return finalStatus ?? 'Unverified';
+  if (finalStatus === 'Real') {
+    return 'Looks authentic';
+  }
+  if (finalStatus === 'Not Sure') {
+    return 'Still checking';
+  }
+  if (options?.sessionStatus === 'processing') return 'Still checking';
+  if (options?.sessionStatus === 'started') return 'Starting check';
+  if (options?.sessionStatus === 'failed') return 'Check failed';
+  if (options?.sessionStatus === 'interrupted') return 'Check stopped';
+  return finalStatus ?? 'Not checked';
 }
 
 export function checkFirstToVerifyResult(record: CheckFirstRecord): VerifyResult {
@@ -35,8 +39,8 @@ export function checkFirstToVerifyResult(record: CheckFirstRecord): VerifyResult
   if (record.final_status === 'Deepfake') {
     return {
       trustLevel: 'red',
-      label: 'Deepfake: True',
-      reason: 'This video was previously verified as a deepfake in the global database.',
+      label: 'Likely manipulated',
+      reason: 'A previous check found signs of synthetic manipulation.',
       confidence,
       source: 'check_first',
       isDeepfake: true,
@@ -48,8 +52,8 @@ export function checkFirstToVerifyResult(record: CheckFirstRecord): VerifyResult
   if (record.coverage_status === 'full' && record.final_status === 'Real') {
     return {
       trustLevel: 'green',
-      label: 'Authentic',
-      reason: 'This video was previously verified as authentic with full coverage.',
+      label: 'Looks authentic',
+      reason: 'A previous full check did not find synthetic manipulation.',
       confidence,
       source: 'check_first',
       isDeepfake: false,
@@ -61,8 +65,8 @@ export function checkFirstToVerifyResult(record: CheckFirstRecord): VerifyResult
   if (record.coverage_status === 'partial') {
     return {
       trustLevel: 'yellow',
-      label: 'Partially verified',
-      reason: 'Part of this video was previously checked clean; continuing analysis for remaining segments.',
+      label: 'Partly checked',
+      reason: 'Part of this video was checked. ODIN will keep checking the rest.',
       confidence,
       source: 'check_first',
       isDeepfake: undefined,
@@ -74,8 +78,8 @@ export function checkFirstToVerifyResult(record: CheckFirstRecord): VerifyResult
   if (record.analysis_status === 'processing') {
     return {
       trustLevel: 'yellow',
-      label: 'Checking',
-      reason: 'This video is being analyzed globally; local scan will continue.',
+      label: 'Still checking',
+      reason: 'This video is still being checked. ODIN will keep scanning.',
       source: 'check_first',
       isDeepfake: undefined,
       skipFrameCapture: false,
@@ -86,8 +90,8 @@ export function checkFirstToVerifyResult(record: CheckFirstRecord): VerifyResult
   if (record.analysis_status === 'failed') {
     return {
       trustLevel: 'gray',
-      label: 'Neutral (Unverified)',
-      reason: record.error_message ?? 'Previous global analysis failed.',
+      label: 'Not checked',
+      reason: record.error_message ?? 'The previous check did not finish.',
       source: 'check_first',
       isDeepfake: undefined,
       skipFrameCapture: false,
@@ -97,8 +101,8 @@ export function checkFirstToVerifyResult(record: CheckFirstRecord): VerifyResult
 
   return {
     trustLevel: 'yellow',
-    label: 'Checking',
-    reason: 'No prior global verification; starting analysis.',
+    label: 'Still checking',
+    reason: 'No earlier check was found. ODIN is starting one now.',
     source: 'check_first',
     isDeepfake: undefined,
     skipFrameCapture: false,

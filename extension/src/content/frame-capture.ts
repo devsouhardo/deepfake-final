@@ -116,7 +116,7 @@ export function markFrameCaptureCompleted(metadata: VideoMetadataPayload): void 
     metadata
   });
 
-  console.log('[VERI-Real] Marked video capture complete:', {
+  console.log('[ODIN] Marked video capture complete:', {
     video_id: metadata.video_id,
     duration_seconds: metadata.duration_seconds,
     completion_key: completionKey
@@ -161,7 +161,7 @@ export function restartShortsVideoFromBeginning(media: HTMLVideoElement): void {
     // Don't await seek or play — Twitter's streaming play() blocks 3-5s waiting for buffer.
     // The capture tick skips frames until readyState >= 2, so no lost frames.
   } catch (err) {
-    console.warn('[VERI-Real] Failed to restart Short before scanning:', err);
+    console.warn('[ODIN] Failed to restart Short before scanning:', err);
   }
 }
 
@@ -200,7 +200,7 @@ export async function authorizeShortsFrameSending(
         result: {
           trustLevel: 'gray',
           label: 'Setup required',
-          reason: 'Complete setup in the VERI-Real side panel.',
+          reason: 'Complete setup in the ODIN side panel.',
           source: 'account-gate'
         },
         startedAt: Date.now(),
@@ -274,7 +274,7 @@ export async function authorizeRegularVideoFrameSending(
         result: {
           trustLevel: 'gray',
           label: 'Setup required',
-          reason: 'Complete setup in the VERI-Real side panel.',
+          reason: 'Complete setup in the ODIN side panel.',
           source: 'account-gate'
         },
         startedAt: Date.now(),
@@ -394,7 +394,7 @@ export async function startShortsScanForMedia(
   if (!canScan) {
     contentStore.shortsScanSession.currentVideoId = metadata.video_id;
     contentStore.shortsScanSession.currentScanId = null;
-    console.log('[VERI-Real] User skipped Short restart for scan:', {
+    console.log('[ODIN] User skipped Short restart for scan:', {
       video_id: metadata.video_id,
       reason: options.reason
     });
@@ -434,7 +434,7 @@ export async function startShortsScanForMedia(
     scheduleReposition();
   }
 
-  console.log('[VERI-Real] Feed-scroll scan started:', {
+  console.log('[ODIN] Feed-scroll scan started:', {
     video_id: metadata.video_id,
     scan_id: session.scanId,
     reason: options.reason,
@@ -458,7 +458,7 @@ export async function sendVideoMetadataMessage(payload: VideoMetadataPayload): P
     payload
   };
 
-  console.log('[VERI-Real] YouTube metadata:', payload);
+  console.log('[ODIN] YouTube metadata:', payload);
   await sendRuntimeMessage(message);
 }
 
@@ -500,7 +500,7 @@ export async function captureVideoFrameBlob(media: HTMLVideoElement): Promise<Bl
       );
     });
   } catch (err) {
-    console.warn('[VERI-Real] Failed to capture frame blob:', err);
+    console.warn('[ODIN] Failed to capture frame blob:', err);
     return null;
   }
 }
@@ -541,7 +541,7 @@ export function captureVideoFrameDataUrl(media: HTMLVideoElement): { dataUrl: st
     const sizeBytes = Math.floor(base64.length * 0.75);
     return { dataUrl, mimeType, sizeBytes };
   } catch (err) {
-    console.warn('[VERI-Real] Failed to capture frame data URL:', err);
+    console.warn('[ODIN] Failed to capture frame data URL:', err);
     return null;
   }
 }
@@ -760,13 +760,13 @@ export async function reconcileRegularVideoScan(): Promise<void> {
 
   const media = adapter.findMainVideoElement();
   if (!media) {
-    console.log(`[VERI-Real][${platform}] reconcileRegularVideoScan: no main video element found`);
+    console.log(`[ODIN][${platform}] reconcileRegularVideoScan: no main video element found`);
     return;
   }
 
   const metadata = adapter.extractMetadata(media);
   if (!metadata) {
-    console.log(`[VERI-Real][${platform}] reconcileRegularVideoScan: extractMetadata returned null`);
+    console.log(`[ODIN][${platform}] reconcileRegularVideoScan: extractMetadata returned null`);
     return;
   }
 
@@ -778,12 +778,12 @@ export async function reconcileRegularVideoScan(): Promise<void> {
   }
 
   if (contentStore.regularVideoScanState.scanTriggered) {
-    console.log(`[VERI-Real][${platform}] reconcileRegularVideoScan: scan already triggered for ${metadata.video_id}`);
+    console.log(`[ODIN][${platform}] reconcileRegularVideoScan: scan already triggered for ${metadata.video_id}`);
     return;
   }
 
   if (isFrameCaptureAlreadyCompleted(metadata)) {
-    console.log(`[VERI-Real][${platform}] reconcileRegularVideoScan: capture already completed for ${metadata.video_id}`);
+    console.log(`[ODIN][${platform}] reconcileRegularVideoScan: capture already completed for ${metadata.video_id}`);
     return;
   }
 
@@ -795,7 +795,7 @@ export async function reconcileRegularVideoScan(): Promise<void> {
     return;
   }
 
-  console.log(`[VERI-Real][${platform}] reconcileRegularVideoScan: starting scan`, { video_id: metadata.video_id, url: metadata.url });
+  console.log(`[ODIN][${platform}] reconcileRegularVideoScan: starting scan`, { video_id: metadata.video_id, url: metadata.url });
   contentStore.regularVideoScanState.scanTriggered = true;
   startFrameCaptureSession(media, metadata, { sendAuthorized: false });
 }
@@ -889,7 +889,7 @@ export async function flushCapturedFrames(session: FrameCaptureSession, options?
       }
     };
 
-    console.log('[VERI-Real] Sending frame batch:', {
+    console.log('[ODIN] Sending frame batch:', {
       video_id: session.metadata.video_id,
       batch_index: sentBatchIndex,
       frame_count: frames.length,
@@ -934,7 +934,7 @@ export async function flushCapturedFrames(session: FrameCaptureSession, options?
     }
   };
 
-  console.log('[VERI-Real] Sending frame batch:', {
+  console.log('[ODIN] Sending frame batch:', {
     video_id: session.metadata.video_id,
     batch_index: sentBatchIndex,
     frame_count: frames.length,
@@ -1046,7 +1046,7 @@ function handleDeepfakeDetected(
     syncVerificationUi(contentIdentity);
   }
 
-  console.log('[VERI-Real] Deepfake detected; stopped capture and skipped audio:', {
+  console.log('[ODIN] Deepfake detected; stopped capture and skipped audio:', {
     video_id: session.metadata.video_id,
     scan_id: session.scanId
   });
@@ -1086,7 +1086,7 @@ export function applyFrameBatchRuntimeResponse(
     const expectedVideoUuid = buildVideoUuid(session.platform, session.metadata.video_id);
     const pageVideoId = currentPageVideoId();
     if (pageVideoId && pageVideoId !== session.metadata.video_id) {
-      console.warn('[VERI-Real] Ignoring frame batch response for stale page video', {
+      console.warn('[ODIN] Ignoring frame batch response for stale page video', {
         expected: session.metadata.video_id,
         page: pageVideoId
       });
@@ -1100,7 +1100,7 @@ export function applyFrameBatchRuntimeResponse(
       batchResponse.video_uuid &&
       batchResponse.video_uuid !== expectedVideoUuid
     ) {
-      console.warn('[VERI-Real] Ignoring frame batch response for mismatched video_uuid', {
+      console.warn('[ODIN] Ignoring frame batch response for mismatched video_uuid', {
         expected: expectedVideoUuid,
         received: batchResponse.video_uuid
       });
@@ -1121,7 +1121,7 @@ export function applyFrameBatchRuntimeResponse(
 
     const shouldSyncUi = shouldSyncUiForBatchResponse(session);
 
-    console.log('[VERI-Real] Agent reply received:', {
+    console.log('[ODIN] Agent reply received:', {
       video_id: session.metadata.video_id,
       scan_id: session.scanId,
       ok: batchResponse.ok !== false,
@@ -1245,7 +1245,7 @@ export function stopFrameCaptureSession(
   if (!session.sendAuthorized) {
     releaseRegularVideoScanTrigger(session.metadata.video_id);
   }
-  console.log('[VERI-Real] Stopped frame capture session:', {
+  console.log('[ODIN] Stopped frame capture session:', {
     reason,
     video_id: session.metadata.video_id,
     captured_total: session.capturedFrames.length
@@ -1292,7 +1292,7 @@ export async function captureFrameTick(session: FrameCaptureSession, tickStart =
       if (!session.sendAuthorized) {
         session.captureComplete = true;
         clearFrameCaptureTimers(session);
-        console.log('[VERI-Real] Buffered capture complete; waiting for send authorization:', {
+        console.log('[ODIN] Buffered capture complete; waiting for send authorization:', {
           video_id: session.metadata.video_id,
           captured_total: session.capturedFrames.length,
           pending_total: session.pendingFrames.length
@@ -1351,7 +1351,7 @@ export async function captureFrameTick(session: FrameCaptureSession, tickStart =
           session.capturedFrames.push(finalFrame);
           session.pendingFrames.push(finalFrame);
 
-          console.log('[VERI-Real] Captured final frame near video end:', {
+          console.log('[ODIN] Captured final frame near video end:', {
             video_id: session.metadata.video_id,
             sequence_id: finalFrame.sequence_id,
             timestamp: finalFrame.timestamp_seconds,
@@ -1365,7 +1365,7 @@ export async function captureFrameTick(session: FrameCaptureSession, tickStart =
       if (!session.sendAuthorized) {
         session.captureComplete = true;
         clearFrameCaptureTimers(session);
-        console.log('[VERI-Real] Buffered capture complete near video end; waiting for send authorization:', {
+        console.log('[ODIN] Buffered capture complete near video end; waiting for send authorization:', {
           video_id: session.metadata.video_id,
           captured_total: session.capturedFrames.length,
           pending_total: session.pendingFrames.length
@@ -1404,7 +1404,7 @@ export async function captureFrameTick(session: FrameCaptureSession, tickStart =
       pushAnalysisPillFact(`Sampling video… frame ${session.sequence}`);
     }
 
-    console.log('[VERI-Real] Captured frame:', {
+    console.log('[ODIN] Captured frame:', {
       video_id: session.metadata.video_id,
       sequence_id: frame.sequence_id,
       timestamp: frame.timestamp_seconds,
@@ -1426,7 +1426,7 @@ export function startFrameCaptureSession(
   options?: { sendAuthorized?: boolean }
 ): FrameCaptureSession | null {
   if (isFrameCaptureAlreadyCompleted(metadata)) {
-    console.debug('[VERI-Real] Not starting capture for completed video:', {
+    console.debug('[ODIN] Not starting capture for completed video:', {
       video_id: metadata.video_id,
       duration_seconds: metadata.duration_seconds
     });
@@ -1467,7 +1467,7 @@ export function startFrameCaptureSession(
   startAudioCapture(session.scanId, metadata.video_id, metadata.platform, media);
   void captureFrameTick(session, performance.now());
 
-  console.log('[VERI-Real] Started frame capture session:', {
+  console.log('[ODIN] Started frame capture session:', {
     scan_id: session.scanId,
     video_id: metadata.video_id,
     url: metadata.url,

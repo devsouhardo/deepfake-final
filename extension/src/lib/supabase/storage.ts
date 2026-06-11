@@ -1,6 +1,6 @@
 import type { SupportedStorage } from '@supabase/supabase-js';
 
-const SUPABASE_AUTH_STORAGE_KEY = 'veriSupabaseAuthStorage';
+const SUPABASE_AUTH_STORAGE_KEY = 'odinSupabaseAuthStorage';
 
 export function createChromeStorageAdapter(): SupportedStorage {
   return {

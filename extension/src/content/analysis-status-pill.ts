@@ -1,7 +1,7 @@
 type MediaElement = HTMLImageElement | HTMLVideoElement;
 
-const STYLE_ID = 'veri-real-analysis-pill-style';
-const PILL_ID = 'veri-real-analysis-pill-root';
+const STYLE_ID = 'odin-analysis-pill-style';
+const PILL_ID = 'odin-analysis-pill-root';
 
 const FILLER_PHRASES: readonly string[] = [
   'Analyzing…',
@@ -90,11 +90,11 @@ export function injectAnalysisPillStyles(): void {
       }
     }
 
-    #${PILL_ID}.veri-real-analysis-pill--pulse {
-      animation: veri-real-pill-pulse 2.6s ease-in-out infinite;
+    #${PILL_ID}.odin-analysis-pill--pulse {
+      animation: odin-pill-pulse 2.6s ease-in-out infinite;
     }
 
-    @keyframes veri-real-pill-pulse {
+    @keyframes odin-pill-pulse {
       0%, 100% {
         box-shadow:
           0 4px 24px rgba(2, 6, 23, 0.45),
@@ -109,7 +109,7 @@ export function injectAnalysisPillStyles(): void {
       }
     }
 
-    .veri-real-analysis-pill__primary {
+    .odin-analysis-pill__primary {
       font-size: 13px;
       font-weight: 650;
       letter-spacing: 0.01em;
@@ -119,12 +119,12 @@ export function injectAnalysisPillStyles(): void {
       transition: opacity ${FADE_MS}ms ease, transform ${FADE_MS}ms ease;
     }
 
-    .veri-real-analysis-pill__primary.veri-real-analysis-pill__primary--dim {
+    .odin-analysis-pill__primary.odin-analysis-pill__primary--dim {
       opacity: 0.35;
       transform: translateY(2px);
     }
 
-    .veri-real-analysis-pill__secondary {
+    .odin-analysis-pill__secondary {
       font-size: 11px;
       font-weight: 500;
       line-height: 1.35;
@@ -134,23 +134,23 @@ export function injectAnalysisPillStyles(): void {
       transition: opacity ${FADE_MS}ms ease, transform ${FADE_MS}ms ease;
     }
 
-    .veri-real-analysis-pill__secondary.veri-real-analysis-pill__secondary--dim {
+    .odin-analysis-pill__secondary.odin-analysis-pill__secondary--dim {
       opacity: 0.45;
       transform: translateY(2px);
     }
 
     @media (prefers-reduced-motion: reduce) {
-      #${PILL_ID}.veri-real-analysis-pill--pulse {
+      #${PILL_ID}.odin-analysis-pill--pulse {
         animation: none;
       }
 
-      .veri-real-analysis-pill__primary,
-      .veri-real-analysis-pill__secondary {
+      .odin-analysis-pill__primary,
+      .odin-analysis-pill__secondary {
         transition: opacity 0.12s ease;
       }
 
-      .veri-real-analysis-pill__primary.veri-real-analysis-pill__primary--dim,
-      .veri-real-analysis-pill__secondary.veri-real-analysis-pill__secondary--dim {
+      .odin-analysis-pill__primary.odin-analysis-pill__primary--dim,
+      .odin-analysis-pill__secondary.odin-analysis-pill__secondary--dim {
         transform: none;
       }
     }
@@ -160,8 +160,8 @@ export function injectAnalysisPillStyles(): void {
 
 function wirePillElements(root: HTMLDivElement): void {
   pillRoot = root;
-  primaryEl = root.querySelector('.veri-real-analysis-pill__primary');
-  secondaryEl = root.querySelector('.veri-real-analysis-pill__secondary');
+  primaryEl = root.querySelector('.odin-analysis-pill__primary');
+  secondaryEl = root.querySelector('.odin-analysis-pill__secondary');
 }
 
 export function ensureAnalysisPillInRoot(overlayRoot: HTMLElement): void {
@@ -172,8 +172,8 @@ export function ensureAnalysisPillInRoot(overlayRoot: HTMLElement): void {
     existing = document.createElement('div');
     existing.id = PILL_ID;
     existing.innerHTML = `
-      <span class="veri-real-analysis-pill__primary" aria-hidden="true"></span>
-      <div class="veri-real-analysis-pill__secondary" role="status" aria-live="polite"></div>
+      <span class="odin-analysis-pill__primary" aria-hidden="true"></span>
+      <div class="odin-analysis-pill__secondary" role="status" aria-live="polite"></div>
     `;
     overlayRoot.appendChild(existing);
   }
@@ -208,14 +208,14 @@ function setPrimaryText(text: string): void {
   }
 
   const token = ++primaryFadeToken;
-  primaryEl.classList.add('veri-real-analysis-pill__primary--dim');
+  primaryEl.classList.add('odin-analysis-pill__primary--dim');
 
   window.setTimeout(() => {
     if (token !== primaryFadeToken || !primaryEl) {
       return;
     }
     primaryEl.textContent = text;
-    primaryEl.classList.remove('veri-real-analysis-pill__primary--dim');
+    primaryEl.classList.remove('odin-analysis-pill__primary--dim');
   }, FADE_MS);
 }
 
@@ -266,9 +266,9 @@ function positionPill(media: MediaElement): void {
   }
 
   if (!prefersReducedMotion()) {
-    pillRoot.classList.add('veri-real-analysis-pill--pulse');
+    pillRoot.classList.add('odin-analysis-pill--pulse');
   } else {
-    pillRoot.classList.remove('veri-real-analysis-pill--pulse');
+    pillRoot.classList.remove('odin-analysis-pill--pulse');
   }
 }
 
@@ -279,11 +279,11 @@ export function resetAnalysisPillSession(): void {
   primaryFadeToken++;
   if (primaryEl) {
     primaryEl.textContent = '';
-    primaryEl.classList.remove('veri-real-analysis-pill__primary--dim');
+    primaryEl.classList.remove('odin-analysis-pill__primary--dim');
   }
   if (secondaryEl) {
     secondaryEl.textContent = '';
-    secondaryEl.classList.remove('veri-real-analysis-pill__secondary--dim');
+    secondaryEl.classList.remove('odin-analysis-pill__secondary--dim');
   }
 }
 
@@ -297,13 +297,13 @@ export function syncAnalysisStatusPill(options: {
   if (!enabled || !checking || !media || !media.isConnected) {
     stopFillerTimer();
     if (pillRoot) {
-      pillRoot.classList.remove('veri-real-analysis-pill--pulse');
+      pillRoot.classList.remove('odin-analysis-pill--pulse');
       pillRoot.style.display = 'none';
     }
     return;
   }
 
-  const overlay = document.getElementById('veri-real-overlay-root') as HTMLElement | null;
+  const overlay = document.getElementById('odin-overlay-root') as HTMLElement | null;
   if (!overlay) {
     return;
   }
@@ -314,7 +314,7 @@ export function syncAnalysisStatusPill(options: {
 }
 
 export function pushAnalysisPillFact(text: string): void {
-  const overlay = document.getElementById('veri-real-overlay-root') as HTMLElement | null;
+  const overlay = document.getElementById('odin-overlay-root') as HTMLElement | null;
   if (overlay) {
     ensureAnalysisPillInRoot(overlay);
   }
@@ -333,13 +333,13 @@ export function pushAnalysisPillFact(text: string): void {
     return;
   }
 
-  secondaryEl.classList.add('veri-real-analysis-pill__secondary--dim');
+  secondaryEl.classList.add('odin-analysis-pill__secondary--dim');
   window.setTimeout(() => {
     if (!secondaryEl) {
       return;
     }
     secondaryEl.textContent = next;
-    secondaryEl.classList.remove('veri-real-analysis-pill__secondary--dim');
+    secondaryEl.classList.remove('odin-analysis-pill__secondary--dim');
   }, FADE_MS);
 }
 

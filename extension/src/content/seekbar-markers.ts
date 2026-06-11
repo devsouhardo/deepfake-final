@@ -6,8 +6,8 @@ function seekbarSupported(): boolean {
   return key === 'youtube' || key === 'twitter' || key === 'tiktok';
 }
 
-const OVERLAY_ID = 'veri-real-seekbar-overlay';
-const STYLE_ID = 'veri-real-seekbar-style-v2';
+const OVERLAY_ID = 'odin-seekbar-overlay';
+const STYLE_ID = 'odin-seekbar-style-v2';
 
 /** Merge markers into one bar when gaps are at most this (seconds); ties ~1 Hz runs and 4 fps bursts into continuous segments. */
 const MAX_MERGE_GAP_SECONDS = 1.85;
@@ -106,7 +106,7 @@ function injectSeekbarStyles(): void {
   const style = document.createElement('style');
   style.id = STYLE_ID;
   style.textContent = `
-    #veri-real-seekbar-overlay {
+    #odin-seekbar-overlay {
       overflow: visible;
       padding: 0;
       margin: 0;
@@ -124,39 +124,39 @@ function injectSeekbarStyles(): void {
       box-sizing: border-box;
     }
 
-    #veri-real-seekbar-overlay[data-layout="tiktok-feed"] {
+    #odin-seekbar-overlay[data-layout="tiktok-feed"] {
       top: auto;
       bottom: 0;
       height: 14px;
     }
 
-    .ytp-progress-bar #veri-real-seekbar-overlay,
-    .ytp-progress-list #veri-real-seekbar-overlay,
-    .ytChapteredProgressBarHost #veri-real-seekbar-overlay,
-    .ytProgressBarLineHost #veri-real-seekbar-overlay,
-    .YtChapteredProgressBarHost #veri-real-seekbar-overlay,
-    .YtProgressBarLineHost #veri-real-seekbar-overlay {
+    .ytp-progress-bar #odin-seekbar-overlay,
+    .ytp-progress-list #odin-seekbar-overlay,
+    .ytChapteredProgressBarHost #odin-seekbar-overlay,
+    .ytProgressBarLineHost #odin-seekbar-overlay,
+    .YtChapteredProgressBarHost #odin-seekbar-overlay,
+    .YtProgressBarLineHost #odin-seekbar-overlay {
       transform: scaleY(0.92) translateY(-18%) translateY(1.5px);
     }
 
-    .YtPlayerProgressBarProgressBar #veri-real-seekbar-overlay {
+    .YtPlayerProgressBarProgressBar #odin-seekbar-overlay {
       transform: none;
     }
 
-    .ytp-big-mode #veri-real-seekbar-overlay {
+    .ytp-big-mode #odin-seekbar-overlay {
       transform: scaleY(0.88) translateY(-18%) translateY(1.5px);
     }
 
-    .progress-bar-line > #veri-real-seekbar-overlay {
+    .progress-bar-line > #odin-seekbar-overlay {
       height: 3px;
     }
 
-    .ytp-progress-bar:hover #veri-real-seekbar-overlay,
-    .ytp-progress-bar-container:hover #veri-real-seekbar-overlay {
+    .ytp-progress-bar:hover #odin-seekbar-overlay,
+    .ytp-progress-bar-container:hover #odin-seekbar-overlay {
       transform: scaleY(1) translateY(0);
     }
 
-    .veri-real-seekbar-segment--deepfake-full {
+    .odin-seekbar-segment--deepfake-full {
       background: linear-gradient(180deg, #d81b60 0%, #c2185b 55%, #ad1457 100%);
       opacity: 0.85;
       z-index: 1;
@@ -164,7 +164,7 @@ function injectSeekbarStyles(): void {
       border-radius: 0;
     }
 
-    .veri-real-seekbar-segment {
+    .odin-seekbar-segment {
       position: absolute;
       top: 50%;
       height: 15px;
@@ -176,7 +176,7 @@ function injectSeekbarStyles(): void {
       border: 1px solid rgba(255, 255, 255, 0.25);
     }
 
-    #veri-real-seekbar-overlay[data-layout="tiktok-feed"] .veri-real-seekbar-segment {
+    #odin-seekbar-overlay[data-layout="tiktok-feed"] .odin-seekbar-segment {
       top: auto;
       bottom: 0;
       height: 6px;
@@ -185,21 +185,21 @@ function injectSeekbarStyles(): void {
       transform: none;
     }
 
-    .veri-real-seekbar-segment--authentic {
+    .odin-seekbar-segment--authentic {
       background: linear-gradient(180deg, #00b359 0%, #00a844 55%, #009639 100%);
       opacity: 0.95;
       z-index: 2;
       border: 1px solid rgba(165, 255, 195, 0.65);
     }
 
-    .veri-real-seekbar-segment--deepfake {
+    .odin-seekbar-segment--deepfake {
       background: linear-gradient(180deg, #d81b60 0%, #c2185b 55%, #ad1457 100%);
       opacity: 0.95;
       z-index: 3;
       border: 1px solid rgba(255, 92, 157, 0.9);
     }
 
-    @keyframes veri-real-processing-stripes {
+    @keyframes odin-processing-stripes {
       from {
         background-position: 0 0;
       }
@@ -208,7 +208,7 @@ function injectSeekbarStyles(): void {
       }
     }
 
-    .veri-real-seekbar-segment--processing {
+    .odin-seekbar-segment--processing {
       background: repeating-linear-gradient(
         -45deg,
         #00838f,
@@ -220,14 +220,14 @@ function injectSeekbarStyles(): void {
       background-position: 0 0;
       opacity: 1;
       z-index: 4;
-      animation: veri-real-processing-stripes 1s linear infinite;
+      animation: odin-processing-stripes 1s linear infinite;
       pointer-events: none;
       border: 1px solid rgba(128, 235, 255, 0.75);
       box-shadow: 0 0 0 1px rgba(0, 40, 50, 0.35);
     }
 
     @media (prefers-reduced-motion: reduce) {
-      .veri-real-seekbar-segment--processing {
+      .odin-seekbar-segment--processing {
         animation: none;
         opacity: 1;
         background: repeating-linear-gradient(
@@ -367,7 +367,7 @@ export function getSeekbarAttachElement(): HTMLElement | null {
         const el = playerContainer.querySelector(sel) as HTMLElement | null;
         if (el) {
           const normalized = normalizeSeekbarAttachElement(el);
-          console.debug('[VERI-Real seekbar] hint attach element found', sel, '→', normalized);
+          console.debug('[ODIN seekbar] hint attach element found', sel, '→', normalized);
           return normalized;
         }
       }
@@ -412,11 +412,11 @@ export function getSeekbarAttachElement(): HTMLElement | null {
     const el = pickElement(opt.selector, opt.visibleOnly);
     if (el) {
       const normalized = normalizeSeekbarAttachElement(el);
-      console.debug('[VERI-Real seekbar] attach element found', opt.selector, '→', normalized);
+      console.debug('[ODIN seekbar] attach element found', opt.selector, '→', normalized);
       return normalized;
     }
   }
-  console.debug('[VERI-Real seekbar] no attach element found; adapter=', getActiveAdapter()?.key);
+  console.debug('[ODIN seekbar] no attach element found; adapter=', getActiveAdapter()?.key);
   return null;
 }
 
@@ -586,7 +586,7 @@ export function updateSeekbarOverlay(
   const effectiveVideoId = currentVideoId ?? lastOverlayVideoId;
 
   if (!extensionEnabled || !seekbarSupported()) {
-    console.debug('[VERI-Real seekbar] skip: enabled=', extensionEnabled, 'supported=', seekbarSupported(), 'adapter=', getActiveAdapter()?.key);
+    console.debug('[ODIN seekbar] skip: enabled=', extensionEnabled, 'supported=', seekbarSupported(), 'adapter=', getActiveAdapter()?.key);
     document.getElementById(OVERLAY_ID)?.remove();
     return;
   }
@@ -604,7 +604,7 @@ export function updateSeekbarOverlay(
 
   const hasRanges = (rangesByVideoId.get(effectiveVideoId)?.length ?? 0) > 0;
 
-  console.debug('[VERI-Real seekbar] update videoId=', effectiveVideoId, 'markers=', markers.length, 'processing=', hasProcessing, 'ranges=', hasRanges);
+  console.debug('[ODIN seekbar] update videoId=', effectiveVideoId, 'markers=', markers.length, 'processing=', hasProcessing, 'ranges=', hasRanges);
 
   if (markers.length === 0 && !hasProcessing && !hasRanges) {
     document.getElementById(OVERLAY_ID)?.remove();
@@ -667,7 +667,7 @@ export function updateSeekbarOverlay(
   if (hasDeepfake) {
     appendSegmentLi(
       { kind: 'deepfake', start_seconds: 0, end_seconds: duration },
-      'veri-real-seekbar-segment veri-real-seekbar-segment--deepfake-full'
+      'odin-seekbar-segment odin-seekbar-segment--deepfake-full'
     );
     return;
   }
@@ -676,7 +676,7 @@ export function updateSeekbarOverlay(
     if (seg.kind !== 'authentic') {
       continue;
     }
-    appendSegmentLi(seg, 'veri-real-seekbar-segment veri-real-seekbar-segment--authentic', 2);
+    appendSegmentLi(seg, 'odin-seekbar-segment odin-seekbar-segment--authentic', 2);
   }
 
   if (processingByScan) {
@@ -688,7 +688,7 @@ export function updateSeekbarOverlay(
             start_seconds: span.start_seconds,
             end_seconds: span.end_seconds
           },
-          'veri-real-seekbar-segment veri-real-seekbar-segment--processing',
+          'odin-seekbar-segment odin-seekbar-segment--processing',
           4
         );
       }
