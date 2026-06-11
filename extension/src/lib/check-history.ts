@@ -5,6 +5,29 @@ import type { UserCheckHistoryItem } from './backend-api';
 
 export { platformLabelFromUuid };
 
+export function upsertHistoryCheck(
+  checks: UserCheckHistoryItem[],
+  item: UserCheckHistoryItem
+): UserCheckHistoryItem[] {
+  const byId = checks.findIndex((entry) => entry.id === item.id);
+  if (byId >= 0) {
+    const next = [...checks];
+    next[byId] = item;
+    return next;
+  }
+
+  const bySession = checks.findIndex(
+    (entry) => entry.video_uuid === item.video_uuid && entry.started_at === item.started_at
+  );
+  if (bySession >= 0) {
+    const next = [...checks];
+    next[bySession] = item;
+    return next;
+  }
+
+  return [item, ...checks];
+}
+
 const TERMINAL_CHECK_RESULTS = new Set(['Deepfake', 'Real', 'Not Sure']);
 
 /** Prefer global check_first verdict over stale per-session snapshots. */

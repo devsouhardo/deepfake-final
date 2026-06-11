@@ -89,6 +89,83 @@ export type UserCheckHistoryResponse = {
   offset: number;
 };
 
+export async function connectCheckHistoryEvents(
+  accessToken: string,
+  onCheckUpdated: (item: UserCheckHistoryItem) => void
+): Promise<() => void> {
+  const controller = new AbortController();
+  let res: Response;
+  try {
+    res = await fetch(`${requireBackendBase()}/v1/me/checks/events`, {
+      headers: {
+        ...authHeaders(accessToken),
+        Accept: 'text/event-stream'
+      },
+      cache: 'no-store',
+      signal: controller.signal
+    });
+  } catch (err) {
+    if (err instanceof TypeError) {
+      throw new Error(backendUnreachableMessage());
+    }
+    throw err;
+  }
+
+  if (!res.ok || !res.body) {
+    const text = await res.text();
+    throw new Error(friendlyApiError(res.status, text || `Check history stream failed (${res.status})`));
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  let closed = false;
+
+  const pump = async () => {
+    try {
+      while (!closed) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        buf += decoder.decode(value, { stream: true });
+        const blocks = buf.split('\n\n');
+        buf = blocks.pop() ?? '';
+        for (const block of blocks) {
+          if (!block.trim() || block.startsWith(':')) {
+            continue;
+          }
+          const lines = block.split('\n');
+          const eventType = lines
+            .find((line) => line.startsWith('event:'))
+            ?.slice('event:'.length)
+            .trim();
+          const data = lines
+            .find((line) => line.startsWith('data:'))
+            ?.slice('data:'.length)
+            .trim();
+          if (eventType === 'check_updated' && data) {
+            onCheckUpdated(JSON.parse(data) as UserCheckHistoryItem);
+          }
+        }
+      }
+    } catch (err) {
+      if (!closed && !(err instanceof DOMException && err.name === 'AbortError')) {
+        throw err;
+      }
+    } finally {
+      reader.cancel().catch(() => {});
+    }
+  };
+
+  void pump();
+
+  return () => {
+    closed = true;
+    controller.abort();
+  };
+}
+
 export async function getUserCheckHistoryAll(
   accessToken: string,
   refresh = false

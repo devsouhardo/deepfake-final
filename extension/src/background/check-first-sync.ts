@@ -8,6 +8,7 @@ import { buildVideoUuid } from '../shared/platform';
 import { checkFirstToVerifyResult } from '../shared/trust';
 import type { AgentBatchAnalysisResponse } from './agent-client';
 import { postFrameBatchToAgent } from './agent-client';
+import type { BackendFrameBatchResult } from './backend-client';
 import { fetchCheckFirst, postFrameBatchThroughBackend } from './backend-client';
 import { setTabIconTrust } from './tab-icons';
 
@@ -198,6 +199,7 @@ export async function handleVideoFramesBatch(
   agent: AgentBatchAnalysisResponse;
   aggregate: VerifyResult;
   frameMarkers: FrameMarker[];
+  historyItem?: BackendFrameBatchResult['historyItem'];
 }> {
   const frameSizes = payload.frames.map((frame) => frame.size_bytes);
   if (tabId) {
@@ -216,9 +218,10 @@ export async function handleVideoFramesBatch(
     last_frame_timestamp: payload.frames[payload.frames.length - 1]?.timestamp_seconds
   });
 
-  const agentResponse = USE_BACKEND_ORCHESTRATOR
+  const batchResult = USE_BACKEND_ORCHESTRATOR
     ? await postFrameBatchThroughBackend(payload)
-    : await postFrameBatchToAgent(payload);
+    : { agent: await postFrameBatchToAgent(payload) };
+  const agentResponse = batchResult.agent;
   const aggregate = await resolveBatchAggregate(payload, agentResponse);
   let frameMarkers = computeFrameMarkers(payload, agentResponse);
   if (aggregate.isDeepfake === false) {
@@ -243,6 +246,7 @@ export async function handleVideoFramesBatch(
     received: payload.frames.length,
     agent: agentResponse,
     aggregate,
-    frameMarkers
+    frameMarkers,
+    historyItem: batchResult.historyItem
   };
 }

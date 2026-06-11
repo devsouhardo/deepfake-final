@@ -143,6 +143,14 @@ export type CheckStartGateCode =
   | 'unauthorized'
   | string;
 
+export interface CheckHistoryPatchMessage {
+  type: 'CHECK_HISTORY_PATCH';
+  payload: {
+    item: import('../lib/backend-api').UserCheckHistoryItem;
+    action: 'upsert';
+  };
+}
+
 export type CheckStartServiceResponse =
   | {
       ok: true;
@@ -150,6 +158,7 @@ export type CheckStartServiceResponse =
       found?: boolean;
       record?: CheckFirstRecord;
       verifyResult?: VerifyResult;
+      historyItem?: import('../lib/backend-api').UserCheckHistoryItem;
     }
   | {
       ok: false;

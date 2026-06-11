@@ -16,8 +16,14 @@ import { buildVideoUuid, platformDisplayName } from '../shared/platform';
 import { BACKEND_USER_ID_KEY, SUPABASE_SESSION_STORAGE_KEY } from '../shared/storage-keys';
 import { checkFirstToVerifyResult } from '../shared/trust';
 import { refreshSupabaseSession } from '../lib/supabase/refresh';
+import type { UserCheckHistoryItem } from '../lib/backend-api';
 import type { AgentBatchAnalysisResponse } from './agent-client';
 import { normalizeAgentBatchResponse } from './agent-client';
+
+export type BackendFrameBatchResult = {
+  agent: AgentBatchAnalysisResponse;
+  historyItem?: UserCheckHistoryItem;
+};
 
 let refreshInFlight: Promise<string | null> | null = null;
 
@@ -181,12 +187,15 @@ export async function postCheckStart(payload: CheckStartPayload): Promise<CheckS
         ? checkFirstToVerifyResult(record)
         : undefined;
 
+    const historyItem = raw.history_item as UserCheckHistoryItem | undefined;
+
     return {
       ok: true,
       video_uuid: videoUuid,
       found: Boolean(record?.final_status || record?.coverage_status === 'partial'),
       record: record ?? undefined,
-      verifyResult
+      verifyResult,
+      historyItem
     };
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
@@ -229,7 +238,7 @@ export async function fetchCheckFirst(
 
 export async function postFrameBatchThroughBackend(
   payload: VideoFramesBatchPayload
-): Promise<AgentBatchAnalysisResponse> {
+): Promise<BackendFrameBatchResult> {
   const userId = (await getAuthenticatedUserId()) ?? (await getBackendUserId());
   const body = {
     user_id: userId,
@@ -289,10 +298,21 @@ export async function postFrameBatchThroughBackend(
   }
 }
 
+function parseHistoryItem(raw: unknown): UserCheckHistoryItem | undefined {
+  if (!raw || typeof raw !== 'object') {
+    return undefined;
+  }
+  const item = raw as Partial<UserCheckHistoryItem>;
+  if (typeof item.id !== 'number' || typeof item.video_uuid !== 'string') {
+    return undefined;
+  }
+  return item as UserCheckHistoryItem;
+}
+
 async function streamBackendJob(
   jobId: string,
   outerSignal: AbortSignal
-): Promise<AgentBatchAnalysisResponse> {
+): Promise<BackendFrameBatchResult> {
   let response: Response;
   try {
     response = await authorizedBackendFetch(
@@ -325,10 +345,14 @@ async function streamBackendJob(
           const j = JSON.parse(data) as {
             status: string;
             agent_response?: AgentBatchAnalysisResponse;
+            history_item?: UserCheckHistoryItem;
             error?: string | null;
           };
           if (j.status === 'completed' && j.agent_response) {
-            return normalizeAgentBatchResponse(j.agent_response as unknown);
+            return {
+              agent: normalizeAgentBatchResponse(j.agent_response as unknown),
+              historyItem: parseHistoryItem(j.history_item)
+            };
           }
           throw new Error(j.error || 'Backend analysis job failed');
         }
@@ -347,7 +371,7 @@ async function streamBackendJob(
 async function pollBackendJob(
   jobId: string,
   outerSignal: AbortSignal
-): Promise<AgentBatchAnalysisResponse> {
+): Promise<BackendFrameBatchResult> {
   const deadline = Date.now() + AGENT_BATCH_TIMEOUT_MS;
   let delay = 400;
   while (Date.now() < deadline) {
@@ -359,6 +383,7 @@ async function pollBackendJob(
     let j: {
       status: string;
       agent_response?: AgentBatchAnalysisResponse;
+      history_item?: UserCheckHistoryItem;
       error?: string | null;
     };
     try {
@@ -369,7 +394,10 @@ async function pollBackendJob(
       continue;
     }
     if (j.status === 'completed' && j.agent_response) {
-      return normalizeAgentBatchResponse(j.agent_response as unknown);
+      return {
+        agent: normalizeAgentBatchResponse(j.agent_response as unknown),
+        historyItem: parseHistoryItem(j.history_item)
+      };
     }
     if (j.status === 'failed') {
       throw new Error(j.error || 'Backend analysis job failed');

@@ -1,25 +1,29 @@
+import type { UserCheckHistoryItem } from '../lib/backend-api';
 import type {
   AudioAnalysisRequestMessage,
   CheckFirstLookupMessage,
+  CheckHistoryPatchMessage,
   CheckStartServiceResponse,
   RuntimeMessage,
   VerifyMediaMessage,
   VerifyResult
 } from '../shared/types';
 import { AGENT_BATCH_TIMEOUT_MS, USE_BACKEND_ORCHESTRATOR } from '../shared/config';
-import { CHECK_HISTORY_BUMP_KEY, PENDING_ACCOUNT_FOCUS_KEY } from '../shared/storage-keys';
+import { PENDING_ACCOUNT_FOCUS_KEY } from '../shared/storage-keys';
 import { checkFirstToVerifyResult } from '../shared/trust';
 import { postAudioThroughBackend, postCheckStart, fetchCheckFirst, clearSupabaseSession, storeSupabaseSession } from './backend-client';
 import { postAudioToAgent } from './agent-client';
 import { handleVideoFramesBatch } from './check-first-sync';
 import { setTabIconTrust, updateTabIcon } from './tab-icons';
 
-export async function notifyCheckHistoryUpdated(): Promise<void> {
-  try {
-    await chrome.storage.local.set({ [CHECK_HISTORY_BUMP_KEY]: Date.now() });
-  } catch (err) {
-    console.warn('[VERI-Real] Failed to bump check history:', err);
-  }
+export function broadcastCheckHistoryPatch(item: UserCheckHistoryItem): void {
+  const message: CheckHistoryPatchMessage = {
+    type: 'CHECK_HISTORY_PATCH',
+    payload: { item, action: 'upsert' }
+  };
+  void chrome.runtime.sendMessage(message).catch(() => {
+    // Sidepanel may be closed; SSE fallback handles missed updates.
+  });
 }
 
 function buildAgentOnlyVerifyResult(payload: VerifyMediaMessage['payload']): VerifyResult {
@@ -158,8 +162,8 @@ export function registerMessageHandlers(): void {
       void (async () => {
         try {
           const result = await postCheckStart(message.payload);
-          if (result.ok) {
-            void notifyCheckHistoryUpdated();
+          if (result.ok && result.historyItem) {
+            broadcastCheckHistoryPatch(result.historyItem);
           }
           sendResponse(result);
         } catch (err) {
@@ -204,8 +208,8 @@ export function registerMessageHandlers(): void {
       void (async () => {
         try {
           const result = await handleVideoFramesBatch(message.payload, sender.tab?.id);
-          if (USE_BACKEND_ORCHESTRATOR) {
-            void notifyCheckHistoryUpdated();
+          if (USE_BACKEND_ORCHESTRATOR && result.historyItem) {
+            broadcastCheckHistoryPatch(result.historyItem);
           }
           sendResponse(result);
         } catch (err) {

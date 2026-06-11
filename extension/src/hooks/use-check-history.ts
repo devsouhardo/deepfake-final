@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { getUserCheckHistoryAll, type UserCheckHistoryItem } from '../lib/backend-api';
+import { upsertHistoryCheck } from '../lib/check-history';
 import { isBackendUnreachableError, friendlyHistoryError } from '../lib/onboarding-errors';
-import { CHECK_HISTORY_BUMP_KEY } from '../shared/storage-keys';
+import type { CheckHistoryPatchMessage } from '../shared/types';
+import { useCheckHistoryEvents } from './use-check-history-events';
 
 export const HISTORY_PAGE_SIZE = 20;
-const HISTORY_REFRESH_DEBOUNCE_MS = 400;
 
 export function useCheckHistory(session: Session | null) {
   const [allChecks, setAllChecks] = useState<UserCheckHistoryItem[]>([]);
@@ -21,6 +22,12 @@ export function useCheckHistory(session: Session | null) {
     const start = (page - 1) * HISTORY_PAGE_SIZE;
     return allChecks.slice(start, start + HISTORY_PAGE_SIZE);
   }, [allChecks, page]);
+
+  const upsertCheck = useCallback((item: UserCheckHistoryItem) => {
+    setAllChecks((current) => upsertHistoryCheck(current, item));
+    setPage(1);
+    setError(null);
+  }, []);
 
   const loadAll = useCallback(
     async (bustCache: boolean) => {
@@ -80,39 +87,24 @@ export function useCheckHistory(session: Session | null) {
   }, [loadAll]);
 
   useEffect(() => {
-    if (!session?.access_token) {
-      return;
-    }
-
-    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const scheduleRefresh = () => {
-      if (debounceTimer) {
-        clearTimeout(debounceTimer);
-      }
-      debounceTimer = setTimeout(() => {
-        setPage(1);
-        void loadAll(true);
-      }, HISTORY_REFRESH_DEBOUNCE_MS);
-    };
-
-    const onStorageChanged = (
-      changes: Record<string, chrome.storage.StorageChange>,
-      area: string
-    ) => {
-      if (area === 'local' && changes[CHECK_HISTORY_BUMP_KEY]?.newValue != null) {
-        scheduleRefresh();
+    const onMessage = (message: unknown) => {
+      if (
+        message &&
+        typeof message === 'object' &&
+        (message as CheckHistoryPatchMessage).type === 'CHECK_HISTORY_PATCH'
+      ) {
+        const patch = message as CheckHistoryPatchMessage;
+        upsertCheck(patch.payload.item);
       }
     };
 
-    chrome.storage.onChanged.addListener(onStorageChanged);
+    chrome.runtime.onMessage.addListener(onMessage);
     return () => {
-      if (debounceTimer) {
-        clearTimeout(debounceTimer);
-      }
-      chrome.storage.onChanged.removeListener(onStorageChanged);
+      chrome.runtime.onMessage.removeListener(onMessage);
     };
-  }, [session?.access_token, loadAll]);
+  }, [upsertCheck]);
+
+  useCheckHistoryEvents(session, upsertCheck);
 
   return {
     checks,

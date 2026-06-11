@@ -430,14 +430,14 @@ async def sync_check_first_after_job(
     agent_response: dict[str, Any] | None = None,
     failed: bool = False,
     error_message: str | None = None,
-) -> None:
+) -> dict[str, Any] | None:
     """Load job manifest and upsert check_first (no-op if disabled)."""
     store = CheckFirstStore.from_settings()
     if store is None:
-        return
+        return None
     data = await job_store.get_job(job_id)
     if not data:
-        return
+        return None
     video_id = data.get("video_id", "")
     scan_id = data.get("scan_id", "")
     batch_index = int(data.get("batch_index", 0))
@@ -445,7 +445,7 @@ async def sync_check_first_after_job(
 
     manifest = await job_store.get_batch_manifest(video_id, scan_id, batch_index)
     if not manifest:
-        return
+        return None
     meta = manifest.get("metadata") or {}
     platform_name = meta.get("platform_name")
     channel_id = meta.get("channel_id") or meta.get("channel_name")
@@ -463,11 +463,11 @@ async def sync_check_first_after_job(
     try:
         from .user_sync import sync_user_tables_after_job
 
-        await sync_user_tables_after_job(
+        return await sync_user_tables_after_job(
             job_store,
             job_id,
             failed=failed,
             check_first_row=row,
         )
     except Exception:
-        pass
+        return None

@@ -53,6 +53,7 @@ class FakeJobStore:
 class FakeJobStoreWithHistoryCache(FakeJobStore):
     def __init__(self) -> None:
         self.cache: dict[str, list[dict]] = {}
+        self.published_events: list[tuple[str, dict]] = []
 
     async def get_user_check_history_cache(self, user_id: str) -> list[dict] | None:
         return self.cache.get(user_id)
@@ -62,6 +63,9 @@ class FakeJobStoreWithHistoryCache(FakeJobStore):
 
     async def invalidate_user_check_history_cache(self, user_id: str) -> None:
         self.cache.pop(user_id, None)
+
+    async def publish_check_history_event(self, user_id: str, item: dict) -> None:
+        self.published_events.append((user_id, item))
 
 
 class FakeUploadJobStore:
@@ -137,6 +141,12 @@ class FakeSessionsStore:
 
     async def create_session(self, **kwargs: object) -> dict:
         return {"id": 42, **kwargs}  # type: ignore[misc]
+
+    async def get_history_row_by_session_id(self, session_id: int) -> dict | None:
+        for check in self.checks:
+            if int(check["id"]) == session_id:
+                return check
+        return None
 
     async def count_for_user(self, user_id: str) -> int:
         return len(self.checks)

@@ -4,6 +4,7 @@ import logging
 from typing import Any
 
 from .check_first_logic import video_uuid_from_job
+from .config import get_settings
 from .job_helpers import uid_from_job_data
 from .user_accounts_store import UserAccountsStore
 from .user_video_checks_store import UserVideoChecksStore
@@ -26,32 +27,37 @@ async def sync_user_tables_after_job(
     *,
     failed: bool = False,
     check_first_row: dict[str, Any] | None = None,
-) -> None:
+) -> dict[str, Any] | None:
     accounts = UserAccountsStore.from_settings()
     sessions = UserVideoChecksStore.from_settings()
     if accounts is None or sessions is None:
-        return
+        return None
 
     data = await job_store.get_job(job_id)
     if not data:
-        return
+        return None
     user_id = (data.get("user_id") or "").strip()
     if not user_id:
-        return
+        return None
 
     uid = uid_from_job_data(data)
     video_uuid = video_uuid_from_job(video_id=data.get("video_id", ""), uid=uid)
     session = await sessions.find_latest_session(user_id, video_uuid)
     if session is None:
-        return
+        return None
 
     session_id = int(session["id"])
     await sessions.increment_batches(session_id)
+    settings = get_settings()
 
     if failed:
         await sessions.complete_session(session_id, result_shown=None, checked_to_second=None, session_status="failed")
         await job_store.invalidate_user_check_history_cache(user_id)
-        return
+        from .helpers import publish_user_check_history_update
+
+        return await publish_user_check_history_update(
+            job_store, user_id, sessions, session_id, settings
+        )
 
     if check_first_row:
         result = _result_from_check_first(check_first_row)
@@ -84,3 +90,11 @@ async def sync_user_tables_after_job(
         await job_store.invalidate_user_check_history_cache(user_id)
         if status == "completed" and result:
             await accounts.record_result_counters(user_id, result_shown=result)
+
+        from .helpers import publish_user_check_history_update
+
+        return await publish_user_check_history_update(
+            job_store, user_id, sessions, session_id, settings
+        )
+
+    return None

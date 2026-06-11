@@ -12,7 +12,7 @@ from ..response_mappers import row_to_check_first_response
 from ..user_accounts_store import UserAccountsStore
 from ..user_video_checks_store import UserVideoChecksStore
 from ..deps import get_check_first_store, get_job_store, get_user_accounts_store, get_user_video_checks_store
-from ..helpers import build_check_start_response, resolve_account_for_user
+from ..helpers import build_check_start_response, publish_user_check_history_update, resolve_account_for_user
 
 router = APIRouter()
 
@@ -55,7 +55,20 @@ async def check_start(
     )
     await job_store.invalidate_user_check_history_cache(user.user_id)
     session_id = int(session["id"]) if session.get("id") is not None else None
-    return build_check_start_response(row, session_id=session_id)
+    response = build_check_start_response(row, session_id=session_id)
+    if session_id is not None:
+        history_payload = await publish_user_check_history_update(
+            job_store,
+            user.user_id,
+            sessions,
+            session_id,
+            settings,
+        )
+        if history_payload:
+            from ..contracts import UserCheckHistoryItem
+
+            response.history_item = UserCheckHistoryItem(**history_payload)
+    return response
 
 
 @router.get("/v1/check-first/{video_uuid:path}")

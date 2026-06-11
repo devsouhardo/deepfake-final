@@ -15,6 +15,25 @@ SESSION_COLUMNS = """
     started_at, ended_at, created_at
 """
 
+HISTORY_JOIN_SELECT = """
+    uvc.id,
+    uvc.video_uuid,
+    uvc.result_shown,
+    uvc.session_status,
+    uvc.started_at,
+    uvc.ended_at,
+    uvc.checked_from_second,
+    uvc.checked_to_second,
+    cf.url,
+    cf.platform_name,
+    cf.channel_id,
+    cf.confidence_score,
+    cf.final_status,
+    cf.coverage_status,
+    cf.analysis_status,
+    cf.thumbnail_object_key
+"""
+
 
 class UserVideoChecksStore:
     def __init__(self, pool: asyncpg.Pool) -> None:
@@ -59,6 +78,25 @@ class UserVideoChecksStore:
                 session_id,
             )
             return session_row_to_dict(full)  # type: ignore[arg-type]
+
+    async def get_history_row_by_session_id(self, session_id: int) -> dict[str, Any] | None:
+        async with self._pool.acquire() as conn:
+            row = await conn.fetchrow(
+                f"""
+                SELECT {HISTORY_JOIN_SELECT}
+                FROM public.user_video_checks uvc
+                LEFT JOIN public.check_first cf ON cf.video_uuid = uvc.video_uuid
+                WHERE uvc.id = $1
+                """,
+                session_id,
+            )
+            if not row:
+                return None
+            item = session_row_to_dict(row)
+            score = item.get("confidence_score")
+            if score is not None:
+                item["confidence_score"] = float(score)
+            return item
 
     async def find_latest_session(
         self,
@@ -148,23 +186,7 @@ class UserVideoChecksStore:
             if before_started_at is not None:
                 rows = await conn.fetch(
                     f"""
-                    SELECT
-                        uvc.id,
-                        uvc.video_uuid,
-                        uvc.result_shown,
-                        uvc.session_status,
-                        uvc.started_at,
-                        uvc.ended_at,
-                        uvc.checked_from_second,
-                        uvc.checked_to_second,
-                        cf.url,
-                        cf.platform_name,
-                        cf.channel_id,
-                        cf.confidence_score,
-                        cf.final_status,
-                        cf.coverage_status,
-                        cf.analysis_status,
-                        cf.thumbnail_object_key
+                    SELECT {HISTORY_JOIN_SELECT}
                     FROM public.user_video_checks uvc
                     LEFT JOIN public.check_first cf ON cf.video_uuid = uvc.video_uuid
                     WHERE uvc.user_id = $1 AND uvc.started_at < $2::timestamptz
@@ -178,23 +200,7 @@ class UserVideoChecksStore:
             else:
                 rows = await conn.fetch(
                     f"""
-                    SELECT
-                        uvc.id,
-                        uvc.video_uuid,
-                        uvc.result_shown,
-                        uvc.session_status,
-                        uvc.started_at,
-                        uvc.ended_at,
-                        uvc.checked_from_second,
-                        uvc.checked_to_second,
-                        cf.url,
-                        cf.platform_name,
-                        cf.channel_id,
-                        cf.confidence_score,
-                        cf.final_status,
-                        cf.coverage_status,
-                        cf.analysis_status,
-                        cf.thumbnail_object_key
+                    SELECT {HISTORY_JOIN_SELECT}
                     FROM public.user_video_checks uvc
                     LEFT JOIN public.check_first cf ON cf.video_uuid = uvc.video_uuid
                     WHERE uvc.user_id = $1

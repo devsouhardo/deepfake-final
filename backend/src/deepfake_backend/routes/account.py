@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import json
+from collections.abc import AsyncIterator
+
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import StreamingResponse
 
 from ..auth import AuthUser, get_current_user
 from ..config import Settings, get_settings
@@ -93,4 +97,23 @@ async def get_my_checks(
         limit=limit,
         offset=offset,
         next_cursor=next_cursor,
+    )
+
+
+@router.get("/v1/me/checks/events")
+async def stream_check_history_events(
+    user: AuthUser = Depends(get_current_user),
+    job_store: JobStore = Depends(get_job_store),
+) -> StreamingResponse:
+    async def generate() -> AsyncIterator[str]:
+        async for kind, payload in job_store.iter_check_history_events(user.user_id):
+            if kind == "event" and payload is not None:
+                yield f"event: check_updated\ndata: {json.dumps(payload)}\n\n"
+            else:
+                yield ": heartbeat\n\n"
+
+    return StreamingResponse(
+        generate(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )

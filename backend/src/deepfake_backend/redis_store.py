@@ -7,8 +7,9 @@ import logging
 import uuid
 import zlib
 from collections import OrderedDict
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 import redis.asyncio as redis
 import httpx
@@ -56,6 +57,10 @@ def _batch_job_ref_key(video_id: str, scan_id: str, batch_index: int) -> str:
 
 def _user_history_cache_key(user_id: str) -> str:
     return f"df:user:{user_id}:check_history"
+
+
+def _check_history_events_channel(user_id: str) -> str:
+    return f"df:user:{user_id}:checks:events"
 
 
 _LOCK_DICT_MAX_SIZE = 5_000
@@ -160,6 +165,35 @@ class JobStore:
 
     async def invalidate_user_check_history_cache(self, user_id: str) -> None:
         await self._r.delete(_user_history_cache_key(user_id))
+
+    async def publish_check_history_event(self, user_id: str, item: dict[str, Any]) -> None:
+        await self._r.publish(
+            _check_history_events_channel(user_id),
+            json.dumps(item, default=str),
+        )
+
+    async def iter_check_history_events(
+        self,
+        user_id: str,
+    ) -> AsyncIterator[tuple[Literal["event", "heartbeat"], dict[str, Any] | None]]:
+        pubsub = self._r.pubsub()
+        channel = _check_history_events_channel(user_id)
+        await pubsub.subscribe(channel)
+        try:
+            while True:
+                msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=30.0)
+                if msg and msg.get("type") == "message":
+                    raw = msg.get("data")
+                    if raw:
+                        try:
+                            yield ("event", json.loads(raw))
+                        except json.JSONDecodeError:
+                            logger.warning("Invalid check history event payload for %s", user_id)
+                else:
+                    yield ("heartbeat", None)
+        finally:
+            await pubsub.unsubscribe(channel)
+            await pubsub.aclose()
 
     async def register_batch_manifest(
         self,
@@ -311,7 +345,13 @@ class JobStore:
         await pipe.execute()
         await self._increment_scan_progress(data["video_id"], data["scan_id"], success=True, response=response)
         try:
-            await sync_check_first_after_job(self, job_id, agent_response=response)
+            history_item = await sync_check_first_after_job(self, job_id, agent_response=response)
+            if history_item:
+                await self._r.hset(
+                    _job_key(job_id),
+                    "history_item",
+                    json.dumps(history_item, default=str),
+                )
         except Exception as exc:
             logger.error(
                 "check_first sync failed after job completion job_id=%s: %s",
@@ -338,12 +378,18 @@ class JobStore:
             await self._increment_scan_progress(data["video_id"], data["scan_id"], success=False, response=None)
             if not rate_limited:
                 try:
-                    await sync_check_first_after_job(
+                    history_item = await sync_check_first_after_job(
                         self,
                         job_id,
                         failed=True,
                         error_message=error,
                     )
+                    if history_item:
+                        await self._r.hset(
+                            _job_key(job_id),
+                            "history_item",
+                            json.dumps(history_item, default=str),
+                        )
                 except Exception as exc:
                     logger.warning(
                         "check_first sync failed after job failure job_id=%s: %s",

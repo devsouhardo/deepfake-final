@@ -85,6 +85,7 @@ class JobStatusResponse(BaseModel):
     batch_index: int | None = None
     error: str | None = None
     agent_response: dict[str, Any] | None = None
+    history_item: UserCheckHistoryItem | None = None
 
 
 class CheckFirstResponse(BaseModel):
@@ -167,6 +168,7 @@ class CheckStartResponse(BaseModel):
     message: str | None = None
     checked_ranges: list[CheckedRange] = Field(default_factory=list)
     check_first: CheckFirstResponse | None = None
+    history_item: UserCheckHistoryItem | None = None
 
 
 class CheckoutSessionResponse(BaseModel):

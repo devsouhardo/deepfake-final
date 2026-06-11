@@ -13,6 +13,7 @@ from .redis_store import JobStore
 from .response_mappers import row_to_check_first_response
 from .storage import thumbnail_public_url, upload_thumbnail_bytes_async
 from .user_accounts_store import UserAccountsStore
+from .user_video_checks_store import UserVideoChecksStore
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +63,22 @@ def history_row_to_item(row: dict[str, Any], *, settings: Settings) -> UserCheck
     if object_key and settings.supabase_url.strip():
         thumbnail_url = thumbnail_public_url(str(object_key), settings=settings)
     return UserCheckHistoryItem(**data, thumbnail_url=thumbnail_url)
+
+
+async def publish_user_check_history_update(
+    job_store: JobStore,
+    user_id: str,
+    sessions: UserVideoChecksStore,
+    session_id: int,
+    settings: Settings,
+) -> dict[str, Any] | None:
+    row = await sessions.get_history_row_by_session_id(session_id)
+    if row is None:
+        return None
+    item = history_row_to_item(row, settings=settings)
+    payload = item.model_dump(mode="json")
+    await job_store.publish_check_history_event(user_id, payload)
+    return payload
 
 
 async def maybe_save_scan_thumbnail(
