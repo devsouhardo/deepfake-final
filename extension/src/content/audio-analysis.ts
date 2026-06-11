@@ -51,13 +51,13 @@ export function startAudioCapture(
   try {
     const captureStream = (media as HTMLVideoElement & { captureStream?: () => MediaStream }).captureStream;
     if (typeof captureStream !== 'function') {
-      console.log('[VERI-Real] Audio capture skipped: captureStream unavailable', { videoId, platform });
+      console.log('[ODIN] Audio capture skipped: captureStream unavailable', { videoId, platform });
       return;
     }
     const stream = captureStream.call(media);
     const audioTracks = stream.getAudioTracks();
     if (audioTracks.length === 0) {
-      console.log('[VERI-Real] Audio capture skipped: no audio tracks', { videoId, platform });
+      console.log('[ODIN] Audio capture skipped: no audio tracks', { videoId, platform });
       return;
     }
     const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
@@ -83,9 +83,9 @@ export function startAudioCapture(
     });
     recorder.start(1000);
     contentStore.activeAudioCaptureSession = session;
-    console.log('[VERI-Real] Starting audio capture:', { scanId, videoId, platform, mimeType });
+    console.log('[ODIN] Starting audio capture:', { scanId, videoId, platform, mimeType });
   } catch (err) {
-    console.log('[VERI-Real] Audio capture unavailable (DRM or unsupported):', err instanceof Error ? err.message : String(err));
+    console.log('[ODIN] Audio capture unavailable (DRM or unsupported):', err instanceof Error ? err.message : String(err));
   }
 }
 
@@ -170,7 +170,7 @@ export function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
       const base64 = btoa(binary);
 
       pushAnalysisPillFact('Sending audio for analysis…');
-      console.log('[VERI-Real] Sending audio for analysis:', {
+      console.log('[ODIN] Sending audio for analysis:', {
         video_id: audioSession.videoId,
         scan_id: audioSession.scanId,
         duration_seconds: durationSeconds,
@@ -194,7 +194,7 @@ export function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
           }
         } satisfies AudioAnalysisRequestMessage);
       } catch (err) {
-        console.warn('[VERI-Real] Audio analysis request failed:', err instanceof Error ? err.message : String(err));
+        console.warn('[ODIN] Audio analysis request failed:', err instanceof Error ? err.message : String(err));
         pushAnalysisPillFact('Audio analysis failed.');
         const contentIdentity = frameSession.contentIdentity;
         const current = contentStore.verificationByIdentity.get(contentIdentity);
@@ -215,7 +215,7 @@ export function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
         return;
       }
 
-      console.log('[VERI-Real] Audio analysis result:', {
+      console.log('[ODIN] Audio analysis result:', {
         video_id: audioSession.videoId,
         scan_id: audioSession.scanId,
         ok: response?.ok === true,
@@ -293,7 +293,7 @@ export function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
       pushAnalysisPillFact('Audio deepfake detected.');
       syncVerificationUi(contentIdentity);
     } catch (err) {
-      console.warn('[VERI-Real] Audio analysis failed:', err instanceof Error ? err.message : String(err));
+      console.warn('[ODIN] Audio analysis failed:', err instanceof Error ? err.message : String(err));
       const contentIdentity = frameSession.contentIdentity;
       const current = contentStore.verificationByIdentity.get(contentIdentity);
       if (current?.status === 'checking') {

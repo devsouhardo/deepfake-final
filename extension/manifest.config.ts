@@ -2,12 +2,12 @@ import { defineManifest } from '@crxjs/vite-plugin';
 
 export default defineManifest({
   manifest_version: 3,
-  name: 'VERI-Real Trust Indicator',
+  name: 'ODIN Trust Indicator',
   description:
     'Detect synthetic media and display trust badges backed by AI + blockchain evidence.',
   version: '0.1.0',
   action: {
-    default_title: 'VERI-Real',
+    default_title: 'ODIN',
     default_icon: {
       '16': 'icons/icon16.png',
       '32': 'icons/icon32.png',

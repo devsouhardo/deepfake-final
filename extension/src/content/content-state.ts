@@ -8,11 +8,11 @@ import type {
 } from './content-types';
 
 export const contentStore = {
-  OVERLAY_ID: 'veri-real-overlay-root',
-  CLASS_BADGE: 'veri-real-badge',
-  CLASS_CHECK_BUTTON: 'veri-real-check-button',
-  CLASS_STATUS_DOT: 'veri-real-status-dot',
-  CLASS_STATUS_TOOLTIP: 'veri-real-status-tooltip',
+  OVERLAY_ID: 'odin-overlay-root',
+  CLASS_BADGE: 'odin-badge',
+  CLASS_CHECK_BUTTON: 'odin-check-button',
+  CLASS_STATUS_DOT: 'odin-status-dot',
+  CLASS_STATUS_TOOLTIP: 'odin-status-tooltip',
   CLASS_CHECK_BUTTON_CHECKING_ACTIVE: 'is-checking-active',
   VERIFY_MIN_INTERVAL_MS: 3000,
   MAX_CONCURRENT_VERIFICATIONS: 3,

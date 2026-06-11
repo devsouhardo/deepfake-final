@@ -1,4 +1,5 @@
 import { contentStore } from './content-state';
+import type { ActiveTabStatusResponse, RuntimeMessage } from '../shared/types';
 import {
   hydrateEnabledState,
   updateUiVisibility,
@@ -8,7 +9,14 @@ import {
   injectStyles,
   ensureUiElements
 } from './overlay-ui';
-import { hasChromeStorageApi, hasChromeRuntimeApi, isMainVideoPage } from './page-detection';
+import {
+  currentPageVideoId,
+  findMainPlayerVideoElement,
+  hasChromeStorageApi,
+  hasChromeRuntimeApi,
+  isMainVideoPage
+} from './page-detection';
+import { getActiveAdapter } from './platforms';
 import {
   flushCapturedFrames,
   stopFrameCaptureSession,
@@ -20,11 +28,84 @@ import {
 } from './frame-capture';
 import { warmServiceWorker } from './verification-flow';
 
+function activeTabStatus(): ActiveTabStatusResponse {
+  const adapter = getActiveAdapter();
+
+  if (!contentStore.extensionEnabled) {
+    return {
+      state: 'paused',
+      label: 'Protection is paused',
+      reason: 'Turn it on to check supported videos on this page.'
+    };
+  }
+
+  if (!adapter) {
+    return {
+      state: 'unsupported',
+      label: 'No supported video site here',
+      reason: 'Open YouTube, TikTok, or X to check videos.'
+    };
+  }
+
+  const platformName = adapter.displayName;
+  const videoId =
+    currentPageVideoId() ??
+    contentStore.regularVideoScanState.currentVideoId ??
+    contentStore.shortsScanSession.currentVideoId;
+
+  if (contentStore.isCheckingActive || contentStore.activeFrameCaptureSession) {
+    return {
+      state: 'checking',
+      platform: adapter.key,
+      platformName,
+      videoId,
+      label: `Checking this ${platformName} video`,
+      reason: 'ODIN is reviewing video frames.'
+    };
+  }
+
+  if (contentStore.activeResult) {
+    return {
+      state: contentStore.activeResult.trustLevel === 'gray' ? 'ready' : 'result',
+      platform: adapter.key,
+      platformName,
+      videoId,
+      label: contentStore.activeResult.label,
+      reason: contentStore.activeResult.reason,
+      trustLevel: contentStore.activeResult.trustLevel
+    };
+  }
+
+  const hasMainVideo =
+    Boolean(findMainPlayerVideoElement()) ||
+    Boolean(videoId) ||
+    adapter.isFeedScrollPage();
+
+  if (!hasMainVideo) {
+    return {
+      state: 'no_video',
+      platform: adapter.key,
+      platformName,
+      label: `${platformName} is supported`,
+      reason: 'Open or play a video to start a check.'
+    };
+  }
+
+  return {
+    state: 'ready',
+    platform: adapter.key,
+    platformName,
+    videoId,
+    label: `${platformName} video detected`,
+    reason: 'ODIN will show a badge when a result is ready.'
+  };
+}
+
 export async function bootstrap(): Promise<void> {
-  console.log('[VERI-Real] Extension initializing on:', window.location.href);
+  console.log('[ODIN] Extension initializing on:', window.location.href);
 
   if (!hasChromeStorageApi() || !hasChromeRuntimeApi()) {
-    console.warn('[VERI-Real] Chrome extension APIs are unavailable in this context.');
+    console.warn('[ODIN] Chrome extension APIs are unavailable in this context.');
     return;
   }
 
@@ -32,7 +113,7 @@ export async function bootstrap(): Promise<void> {
   ensureUiElements();
   warmServiceWorker();
   await hydrateEnabledState();
-  console.log('[VERI-Real] Extension enabled state:', contentStore.extensionEnabled);
+  console.log('[ODIN] Extension enabled state:', contentStore.extensionEnabled);
   updateUiVisibility();
 
   const observer = new MutationObserver(() => {
@@ -108,8 +189,8 @@ export async function bootstrap(): Promise<void> {
       return;
     }
 
-    if (changes.veriRealEnabled) {
-      contentStore.extensionEnabled = Boolean(changes.veriRealEnabled.newValue);
+    if (changes.odinEnabled) {
+      contentStore.extensionEnabled = Boolean(changes.odinEnabled.newValue);
     }
 
     if (contentStore.extensionEnabled) {
@@ -118,6 +199,14 @@ export async function bootstrap(): Promise<void> {
       stopShortsScanSession('extension-disabled');
       clearAllBadges();
     }
+  });
+
+  chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResponse) => {
+    if (message.type !== 'GET_ACTIVE_TAB_STATUS') {
+      return false;
+    }
+    sendResponse(activeTabStatus());
+    return false;
   });
 
   window.addEventListener('beforeunload', () => {

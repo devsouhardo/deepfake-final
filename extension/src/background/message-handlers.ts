@@ -86,18 +86,18 @@ async function handleAudioAnalysis(
 
 export function registerMessageHandlers(): void {
   chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendResponse) => {
-    console.log('[VERI-Real] Service Worker received message:', message);
+    console.log('[ODIN] Service Worker received message:', message);
 
     if (message.type === 'VIDEO_METADATA') {
       void (async () => {
         try {
-          console.log('[VERI-Real] Metadata payload:', {
+          console.log('[ODIN] Metadata payload:', {
             timestamp: new Date().toISOString(),
             ...message.payload
           });
           sendResponse({ ok: true });
         } catch (err) {
-          console.error('[VERI-Real] Metadata forwarding failed:', err);
+          console.error('[ODIN] Metadata forwarding failed:', err);
           sendResponse({
             ok: false,
             error: err instanceof Error ? err.message : String(err)
@@ -172,7 +172,7 @@ export function registerMessageHandlers(): void {
           }
           sendResponse(result);
         } catch (err) {
-          console.error('[VERI-Real] check/start failed:', err);
+          console.error('[ODIN] check/start failed:', err);
           sendResponse({
             ok: false,
             error: err instanceof Error ? err.message : String(err)
@@ -198,7 +198,7 @@ export function registerMessageHandlers(): void {
             verifyResult: checkFirstToVerifyResult(record)
           });
         } catch (err) {
-          console.error('[VERI-Real] check_first lookup failed:', err);
+          console.error('[ODIN] check_first lookup failed:', err);
           sendResponse({
             ok: false,
             found: false,
@@ -218,7 +218,7 @@ export function registerMessageHandlers(): void {
           }
           sendResponse(result);
         } catch (err) {
-          console.error('[VERI-Real] Agent frame batch forwarding failed:', err);
+          console.error('[ODIN] Agent frame batch forwarding failed:', err);
           if (sender.tab?.id) {
             await setTabIconTrust(sender.tab.id, 'gray').catch(() => {});
           }
@@ -237,7 +237,7 @@ export function registerMessageHandlers(): void {
           const result = await handleAudioAnalysis(message.payload);
           sendResponse({ ok: true, ...result });
         } catch (err) {
-          console.warn('[VERI-Real] Audio analysis failed:', err);
+          console.warn('[ODIN] Audio analysis failed:', err);
           sendResponse({
             ok: false,
             error: err instanceof Error ? err.message : String(err)
@@ -254,7 +254,7 @@ export function registerMessageHandlers(): void {
     void (async () => {
       try {
         const result = buildAgentOnlyVerifyResult(message.payload);
-        console.log('[VERI-Real] Verification result:', result);
+        console.log('[ODIN] Verification result:', result);
 
         if (sender.tab?.id) {
           await updateTabIcon(sender.tab.id, result.trustLevel).catch(() => {});
@@ -262,7 +262,7 @@ export function registerMessageHandlers(): void {
 
         sendResponse(result);
       } catch (err) {
-        console.error('[VERI-Real] Service Worker Error:', err);
+        console.error('[ODIN] Service Worker Error:', err);
 
         const fallback: VerifyResult = {
           trustLevel: 'gray',

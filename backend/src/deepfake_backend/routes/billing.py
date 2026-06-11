@@ -52,7 +52,7 @@ async def billing_return_success() -> HTMLResponse:
     return HTMLResponse(
         _billing_return_html(
             "Payment received",
-            "Close this tab and return to the VERI-Real extension.",
+            "Close this tab and return to the ODIN extension.",
         )
     )
 
@@ -62,7 +62,7 @@ async def billing_return_cancel() -> HTMLResponse:
     return HTMLResponse(
         _billing_return_html(
             "Checkout canceled",
-            "Return to the VERI-Real extension to try again.",
+            "Return to the ODIN extension to try again.",
         )
     )
 
@@ -72,7 +72,7 @@ async def billing_return_portal() -> HTMLResponse:
     return HTMLResponse(
         _billing_return_html(
             "Billing updated",
-            "Close this tab and return to the VERI-Real extension.",
+            "Close this tab and return to the ODIN extension.",
         )
     )
 

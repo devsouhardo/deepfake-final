@@ -32,12 +32,12 @@ export async function setTabIconTrust(tabId: number | undefined, trust: IconTrus
       tabId,
       title:
         trust === 'green'
-          ? 'VERI-Real: Verified Human'
+          ? 'ODIN: Verified Human'
           : trust === 'yellow'
-            ? 'VERI-Real: Likely Human'
+            ? 'ODIN: Likely Human'
             : trust === 'gray'
-              ? 'VERI-Real: Neutral (Unverified)'
-              : 'VERI-Real: Synthetic Suspected'
+              ? 'ODIN: Neutral (Unverified)'
+              : 'ODIN: Synthetic Suspected'
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);

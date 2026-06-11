@@ -42,7 +42,7 @@ export async function storeSupabaseSession(session: unknown): Promise<void> {
   await chrome.storage.local.set({ [SUPABASE_SESSION_STORAGE_KEY]: payload });
   cachedAccessToken = payload.access_token;
   cachedAccessTokenExpiresAtMs = payload.expires_at ? payload.expires_at * 1000 : null;
-  console.log('[VERI-Real] Stored Supabase session for user:', payload.user?.id ?? 'unknown');
+  console.log('[ODIN] Stored Supabase session for user:', payload.user?.id ?? 'unknown');
 }
 
 export async function getAccessToken(): Promise<string | null> {
@@ -199,7 +199,7 @@ export async function postCheckStart(payload: CheckStartPayload): Promise<CheckS
           : payload.video_uuid;
 
     if (videoUuid !== payload.video_uuid) {
-      console.warn('[VERI-Real] check/start video_uuid mismatch', {
+      console.warn('[ODIN] check/start video_uuid mismatch', {
         expected: payload.video_uuid,
         received: videoUuid
       });

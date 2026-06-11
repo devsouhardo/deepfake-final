@@ -68,7 +68,7 @@ type CheckFirstLookupResponse = {
 
 type CheckStartOutcome = 'gated' | 'skipped' | CheckFirstLookupResponse | null;
 
-const CHECK_FIRST_TIMING = 'veri-check-first';
+const CHECK_FIRST_TIMING = 'odin-check-first';
 
 export function markCheckFirstTiming(label: string): void {
   try {
@@ -84,7 +84,7 @@ export function measureCheckFirstTiming(from: string, to: string): void {
     const entries = performance.getEntriesByName(`${CHECK_FIRST_TIMING}:${from}->${to}`);
     const last = entries[entries.length - 1];
     if (last) {
-      console.debug('[VERI-Real] timing', `${from}->${to}`, `${last.duration.toFixed(1)}ms`);
+      console.debug('[ODIN] timing', `${from}->${to}`, `${last.duration.toFixed(1)}ms`);
     }
   } catch {
     // ignore
@@ -163,7 +163,7 @@ export async function prefetchCheckFirst(
     markCheckFirstTiming('prefetch-done');
     measureCheckFirstTiming('prefetch-start', 'prefetch-done');
   } catch (err) {
-    console.debug('[VERI-Real] check_first prefetch skipped:', err);
+    console.debug('[ODIN] check_first prefetch skipped:', err);
   } finally {
     contentStore.checkFirstPrefetchInFlight.delete(videoUuid);
   }
@@ -206,7 +206,7 @@ export function requestCheckStartInBackground(
   platform: Platform
 ): void {
   void requestCheckStart(media, metadata, platform).catch((err) => {
-    console.debug('[VERI-Real] background check/start failed:', err);
+    console.debug('[ODIN] background check/start failed:', err);
   });
 }
 
@@ -494,12 +494,12 @@ export function gatePillMessage(code: string, backendMessage?: string): string {
     return backendMessage;
   }
   if (code === 'unauthorized') {
-    return 'Sign in in the VERI-Real side panel';
+    return 'Sign in in the ODIN side panel';
   }
   if (code === 'card_required') {
     return 'Add payment method in the side panel';
   }
-  return backendMessage ?? 'Complete setup in the VERI-Real side panel';
+  return backendMessage ?? 'Complete setup in the ODIN side panel';
 }
 
 
@@ -571,7 +571,7 @@ export async function requestCheckStart(
     }
 
     if (!responseVideoUuidMatches(videoUuid, response)) {
-      console.warn('[VERI-Real] Ignoring check/start response for mismatched video_uuid', {
+      console.warn('[ODIN] Ignoring check/start response for mismatched video_uuid', {
         expected: videoUuid,
         received: response.video_uuid ?? response.record?.video_uuid
       });
@@ -586,7 +586,7 @@ export async function requestCheckStart(
       video_uuid: videoUuid
     };
   } catch (err) {
-    console.warn('[VERI-Real] check/start skipped:', err);
+    console.warn('[ODIN] check/start skipped:', err);
     return null;
   }
 }
@@ -608,7 +608,7 @@ export async function lookupCheckFirstFromBackend(
     })) as CheckFirstLookupResponse;
 
     if (response?.record && !responseVideoUuidMatches(videoUuid, response)) {
-      console.warn('[VERI-Real] Ignoring check_first lookup for mismatched video_uuid', {
+      console.warn('[ODIN] Ignoring check_first lookup for mismatched video_uuid', {
         expected: videoUuid,
         received: response.record.video_uuid
       });
@@ -621,7 +621,7 @@ export async function lookupCheckFirstFromBackend(
 
     return response;
   } catch (err) {
-    console.warn('[VERI-Real] check_first lookup skipped:', err);
+    console.warn('[ODIN] check_first lookup skipped:', err);
     return null;
   }
 }
@@ -678,12 +678,12 @@ export function applyCheckFirstCachedState(
 
 export async function maybeVerifyMedia(media: MediaElement, force = false): Promise<void> {
   if (contentStore.extensionContextInvalid && contentStore.contextRecoveryAttempts >= contentStore.MAX_CONTEXT_RECOVERY_ATTEMPTS) {
-    console.warn('[VERI-Real] Extension context invalid, recovery attempts exhausted');
+    console.warn('[ODIN] Extension context invalid, recovery attempts exhausted');
     return;
   }
 
   if (contentStore.inFlightVerifications >= contentStore.MAX_CONCURRENT_VERIFICATIONS) {
-    console.warn('[VERI-Real] Max concurrent verifications reached');
+    console.warn('[ODIN] Max concurrent verifications reached');
     return;
   }
 
@@ -752,7 +752,7 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
             result: {
               trustLevel: 'gray',
               label: 'Setup required',
-              reason: 'Complete setup in the VERI-Real side panel.',
+              reason: 'Complete setup in the ODIN side panel.',
               source: 'account-gate'
             },
             startedAt: Date.now(),
@@ -817,7 +817,7 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
   const frameDataUrl = await captureFrameDataUrl(media);
 
   if (!mediaUrl && !frameDataUrl && !extracted?.url) {
-    console.warn('[VERI-Real] No source found to verify for this element.');
+    console.warn('[ODIN] No source found to verify for this element.');
     if (activeCheckRequestId !== null) {
       upsertIdentityState(contentIdentity, {
         status: 'error',
@@ -840,7 +840,7 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
 
 
   const signature = await signatureFor(media, mediaUrl, frameDataUrl);
-  console.log('[VERI-Real] Starting verification for:', { mediaUrl, hasFrame: !!frameDataUrl, signature });
+  console.log('[ODIN] Starting verification for:', { mediaUrl, hasFrame: !!frameDataUrl, signature });
   const now = Date.now();
   const mediaVerificationState =
     contentStore.verificationState.get(media) ?? {
@@ -850,7 +850,7 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
     };
 
   if (mediaVerificationState.inFlight) {
-    console.log('[VERI-Real] Verification already in flight');
+    console.log('[ODIN] Verification already in flight');
     return;
   }
 
@@ -901,13 +901,13 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
     if (contentStore.extensionContextInvalid) {
       contentStore.contextRecoveryAttempts = 0;
       contentStore.extensionContextInvalid = false;
-      console.log('[VERI-Real] Extension context recovered successfully');
+      console.log('[ODIN] Extension context recovered successfully');
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (isExtensionReloadError(msg)) {
       contentStore.contextRecoveryAttempts++;
-      console.warn(`[VERI-Real] Extension context invalid (attempt ${contentStore.contextRecoveryAttempts}/${contentStore.MAX_CONTEXT_RECOVERY_ATTEMPTS})`);
+      console.warn(`[ODIN] Extension context invalid (attempt ${contentStore.contextRecoveryAttempts}/${contentStore.MAX_CONTEXT_RECOVERY_ATTEMPTS})`);
 
       const checkingState = contentStore.verificationByIdentity.get(contentIdentity);
       if (checkingState && checkingState.requestId === requestId) {
@@ -1002,7 +1002,7 @@ export async function captureFrameDataUrl(media: MediaElement): Promise<string |
     }
     return drawToDataUrl(media, media.videoWidth, media.videoHeight);
   } catch (err) {
-    console.warn('[VERI-Real] SecurityError: Cannot read pixels (CORS).', err);
+    console.warn('[ODIN] SecurityError: Cannot read pixels (CORS).', err);
     return null; // This returns null, which your code handles, but verifyMedia still runs!
   }
 }
@@ -1036,7 +1036,7 @@ export async function sendVerifyMessage(message: VerifyMediaMessage): Promise<Ve
     throw new Error('Extension context invalidated.');
   }
 
-  console.log('[VERI-Real] Sending verify message:', message);
+  console.log('[ODIN] Sending verify message:', message);
 
   // Create a timeout so the badge doesn't stay "Checking" forever
   const timeout = new Promise<never>((_, reject) =>
@@ -1051,18 +1051,18 @@ export async function sendVerifyMessage(message: VerifyMediaMessage): Promise<Ve
       chrome.runtime.sendMessage(message),
       timeout
     ]);
-    console.log('[VERI-Real] Got response from service worker:', response);
+    console.log('[ODIN] Got response from service worker:', response);
     return response as VerifyResult;
   } catch (err) {
     const errorMsg = err instanceof Error ? err.message : String(err);
     
     // Check if this is a context invalidation error
     if (isExtensionReloadError(errorMsg)) {
-      console.error('[VERI-Real] Extension context invalidated:', err);
+      console.error('[ODIN] Extension context invalidated:', err);
       throw new Error('Extension context invalidated.');
     }
     
-    console.error('[VERI-Real] Message Error:', err);
+    console.error('[ODIN] Message Error:', err);
     throw err; 
   }
 }
@@ -1092,7 +1092,7 @@ export async function sendRuntimeMessage(message: RuntimeMessage): Promise<unkno
   try {
     return await chrome.runtime.sendMessage(message);
   } catch (err) {
-    console.warn('[VERI-Real] Failed to send runtime message:', err);
+    console.warn('[ODIN] Failed to send runtime message:', err);
     return {
       ok: false,
       error: err instanceof Error ? err.message : String(err)
