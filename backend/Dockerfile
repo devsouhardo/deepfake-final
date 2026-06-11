@@ -1,15 +1,16 @@
 FROM python:3.11-slim
 
-WORKDIR /app
+WORKDIR /app/backend
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
 
-COPY pyproject.toml README.md ./
-COPY src ./src/
+COPY common /app/common
+COPY backend/pyproject.toml backend/README.md ./
+COPY backend/src ./src/
 
 RUN pip install --no-cache-dir --upgrade pip \
-    && pip install --no-cache-dir -e .
+    && pip install --no-cache-dir -e ../common -e .
 
 EXPOSE 8003
 

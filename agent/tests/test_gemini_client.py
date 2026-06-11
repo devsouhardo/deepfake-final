@@ -58,7 +58,7 @@ def test_analyze_grids_with_gemini_repairs_invalid_response(monkeypatch, tmp_pat
     grid = _make_grid(tmp_path / "grid_001.png")
 
     fake_client = _FakeClient(["not valid", "Yes - Confidence: 91%\nFrames: 61"])
-    monkeypatch.setattr("deepfake_grid_analyzer.gemini_client.genai.Client", lambda api_key: fake_client)
+    monkeypatch.setattr("deepfake_grid_analyzer.gemini_client.create_gemini_client", lambda settings: fake_client)
 
     result = analyze_grids_with_gemini(
         [grid],
@@ -75,7 +75,7 @@ def test_analyze_grids_with_gemini_repairs_invalid_response(monkeypatch, tmp_pat
 
 def test_analyze_audio_with_gemini_uses_one_line_audio_prompt(monkeypatch) -> None:
     fake_client = _FakeClient(["Yes - Confidence: 88%"])
-    monkeypatch.setattr("deepfake_grid_analyzer.gemini_client.genai.Client", lambda api_key: fake_client)
+    monkeypatch.setattr("deepfake_grid_analyzer.gemini_client.create_gemini_client", lambda settings: fake_client)
 
     result = analyze_audio_with_gemini(
         b"audio",
@@ -92,7 +92,7 @@ def test_analyze_audio_with_gemini_uses_one_line_audio_prompt(monkeypatch) -> No
 
 def test_analyze_audio_with_gemini_falls_back_to_configured_model(monkeypatch) -> None:
     fake_client = _FakeClient([RuntimeError("primary unavailable"), "No - Confidence: 0%"])
-    monkeypatch.setattr("deepfake_grid_analyzer.gemini_client.genai.Client", lambda api_key: fake_client)
+    monkeypatch.setattr("deepfake_grid_analyzer.gemini_client.create_gemini_client", lambda settings: fake_client)
 
     result = analyze_audio_with_gemini(
         b"audio",

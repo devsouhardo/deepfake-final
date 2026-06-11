@@ -1,2 +1,0 @@
-[console_scripts]
-deepfake-backend = deepfake_backend.main:run

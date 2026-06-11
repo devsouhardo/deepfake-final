@@ -1,3 +1,4 @@
+import { AGENT_BASE, BACKEND_BASE, USE_BACKEND_ORCHESTRATOR } from '../shared/config';
 import { friendlyApiError } from './onboarding-errors';
 
 export type UserAccount = {
@@ -24,6 +25,8 @@ export type UserCheckHistoryItem = {
   result_shown: string | null;
   session_status: string;
   final_status: string | null;
+  coverage_status?: string | null;
+  analysis_status?: string | null;
   confidence_score: number | null;
   started_at: string;
   ended_at: string | null;
@@ -32,7 +35,12 @@ export type UserCheckHistoryItem = {
   thumbnail_url?: string | null;
 };
 
-const backendBase = (import.meta.env.VITE_BACKEND_BASE ?? 'http://127.0.0.1:8003').trim();
+function requireBackendBase(): string {
+  if (!USE_BACKEND_ORCHESTRATOR) {
+    throw new Error(backendUnreachableMessage());
+  }
+  return BACKEND_BASE;
+}
 
 function authHeaders(accessToken: string): HeadersInit {
   return {
@@ -42,8 +50,14 @@ function authHeaders(accessToken: string): HeadersInit {
 }
 
 export function backendUnreachableMessage(): string {
+  if (!USE_BACKEND_ORCHESTRATOR) {
+    return (
+      `Account APIs require the orchestrator backend (set VITE_BACKEND_BASE). ` +
+      `Agent-only dev uses ${AGENT_BASE} for frame analysis only.`
+    );
+  }
   return (
-    `Cannot reach backend at ${backendBase}. ` +
+    `Cannot reach backend at ${BACKEND_BASE}. ` +
     'Ensure the backend is running and VITE_BACKEND_BASE is correct.'
   );
 }
@@ -51,7 +65,7 @@ export function backendUnreachableMessage(): string {
 export async function getAccount(accessToken: string): Promise<UserAccount> {
   let res: Response;
   try {
-    res = await fetch(`${backendBase}/v1/me/account`, {
+    res = await fetch(`${requireBackendBase()}/v1/me/account`, {
       headers: authHeaders(accessToken),
       cache: 'no-store'
     });
@@ -75,6 +89,83 @@ export type UserCheckHistoryResponse = {
   offset: number;
 };
 
+export async function connectCheckHistoryEvents(
+  accessToken: string,
+  onCheckUpdated: (item: UserCheckHistoryItem) => void
+): Promise<() => void> {
+  const controller = new AbortController();
+  let res: Response;
+  try {
+    res = await fetch(`${requireBackendBase()}/v1/me/checks/events`, {
+      headers: {
+        ...authHeaders(accessToken),
+        Accept: 'text/event-stream'
+      },
+      cache: 'no-store',
+      signal: controller.signal
+    });
+  } catch (err) {
+    if (err instanceof TypeError) {
+      throw new Error(backendUnreachableMessage());
+    }
+    throw err;
+  }
+
+  if (!res.ok || !res.body) {
+    const text = await res.text();
+    throw new Error(friendlyApiError(res.status, text || `Check history stream failed (${res.status})`));
+  }
+
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  let closed = false;
+
+  const pump = async () => {
+    try {
+      while (!closed) {
+        const { done, value } = await reader.read();
+        if (done) {
+          break;
+        }
+        buf += decoder.decode(value, { stream: true });
+        const blocks = buf.split('\n\n');
+        buf = blocks.pop() ?? '';
+        for (const block of blocks) {
+          if (!block.trim() || block.startsWith(':')) {
+            continue;
+          }
+          const lines = block.split('\n');
+          const eventType = lines
+            .find((line) => line.startsWith('event:'))
+            ?.slice('event:'.length)
+            .trim();
+          const data = lines
+            .find((line) => line.startsWith('data:'))
+            ?.slice('data:'.length)
+            .trim();
+          if (eventType === 'check_updated' && data) {
+            onCheckUpdated(JSON.parse(data) as UserCheckHistoryItem);
+          }
+        }
+      }
+    } catch (err) {
+      if (!closed && !(err instanceof DOMException && err.name === 'AbortError')) {
+        throw err;
+      }
+    } finally {
+      reader.cancel().catch(() => {});
+    }
+  };
+
+  void pump();
+
+  return () => {
+    closed = true;
+    controller.abort();
+  };
+}
+
 export async function getUserCheckHistoryAll(
   accessToken: string,
   refresh = false
@@ -85,35 +176,7 @@ export async function getUserCheckHistoryAll(
     if (refresh) {
       params.set('refresh', 'true');
     }
-    res = await fetch(`${backendBase}/v1/me/checks?${params}`, {
-      headers: authHeaders(accessToken),
-      cache: 'no-store'
-    });
-  } catch (err) {
-    if (err instanceof TypeError) {
-      throw new Error(backendUnreachableMessage());
-    }
-    throw err;
-  }
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(friendlyApiError(res.status, text || `Check history fetch failed (${res.status})`));
-  }
-  return res.json() as Promise<UserCheckHistoryResponse>;
-}
-
-export async function getUserCheckHistory(
-  accessToken: string,
-  limit = 10,
-  offset = 0
-): Promise<UserCheckHistoryResponse> {
-  let res: Response;
-  try {
-    const params = new URLSearchParams({
-      limit: String(limit),
-      offset: String(offset)
-    });
-    res = await fetch(`${backendBase}/v1/me/checks?${params}`, {
+    res = await fetch(`${requireBackendBase()}/v1/me/checks?${params}`, {
       headers: authHeaders(accessToken),
       cache: 'no-store'
     });
@@ -133,7 +196,7 @@ export async function getUserCheckHistory(
 export async function createCheckoutSession(accessToken: string): Promise<string> {
   let res: Response;
   try {
-    res = await fetch(`${backendBase}/v1/billing/checkout-session`, {
+    res = await fetch(`${requireBackendBase()}/v1/billing/checkout-session`, {
       method: 'POST',
       headers: authHeaders(accessToken)
     });
@@ -154,7 +217,7 @@ export async function createCheckoutSession(accessToken: string): Promise<string
 export async function createPortalSession(accessToken: string): Promise<string> {
   let res: Response;
   try {
-    res = await fetch(`${backendBase}/v1/billing/portal-session`, {
+    res = await fetch(`${requireBackendBase()}/v1/billing/portal-session`, {
       method: 'POST',
       headers: authHeaders(accessToken)
     });

@@ -134,14 +134,12 @@ def test_parse_audio_request_accepts_valid_payload() -> None:
         "video_uuid": "video_123",
         "audio_base64": base64.b64encode(b"audio").decode("ascii"),
         "mime_type": "audio/webm",
-        "duration_seconds": 4.2,
     }
 
     request = parse_audio_request(payload)
 
     assert request.video_uuid == "video_123"
     assert request.audio_bytes == b"audio"
-    assert request.duration_seconds == 4.2
 
 
 def test_audio_response_serializes_to_dict() -> None:

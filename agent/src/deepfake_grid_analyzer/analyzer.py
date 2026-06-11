@@ -1,9 +1,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Callable, ContextManager
-
-from google import genai
 
 from .config import Settings, get_settings
 from .contracts import (
@@ -12,12 +9,8 @@ from .contracts import (
     BatchAnalysisRequest,
     BatchAnalysisResponse,
 )
-from .gemini_client import analyze_audio_with_gemini, analyze_grids_with_gemini
+from .gemini_client import analyze_audio_with_gemini, analyze_grids_with_gemini, create_gemini_client
 from .grids import GridFrame, GridImage, build_contact_sheets, write_debug_grids
-from .storage import temporary_workspace
-
-
-WorkspaceFactory = Callable[[], ContextManager[Path]]
 
 
 class BatchAnalyzer:
@@ -26,15 +19,13 @@ class BatchAnalyzer:
         *,
         settings: Settings | None = None,
         model_version: str = "gemini-v1",
-        workspace_factory: WorkspaceFactory | None = None,
         save_grid_dir: Path | None = None,
     ) -> None:
         self._settings = settings or get_settings()
         self._model_version = model_version
-        self._workspace_factory = workspace_factory or temporary_workspace
         self._save_grid_dir = save_grid_dir
         self._gemini_client = (
-            genai.Client(api_key=self._settings.gemini_api_key)
+            create_gemini_client(self._settings)
             if self._settings.gemini_api_key
             else None
         )
@@ -91,7 +82,7 @@ class AudioAnalyzer:
         self._settings = settings or get_settings()
         self._model_version = model_version
         self._gemini_client = (
-            genai.Client(api_key=self._settings.gemini_api_key)
+            create_gemini_client(self._settings)
             if self._settings.gemini_api_key
             else None
         )

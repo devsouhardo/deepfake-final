@@ -1,0 +1,178 @@
+from __future__ import annotations
+
+from typing import Any
+
+import httpx
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Path, UploadFile, status
+
+from ..auth import AuthUser, get_optional_auth_user, resolve_user_id
+from ..check_first_logic import video_uuid_from_job
+from ..check_first_store import CheckFirstStore
+from ..config import Settings, get_settings
+from ..contracts import FramesUploadBody
+from ..redis_store import JobStore
+from ..storage import DecodedFrameUpload, decode_image_base64, upload_frames_parallel
+from ..user_accounts_store import UserAccountsStore
+from ..deps import get_check_first_store, get_job_store, get_user_accounts_store
+from ..helpers import maybe_save_scan_thumbnail, sync_phone_if_needed
+
+router = APIRouter()
+
+
+@router.post("/v1/videos/{video_id}/frames")
+async def upload_frames(
+    video_id: str = Path(..., min_length=1, max_length=256),
+    body: FramesUploadBody = ...,
+    auth_user: AuthUser | None = Depends(get_optional_auth_user),
+    settings: Settings = Depends(get_settings),
+    job_store: JobStore = Depends(get_job_store),
+    cf_store: CheckFirstStore | None = Depends(get_check_first_store),
+    accounts: UserAccountsStore | None = Depends(get_user_accounts_store),
+) -> dict[str, Any]:
+    if auth_user is not None:
+        await sync_phone_if_needed(auth_user, accounts)
+    auth_user_id = await resolve_user_id(body.user_id, auth_user, settings=settings)
+    decoded_frames: list[DecodedFrameUpload] = []
+    first_frame_bytes: bytes | None = None
+    first_frame_mime: str | None = None
+    for frame in body.frames:
+        if not frame.image_base64:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Frame {frame.sequence_id} missing image_base64",
+            )
+        raw = decode_image_base64(frame.image_base64)
+        if first_frame_bytes is None:
+            first_frame_bytes = raw
+            first_frame_mime = frame.mime_type
+        decoded_frames.append(
+            DecodedFrameUpload(
+                sequence_id=frame.sequence_id,
+                timestamp_seconds=frame.timestamp_seconds,
+                mime_type=frame.mime_type,
+                body=raw,
+            )
+        )
+    frames_out = await upload_frames_parallel(
+        decoded_frames,
+        user_id=auth_user_id,
+        video_id=video_id,
+        scan_id=body.scan_id,
+        settings=settings,
+    )
+
+    channel_id = body.channel_id or body.channel_name
+    manifest = {
+        "metadata": {
+            "video_total_seconds": body.video_total_seconds,
+            "batch_index": body.batch_index,
+            "batch_start_frame": body.batch_start_frame,
+            "batch_end_frame": body.batch_end_frame,
+            "is_final_batch": body.is_final_batch,
+            "frame_count": body.frame_count,
+            "url": body.url,
+            "page_url": body.page_url,
+            "platform_name": body.platform_name,
+            "channel_id": channel_id,
+            "channel_name": body.channel_name,
+        },
+        "frames": frames_out,
+    }
+    await job_store.register_batch_manifest(
+        video_id=video_id,
+        scan_id=body.scan_id,
+        batch_index=body.batch_index,
+        manifest=manifest,
+    )
+    job_id: str | None = None
+    job_created = False
+    if body.enqueue:
+        try:
+            job_id, job_created = await job_store.enqueue_job_if_absent(
+                user_id=auth_user_id,
+                video_id=video_id,
+                scan_id=body.scan_id,
+                batch_index=body.batch_index,
+                uid=body.uid,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+
+    if cf_store is not None:
+        video_uuid = video_uuid_from_job(video_id=video_id, uid=body.uid)
+        await cf_store.touch_processing(
+            video_uuid=video_uuid,
+            url=body.url,
+            platform_name=body.platform_name,
+            channel_id=channel_id,
+            video_length_seconds=float(body.video_total_seconds),
+        )
+        if first_frame_bytes is not None and first_frame_mime is not None:
+            await maybe_save_scan_thumbnail(
+                body=body,
+                video_id=video_id,
+                cf_store=cf_store,
+                job_store=job_store,
+                auth_user_id=auth_user_id,
+                settings=settings,
+                first_frame_bytes=first_frame_bytes,
+                first_frame_mime=first_frame_mime,
+            )
+
+    return {
+        "ok": True,
+        "video_id": video_id,
+        "scan_id": body.scan_id,
+        "batch_index": body.batch_index,
+        "stored_frames": len(frames_out),
+        "job_id": job_id,
+        "job_created": job_created,
+    }
+
+
+@router.post("/v1/videos/{video_id}/audio")
+async def analyze_audio(
+    video_id: str = Path(..., min_length=1, max_length=256),
+    audio: UploadFile = File(...),
+    scan_id: str = Form(...),
+    mime_type: str = Form(...),
+    duration_seconds: float | None = Form(None),
+    uid: str | None = Form(None),
+    auth_user: AuthUser | None = Depends(get_optional_auth_user),
+    settings: Settings = Depends(get_settings),
+    cf_store: CheckFirstStore | None = Depends(get_check_first_store),
+) -> dict[str, Any]:
+    audio_bytes = await audio.read()
+    video_uuid = video_uuid_from_job(video_id=video_id, uid=uid)
+    async with httpx.AsyncClient(
+        base_url=settings.agent_base_url.rstrip("/"), timeout=130.0
+    ) as client:
+        files = {"audio": ("audio.webm", audio_bytes, mime_type.split(";")[0].strip())}
+        data: dict[str, str] = {
+            "request_id": f"{scan_id}:audio",
+            "video_uuid": video_uuid,
+            "mime_type": mime_type,
+        }
+        if duration_seconds is not None:
+            data["duration_seconds"] = str(duration_seconds)
+        resp = await client.post("/v1/analyze/audio", files=files, data=data)
+    if not resp.is_success:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Agent audio analysis failed: {resp.text}",
+        )
+    data = resp.json()
+    verdict: str = data.get("verdict", "authentic")
+    confidence = data.get("confidence")
+    if cf_store is not None:
+        await cf_store.update_audio_result(
+            video_uuid=video_uuid,
+            verdict="Deepfake" if verdict == "deepfake" else "Real",
+            confidence=float(confidence) if confidence is not None else None,
+        )
+    return {
+        "ok": True,
+        "verdict": verdict,
+        "confidence": confidence,
+        "audio_deepfake": verdict == "deepfake",
+    }

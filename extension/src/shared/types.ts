@@ -121,15 +121,6 @@ export interface OpenAccountSetupMessage {
   code?: CheckStartGateCode;
 }
 
-export interface FocusAccountTabMessage {
-  type: 'FOCUS_ACCOUNT_TAB';
-}
-
-export interface CheckHistoryUpdatedMessage {
-  type: 'CHECK_HISTORY_UPDATED';
-  final?: boolean;
-}
-
 export interface CheckStartPayload {
   video_uuid: string;
   url: string;
@@ -152,6 +143,14 @@ export type CheckStartGateCode =
   | 'unauthorized'
   | string;
 
+export interface CheckHistoryPatchMessage {
+  type: 'CHECK_HISTORY_PATCH';
+  payload: {
+    item: import('../lib/backend-api').UserCheckHistoryItem;
+    action: 'upsert';
+  };
+}
+
 export type CheckStartServiceResponse =
   | {
       ok: true;
@@ -159,6 +158,7 @@ export type CheckStartServiceResponse =
       found?: boolean;
       record?: CheckFirstRecord;
       verifyResult?: VerifyResult;
+      historyItem?: import('../lib/backend-api').UserCheckHistoryItem;
     }
   | {
       ok: false;
@@ -186,14 +186,8 @@ export interface AudioAnalysisRequestMessage {
   };
 }
 
-export interface AudioAnalysisResultMessage {
-  type: 'AUDIO_ANALYSIS_RESULT';
-  payload: {
-    scan_id: string;
-    video_id: string;
-    verdict: 'deepfake' | 'authentic';
-    confidence: number | null;
-  };
+export interface PingMessage {
+  type: 'PING';
 }
 
 export type RuntimeMessage =
@@ -205,10 +199,8 @@ export type RuntimeMessage =
   | SupabaseSessionMessage
   | SignOutMessage
   | OpenAccountSetupMessage
-  | FocusAccountTabMessage
-  | CheckHistoryUpdatedMessage
   | AudioAnalysisRequestMessage
-  | AudioAnalysisResultMessage;
+  | PingMessage;
 
 export interface VerifyResult {
   trustLevel: TrustLevel;
@@ -223,14 +215,6 @@ export interface VerifyResult {
   checkFirst?: CheckFirstRecord;
 }
 
-export interface DeepfakeCacheEntry {
-  url: string;
-  signature: string;
-  isDeepfake: boolean | undefined;
-  confidence?: number;
-  timestamp: number;
-}
-
 export type FrameMarkerKind = 'deepfake' | 'authentic';
 
 export interface FrameMarker {
@@ -238,25 +222,3 @@ export interface FrameMarker {
   kind: FrameMarkerKind;
 }
 
-/** In-flight agent batch span on the seekbar (content-script local state). */
-export interface ProcessingBatchSpan {
-  batch_index: number;
-  start_seconds: number;
-  end_seconds: number;
-}
-
-export interface ScanHistoryEntry {
-  id: string;
-  videoId: string;
-  platform: Platform;
-  platformName: string;
-  title: string | null;
-  channelName: string | null;
-  url: string;
-  pageUrl: string;
-  trustLevel: TrustLevel;
-  verdict: string;
-  confidence: number | null;
-  durationSeconds: number;
-  scannedAt: string;
-}

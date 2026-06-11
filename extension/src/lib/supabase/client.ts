@@ -1,15 +1,14 @@
 import { createClient as createSupabaseClient, type SupabaseClient } from '@supabase/supabase-js';
+import { SUPABASE_ANON_KEY, SUPABASE_URL } from '../../shared/config';
 import { createChromeStorageAdapter } from './storage';
 
 let client: SupabaseClient | null = null;
 
 function requireSupabaseConfig(): { url: string; anonKey: string } {
-  const url = import.meta.env.VITE_SUPABASE_URL?.trim() ?? '';
-  const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim() ?? '';
-  if (!url || !anonKey) {
+  if (!SUPABASE_URL || !SUPABASE_ANON_KEY) {
     throw new Error('Missing VITE_SUPABASE_URL or VITE_SUPABASE_ANON_KEY');
   }
-  return { url, anonKey };
+  return { url: SUPABASE_URL, anonKey: SUPABASE_ANON_KEY };
 }
 
 export function createClient(): SupabaseClient {
@@ -26,13 +25,4 @@ export function createClient(): SupabaseClient {
     }
   });
   return client;
-}
-
-export function getSupabaseConfig(): { url: string; anonKey: string } | null {
-  const url = import.meta.env.VITE_SUPABASE_URL?.trim() ?? '';
-  const anonKey = import.meta.env.VITE_SUPABASE_ANON_KEY?.trim() ?? '';
-  if (!url || !anonKey) {
-    return null;
-  }
-  return { url, anonKey };
 }

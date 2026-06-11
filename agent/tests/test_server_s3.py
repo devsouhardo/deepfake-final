@@ -36,7 +36,6 @@ def _s3_payload(*, object_key: str = "users/u1/videos/v1/scans/s1/frames/000001.
                 "content_type": "image/png",
             },
         ],
-        "vector_match": None,
     }
 
 
@@ -56,7 +55,7 @@ class _FakeClient:
 
 
 def test_http_server_accepts_s3_batch_json(monkeypatch) -> None:
-    monkeypatch.setattr("deepfake_grid_analyzer.gemini_client.genai.Client", lambda api_key: _FakeClient())
+    monkeypatch.setattr("deepfake_grid_analyzer.analyzer.create_gemini_client", lambda settings: _FakeClient())
 
     def fake_download(key: str, settings) -> bytes:  # noqa: ARG001
         assert "frames" in key

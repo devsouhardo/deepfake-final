@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { useAuthSession } from '../hooks/use-auth-session';
 import { HISTORY_PAGE_SIZE, useCheckHistory } from '../hooks/use-check-history';
+import { PENDING_ACCOUNT_FOCUS_KEY } from '../shared/storage-keys';
 import { useTheme } from '../hooks/use-theme';
 import {
   formatHistoryTime,
@@ -14,8 +15,6 @@ import {
 import type { UserCheckHistoryItem } from '../lib/backend-api';
 import { AccountTab } from './AccountTab';
 import { ThemeToggle } from './ThemeToggle';
-
-const PENDING_ACCOUNT_FOCUS_KEY = 'veriPendingAccountFocus';
 
 type Tab = 'history' | 'account' | 'scanning';
 
@@ -101,9 +100,9 @@ export function App() {
 
   useEffect(() => {
     if (tab === 'history' && session?.access_token) {
-      void history.refetchFresh();
+      history.refresh();
     }
-  }, [tab, session?.access_token, history.refetchFresh]);
+  }, [tab, session?.access_token, history.refresh]);
 
   async function toggle(checked: boolean) {
     setEnabled(checked);

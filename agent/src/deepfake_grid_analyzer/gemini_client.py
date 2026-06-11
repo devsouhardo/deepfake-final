@@ -7,7 +7,7 @@ from google.genai import types
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
 from .config import Settings
-from .gemini_prompt import DEEPFAKE_PROMPT
+from .gemini_prompt import AUDIO_DEEPFAKE_PROMPT, DEEPFAKE_PROMPT
 from .grids import GridImage
 from .parser import AnalysisResult, parse_gemini_response
 
@@ -20,58 +20,14 @@ class GeminiResponseFormatError(Exception):
     pass
 
 
-AUDIO_DEEPFAKE_PROMPT = """You are a highly specialized audio deepfake detection expert. Your sole task is to determine whether the provided audio indicates deepfake/AI-generated or manipulated HUMAN SPEECH.
-
-CRITICAL FILTERING INSTRUCTIONS:
-- IGNORE all music, musical instruments, background music, and non-speech sounds.
-- IGNORE sound effects, ambient noise, environmental sounds, and non-vocal audio.
-- FOCUS EXCLUSIVELY on human speech and voice analysis.
-- Only analyze sections containing intelligible human speech or human vocal elements.
-- If audio contains only music/sound effects with no human speech, respond: "No - Confidence: 0%".
-
-Temporal interpretation rules:
-- The audio represents a continuous timeline.
-- When you find deepfake evidence in human speech, localize it by second, 1-based.
-- Treat each whole second as a discrete unit for analysis.
-
-HUMAN SPEECH DEEPFAKE INDICATORS (Prioritized):
-
-Tier 1 (Strong indicators of AI/deepfake speech):
-- Synthetic speech patterns: robotic, emotionless, or unnaturally smooth vocal delivery.
-- Voice synthesis artifacts: GAN noise, diffusion model distortions, VAE audio banding, digital compression artifacts in speech.
-- Unnatural prosody: rhythm and intonation too perfect or inconsistent with natural human speech patterns.
-- Missing natural vocal imperfections: no breathing sounds, swallowing, lip smacks, or natural voice cracks when expected.
-- Overprocessed speech: missing subtle vocal variations, filler words (um, uh, er) absent when natural, no hesitations.
-
-Tier 2 (Moderate indicators):
-- Voice cloning markers: inconsistent voice characteristics within a single speaker's monologue.
-- Speaker identity shifts: abrupt voice changes, inconsistent vocal timbre, unnatural speaker transitions in dialogue.
-- Lip-sync artifacts: unnatural speech pacing, timing mismatches that suggest synthetic generation.
-- Emotional inconsistencies: emotion/content mismatch, forced or inappropriate affective patterns.
-- Breathing and pacing anomalies: unnatural speech rate changes, missing natural pauses, unnatural silence placement.
-
-Tier 3 (Subtle indicators):
-- Frequency domain inconsistencies: unnatural formant transitions, digitally smoothed spectral changes.
-- Phonetic clarity issues: unnaturally perfect articulation, missing co-articulation effects between sounds.
-- Background consistency: sudden background noise changes isolated to speech sections.
-
-Important analysis rules:
-- Base decisions ONLY on observable forensic evidence in human speech.
-- Do NOT flag music or sound effects as deepfake (they are not your concern).
-- Do NOT invent evidence; be specific about what you observe internally, but do not include explanations in the output.
-- When you identify manipulation in speech, be aggressive about second-level localization internally.
-- Flag every second where speech manipulation indicators are audible internally.
-- Prioritize SENSITIVITY over specificity: flag borderline seconds with minor artifacts.
-
-Output format (STRICT):
-Respond with exactly one line and nothing else.
-
-Line must be exactly one of:
-Yes - Confidence: X%
-No - Confidence: X%"""
-
-
 AUDIO_VERDICT_PATTERN = re.compile(r"^(Yes|No) - Confidence: (100|[0-9]{1,2})%$")
+
+
+def create_gemini_client(settings: Settings) -> genai.Client:
+    return genai.Client(
+        api_key=settings.gemini_api_key,
+        http_options=types.HttpOptions(timeout=settings.request_timeout_seconds * 1000),
+    )
 
 
 def _build_bounds_hint(total_frames: int | None = None, frame_bounds: tuple[int, int] | None = None) -> str:
@@ -212,7 +168,7 @@ def analyze_grids_with_gemini(
     if not grid_images:
         raise GeminiAnalysisError("No grids to analyze")
 
-    client = client or genai.Client(api_key=settings.gemini_api_key)
+    client = client or create_gemini_client(settings)
 
     parts: list[types.Part | str] = [DEEPFAKE_PROMPT + _build_bounds_hint(total_frames, frame_bounds)]
     for grid_image in sorted(grid_images, key=lambda image: image.name):
@@ -267,7 +223,7 @@ def analyze_audio_with_gemini(
     if not settings.gemini_api_key:
         raise GeminiAnalysisError("GEMINI_API_KEY is empty")
 
-    client = client or genai.Client(api_key=settings.gemini_api_key)
+    client = client or create_gemini_client(settings)
     base_mime = mime_type.split(";")[0].strip()
     response = _generate_content_with_fallback(
         client,

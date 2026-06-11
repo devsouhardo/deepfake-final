@@ -1,70 +1,17 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
-
-import jwt
 import pytest
 from fastapi.testclient import TestClient
 
 from deepfake_backend.config import Settings
 from deepfake_backend.main import create_app
-
-
-def _auth_header(secret: str, sub: str = "11111111-1111-1111-1111-111111111111") -> dict[str, str]:
-    token = jwt.encode(
-        {
-            "sub": sub,
-            "exp": datetime.now(tz=UTC) + timedelta(hours=1),
-            "aud": "authenticated",
-            "phone": "+15550001111",
-            "phone_confirmed": True,
-        },
-        secret,
-        algorithm="HS256",
-    )
-    return {"Authorization": f"Bearer {token}"}
-
-
-class FakeJobStore:
-    async def close(self) -> None:
-        pass
-
-
-class FakeAccountsStore:
-    async def sync_phone_from_auth(self, auth_user: object) -> dict:
-        return {
-            "user_id": getattr(auth_user, "user_id", "user"),
-            "email": "user@example.com",
-            "phone_number": "+15550001111",
-            "phone_verified_at": datetime.now(tz=UTC).isoformat(),
-            "onboarding_status": "ready",
-            "payment_status": "active",
-            "access_status": "paid",
-            "videos_checked_today": 0,
-            "usage_date": datetime.now(tz=UTC).date().isoformat(),
-            "trial_ends_at": None,
-        }
-
-    async def advance_past_phone_if_disabled(self, user_id: str, settings: Settings) -> dict:
-        return await self.sync_phone_from_auth(type("U", (), {"user_id": user_id})())
-
-    async def record_check_started(self, user_id: str) -> dict:
-        account = await self.sync_phone_from_auth(type("U", (), {"user_id": user_id})())
-        return account
-
-
-class FakeSessionsStore:
-    async def create_session(self, **kwargs: object) -> dict:
-        return {"id": 42, **kwargs}  # type: ignore[misc]
-
-
-class FakeCheckFirstStore:
-    def __init__(self, row: dict) -> None:
-        self.row = row
-
-    async def prepare_for_check_start(self, **kwargs: object) -> dict:
-        self.row = {**self.row, **{k: v for k, v in kwargs.items() if v is not None}}  # type: ignore[misc]
-        return self.row
+from fakes import (
+    FakeAccountsStore,
+    FakeCheckFirstStore,
+    FakeJobStore,
+    FakeSessionsStore,
+    auth_header,
+)
 
 
 @pytest.fixture
@@ -103,7 +50,7 @@ def client() -> TestClient:
     app.state.user_video_checks_store = FakeSessionsStore()
     app.state.stripe_service = None
     c = TestClient(app)
-    c.auth_headers = _auth_header(secret)  # type: ignore[attr-defined]
+    c.auth_headers = auth_header(secret)  # type: ignore[attr-defined]
     return c
 
 

@@ -1,48 +1,13 @@
 from __future__ import annotations
 
-from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
-import jwt
 import pytest
 from fastapi.testclient import TestClient
 
 from deepfake_backend.config import Settings
 from deepfake_backend.main import create_app
-
-
-def _auth_header(secret: str, sub: str = "11111111-1111-1111-1111-111111111111") -> dict[str, str]:
-    token = jwt.encode(
-        {
-            "sub": sub,
-            "exp": datetime.now(tz=UTC) + timedelta(hours=1),
-            "aud": "authenticated",
-        },
-        secret,
-        algorithm="HS256",
-    )
-    return {"Authorization": f"Bearer {token}"}
-
-
-class FakeAccountsStore:
-    def __init__(self, *, stripe_customer_id: str | None = None) -> None:
-        self.stripe_customer_id = stripe_customer_id
-
-    async def ensure_account(self, user_id: str) -> dict:
-        return {
-            "user_id": user_id,
-            "email": "user@example.com",
-            "stripe_customer_id": self.stripe_customer_id,
-            "onboarding_status": "card_required",
-        }
-
-    async def set_stripe_customer_id(self, user_id: str, customer_id: str) -> None:
-        self.stripe_customer_id = customer_id
-
-
-class FakeJobStore:
-    async def close(self) -> None:
-        pass
+from fakes import FakeAccountsStore, FakeJobStore, auth_header
 
 
 @pytest.fixture
@@ -65,7 +30,7 @@ def checkout_client() -> TestClient:
 
     app.state.stripe_service = StripeService.from_settings(settings, app.state.user_accounts_store)
     client = TestClient(app)
-    client.auth_headers = _auth_header(secret)  # type: ignore[attr-defined]
+    client.auth_headers = auth_header(secret)  # type: ignore[attr-defined]
     return client
 
 
@@ -123,7 +88,7 @@ def portal_client() -> TestClient:
 
     app.state.stripe_service = StripeService.from_settings(settings, app.state.user_accounts_store)
     client = TestClient(app)
-    client.auth_headers = _auth_header(secret)  # type: ignore[attr-defined]
+    client.auth_headers = auth_header(secret)  # type: ignore[attr-defined]
     return client
 
 

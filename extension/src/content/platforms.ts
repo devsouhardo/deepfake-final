@@ -545,6 +545,4 @@ export function getAdapter(platform: Platform): PlatformAdapter {
   throw new Error(`No adapter for platform: ${platform}`);
 }
 
-export function buildVideoUuid(platform: Platform, videoId: string): string {
-  return `${platform}:${videoId}`;
-}
+export { buildVideoUuid } from '../shared/platform';

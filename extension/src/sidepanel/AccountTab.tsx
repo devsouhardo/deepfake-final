@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
+import { PENDING_ACCOUNT_FOCUS_KEY } from '../shared/storage-keys';
 import { signInWithGoogle } from '../lib/auth/google-oauth';
 import {
   signInWithPassword,
@@ -84,9 +85,9 @@ export function AccountTab({ session }: { session: Session | null }) {
   const [billingUpdated, setBillingUpdated] = useState(false);
 
   useEffect(() => {
-    void chrome.storage.local.get('veriPendingAccountFocus').then((data) => {
-      if (data.veriPendingAccountFocus) {
-        void chrome.storage.local.remove('veriPendingAccountFocus');
+    void chrome.storage.local.get(PENDING_ACCOUNT_FOCUS_KEY).then((data) => {
+      if (data[PENDING_ACCOUNT_FOCUS_KEY]) {
+        void chrome.storage.local.remove(PENDING_ACCOUNT_FOCUS_KEY);
         void chrome.action.setBadgeText({ text: '' });
       }
     });

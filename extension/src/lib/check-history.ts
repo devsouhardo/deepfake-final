@@ -1,15 +1,31 @@
 import type { TrustLevel } from '../shared/types';
+import { platformLabelFromUuid } from '../shared/platform';
+import { trustLevelForVerdict, verdictLabelForFinalStatus } from '../shared/trust';
 import type { UserCheckHistoryItem } from './backend-api';
 
-export function platformLabelFromUuid(videoUuid: string, platformName: string | null): string {
-  if (platformName) {
-    return platformName;
+export { platformLabelFromUuid };
+
+export function upsertHistoryCheck(
+  checks: UserCheckHistoryItem[],
+  item: UserCheckHistoryItem
+): UserCheckHistoryItem[] {
+  const byId = checks.findIndex((entry) => entry.id === item.id);
+  if (byId >= 0) {
+    const next = [...checks];
+    next[byId] = item;
+    return next;
   }
-  const prefix = videoUuid.split(':')[0]?.toLowerCase();
-  if (prefix === 'youtube') return 'YouTube';
-  if (prefix === 'twitter') return 'Twitter / X';
-  if (prefix === 'tiktok') return 'TikTok';
-  return prefix ?? 'Video';
+
+  const bySession = checks.findIndex(
+    (entry) => entry.video_uuid === item.video_uuid && entry.started_at === item.started_at
+  );
+  if (bySession >= 0) {
+    const next = [...checks];
+    next[bySession] = item;
+    return next;
+  }
+
+  return [item, ...checks];
 }
 
 const TERMINAL_CHECK_RESULTS = new Set(['Deepfake', 'Real', 'Not Sure']);
@@ -18,29 +34,66 @@ const TERMINAL_CHECK_RESULTS = new Set(['Deepfake', 'Real', 'Not Sure']);
 export function resolvedCheckResult(item: UserCheckHistoryItem): string | null {
   const final = item.final_status;
   const shown = item.result_shown;
+  const coverage = item.coverage_status ?? null;
+
+  if (final === 'Deepfake') {
+    return 'Deepfake';
+  }
+
   if (final && TERMINAL_CHECK_RESULTS.has(final)) {
     return final;
   }
+
+  if (coverage === 'full') {
+    return 'Real';
+  }
+
+  if (shown && (TERMINAL_CHECK_RESULTS.has(shown) || shown === 'Partial Clean')) {
+    return shown;
+  }
+
+  if (coverage === 'partial') {
+    return shown ?? 'Partial Clean';
+  }
+
   return shown ?? final;
 }
 
 export function trustLevelForCheck(item: UserCheckHistoryItem): TrustLevel {
-  const result = resolvedCheckResult(item);
-  if (result === 'Deepfake') return 'red';
-  if (result === 'Real') return 'green';
-  if (result === 'Not Sure' || result === 'Partial Clean') return 'yellow';
-  if (item.session_status === 'started' || item.session_status === 'processing') return 'yellow';
-  return 'gray';
+  if (item.final_status === 'Deepfake') {
+    return 'red';
+  }
+  if (item.coverage_status === 'full' && item.final_status !== 'Deepfake') {
+    return 'green';
+  }
+
+  const resolved = resolvedCheckResult(item);
+  return trustLevelForVerdict(resolved, {
+    analysisStatus: item.analysis_status ?? undefined,
+    sessionStatus: item.session_status
+  });
 }
 
 export function verdictLabelForCheck(item: UserCheckHistoryItem): string {
-  const result = resolvedCheckResult(item);
-  if (result) return result;
-  if (item.session_status === 'processing') return 'Checking';
-  if (item.session_status === 'started') return 'In progress';
-  if (item.session_status === 'failed') return 'Failed';
-  if (item.session_status === 'interrupted') return 'Interrupted';
-  return 'Unverified';
+  if (item.final_status === 'Deepfake') {
+    return 'Deepfake';
+  }
+  if (item.coverage_status === 'full' && item.final_status !== 'Deepfake') {
+    return 'Authentic';
+  }
+
+  const resolved = resolvedCheckResult(item);
+  if (resolved === 'Partial Clean') {
+    return 'Partially verified';
+  }
+  if (resolved && TERMINAL_CHECK_RESULTS.has(resolved)) {
+    return resolved;
+  }
+  if (item.coverage_status === 'partial') {
+    return 'Partially verified';
+  }
+
+  return verdictLabelForFinalStatus(resolved, { sessionStatus: item.session_status });
 }
 
 export function scannedAtForCheck(item: UserCheckHistoryItem): string {
@@ -88,7 +141,6 @@ function bucketForTimestamp(
     month: 'short',
     day: 'numeric'
   });
-  // sortOrder 3+; older days sort by date descending via key
   return { key: `day-${dateKey}`, label, sortOrder: 3 };
 }
 
@@ -115,7 +167,6 @@ export function groupChecksByTime(checks: UserCheckHistoryItem[]): HistoryTimeGr
       if (a.sortOrder !== b.sortOrder) {
         return a.sortOrder - b.sortOrder;
       }
-      // Same calendar day bucket — keys are day-YYYY-MM-DD, newer dates first
       return b.key.localeCompare(a.key);
     })
     .map(({ key, label, items }) => ({ key, label, items }));

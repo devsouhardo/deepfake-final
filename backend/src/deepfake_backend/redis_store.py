@@ -3,11 +3,13 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import logging
 import uuid
 import zlib
 from collections import OrderedDict
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Literal
 
 import redis.asyncio as redis
 import httpx
@@ -15,6 +17,8 @@ import httpx
 from .check_first_store import sync_check_first_after_job
 from .config import Settings, get_settings
 from .storage import delete_objects_by_keys
+
+logger = logging.getLogger(__name__)
 
 KEY_USERS_ACTIVE = "df:users:active"
 KEY_SCHEDULER_CURSOR = "df:scheduler:user_cursor"
@@ -53,6 +57,10 @@ def _batch_job_ref_key(video_id: str, scan_id: str, batch_index: int) -> str:
 
 def _user_history_cache_key(user_id: str) -> str:
     return f"df:user:{user_id}:check_history"
+
+
+def _check_history_events_channel(user_id: str) -> str:
+    return f"df:user:{user_id}:checks:events"
 
 
 _LOCK_DICT_MAX_SIZE = 5_000
@@ -158,6 +166,35 @@ class JobStore:
     async def invalidate_user_check_history_cache(self, user_id: str) -> None:
         await self._r.delete(_user_history_cache_key(user_id))
 
+    async def publish_check_history_event(self, user_id: str, item: dict[str, Any]) -> None:
+        await self._r.publish(
+            _check_history_events_channel(user_id),
+            json.dumps(item, default=str),
+        )
+
+    async def iter_check_history_events(
+        self,
+        user_id: str,
+    ) -> AsyncIterator[tuple[Literal["event", "heartbeat"], dict[str, Any] | None]]:
+        pubsub = self._r.pubsub()
+        channel = _check_history_events_channel(user_id)
+        await pubsub.subscribe(channel)
+        try:
+            while True:
+                msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=30.0)
+                if msg and msg.get("type") == "message":
+                    raw = msg.get("data")
+                    if raw:
+                        try:
+                            yield ("event", json.loads(raw))
+                        except json.JSONDecodeError:
+                            logger.warning("Invalid check history event payload for %s", user_id)
+                else:
+                    yield ("heartbeat", None)
+        finally:
+            await pubsub.unsubscribe(channel)
+            await pubsub.aclose()
+
     async def register_batch_manifest(
         self,
         *,
@@ -172,6 +209,17 @@ class JobStore:
         pipe.set(_scan_batch_manifest_key(video_id, scan_id, batch_index), json.dumps(manifest), ex=ttl)
         pipe.expire(_scan_batch_indices_key(video_id, scan_id), ttl)
         await pipe.execute()
+
+    async def get_batch_manifest(
+        self,
+        video_id: str,
+        scan_id: str,
+        batch_index: int,
+    ) -> dict[str, Any] | None:
+        raw = await self._r.get(_scan_batch_manifest_key(video_id, scan_id, batch_index))
+        if not raw:
+            return None
+        return json.loads(raw)
 
     async def enqueue_job_if_absent(
         self,
@@ -189,10 +237,9 @@ class JobStore:
         if existing:
             return existing, False
 
-        raw = await self._r.get(_scan_batch_manifest_key(video_id, scan_id, batch_index))
-        if not raw:
+        manifest = await self.get_batch_manifest(video_id, scan_id, batch_index)
+        if not manifest:
             raise ValueError(f"missing manifest for batch {batch_index}")
-        manifest = json.loads(raw)
         job_id = str(uuid.uuid4())
         agent_payload = self._build_agent_s3_payload(
             manifest=manifest,
@@ -231,32 +278,6 @@ class JobStore:
         await pipe.execute()
         return job_id, True
 
-    async def enqueue_analyze_scan(
-        self,
-        *,
-        user_id: str,
-        video_id: str,
-        scan_id: str,
-        uid: str | None,
-    ) -> list[str]:
-        """Enqueue one job per stored batch that is not already enqueued; return newly created job ids."""
-        indices = await self._r.smembers(_scan_batch_indices_key(video_id, scan_id))
-        if not indices:
-            return []
-        batch_indices = sorted(int(x) for x in indices)
-        created: list[str] = []
-        for bi in batch_indices:
-            job_id, was_created = await self.enqueue_job_if_absent(
-                user_id=user_id,
-                video_id=video_id,
-                scan_id=scan_id,
-                batch_index=bi,
-                uid=uid,
-            )
-            if was_created:
-                created.append(job_id)
-        return created
-
     def _build_agent_s3_payload(
         self,
         *,
@@ -288,21 +309,11 @@ class JobStore:
             "is_final_batch": meta["is_final_batch"],
             "frame_count": meta["frame_count"],
             "frames": frames_meta,
-            "vector_match": None,
         }
 
     async def get_job(self, job_id: str) -> dict[str, Any] | None:
         data = await self._r.hgetall(_job_key(job_id))
         return data if data else None
-
-    async def get_scan_results(self, video_id: str, scan_id: str) -> dict[str, Any] | None:
-        prog = await self._r.hgetall(_scan_progress_key(video_id, scan_id))
-        if not prog:
-            return None
-        job_ids = await self._r.lrange(_scan_job_ids_key(video_id, scan_id), 0, -1)
-        prog = dict(prog)
-        prog["job_ids"] = job_ids
-        return prog
 
     async def fair_dequeue_job_id(self) -> str | None:
         """Round-robin across users with pending jobs (atomic Lua, single round-trip)."""
@@ -334,9 +345,20 @@ class JobStore:
         await pipe.execute()
         await self._increment_scan_progress(data["video_id"], data["scan_id"], success=True, response=response)
         try:
-            await sync_check_first_after_job(self, job_id, agent_response=response)
-        except Exception:
-            pass  # check_first must not break job completion
+            history_item = await sync_check_first_after_job(self, job_id, agent_response=response)
+            if history_item:
+                await self._r.hset(
+                    _job_key(job_id),
+                    "history_item",
+                    json.dumps(history_item, default=str),
+                )
+        except Exception as exc:
+            logger.error(
+                "check_first sync failed after job completion job_id=%s: %s",
+                job_id,
+                exc,
+                exc_info=True,
+            )
 
     async def mark_job_failed(
         self,
@@ -356,14 +378,25 @@ class JobStore:
             await self._increment_scan_progress(data["video_id"], data["scan_id"], success=False, response=None)
             if not rate_limited:
                 try:
-                    await sync_check_first_after_job(
+                    history_item = await sync_check_first_after_job(
                         self,
                         job_id,
                         failed=True,
                         error_message=error,
                     )
-                except Exception:
-                    pass
+                    if history_item:
+                        await self._r.hset(
+                            _job_key(job_id),
+                            "history_item",
+                            json.dumps(history_item, default=str),
+                        )
+                except Exception as exc:
+                    logger.warning(
+                        "check_first sync failed after job failure job_id=%s: %s",
+                        job_id,
+                        exc,
+                        exc_info=True,
+                    )
 
     async def requeue_job_front(self, job_id: str) -> None:
         """Put job back at tail of user's queue after rate limit wait."""

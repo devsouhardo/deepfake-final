@@ -35,10 +35,6 @@ def merge_ranges(
     return merged
 
 
-def total_covered_seconds(ranges: list[dict[str, float]]) -> float:
-    return sum(max(0.0, r["end_seconds"] - r["start_seconds"]) for r in ranges)
-
-
 def compute_coverage(
     checked_ranges: list[dict[str, float]],
     video_length_seconds: float,
@@ -123,6 +119,11 @@ def apply_batch_result(
     if not agent_response:
         return out
 
+    # Terminal deepfake — ignore subsequent batches so later authentic results
+    # cannot clear final_status or downgrade analysis_status.
+    if out.get("final_status") == "Deepfake":
+        return out
+
     out["analysis_status"] = "processing"
     batch_index = int(meta.get("batch_index", 0))
     batch_range = batch_time_range_from_manifest(manifest)
@@ -152,9 +153,11 @@ def apply_batch_result(
         out["checked_ranges"] = merge_ranges(existing, batch_range)
         coverage = compute_coverage(out["checked_ranges"], video_length)
         out["coverage_status"] = coverage
-        if coverage == "full" and out.get("final_status") != "Deepfake":
+        if coverage == "full":
             out["final_status"] = "Real"
             out["analysis_status"] = "completed"
+            out["deepfake_found_at_second"] = None
+            out["deepfake_evidence_range"] = None
         else:
             out["final_status"] = None
             out["coverage_status"] = "partial" if coverage != "none" else "none"

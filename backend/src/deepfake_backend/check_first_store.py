@@ -10,6 +10,8 @@ import asyncpg
 from .check_first_logic import apply_batch_result, video_uuid_from_job
 from .config import Settings, get_settings
 from .db import get_pool
+from .db_rows import check_first_row_to_dict
+from .job_helpers import uid_from_job_data
 
 SELECT_COLUMNS = """
     id, video_uuid, url, channel_id, platform_name, video_length_seconds,
@@ -33,25 +35,6 @@ def normalize_url(url: str) -> str:
         return f"{parsed.scheme}://{host}{path}"
     except Exception:
         return url.strip()
-
-
-def _row_to_dict(record: asyncpg.Record) -> dict[str, Any]:
-    d = dict(record)
-    cr = d.get("checked_ranges")
-    if isinstance(cr, str):
-        d["checked_ranges"] = json.loads(cr)
-    elif cr is None:
-        d["checked_ranges"] = []
-    der = d.get("deepfake_evidence_range")
-    if isinstance(der, str):
-        d["deepfake_evidence_range"] = json.loads(der)
-    for key in ("video_length_seconds", "deepfake_found_at_second", "confidence_score"):
-        if d.get(key) is not None:
-            d[key] = float(d[key])
-    for key in ("first_checked_at", "last_checked_at", "last_searched_at"):
-        if d.get(key) is not None and hasattr(d[key], "isoformat"):
-            d[key] = d[key].isoformat()
-    return d
 
 
 def _default_row(
@@ -94,56 +77,6 @@ class CheckFirstStore:
             return None
         return cls(pool)
 
-    async def get_or_create_for_start(
-        self,
-        *,
-        video_uuid: str,
-        url: str | None,
-        channel_id: str | None,
-        platform_name: str | None,
-        video_length_seconds: float | None,
-    ) -> dict[str, Any]:
-        """Load check_first for /v1/check/start, incrementing search_count (insert if missing)."""
-        row = await self.get_by_video_uuid(video_uuid, increment_search=True)
-        if row:
-            return row
-        now = datetime.now(tz=UTC)
-        async with self._pool.acquire() as conn:
-            await conn.execute(
-                """
-                INSERT INTO public.check_first (
-                    video_uuid, url, channel_id, platform_name, video_length_seconds,
-                    search_count, first_checked_at, last_checked_at, last_searched_at
-                ) VALUES ($1, $2, $3, $4, $5, 1, $6, $6, $6)
-                ON CONFLICT (video_uuid) DO UPDATE SET
-                    search_count = public.check_first.search_count + 1,
-                    last_searched_at = EXCLUDED.last_searched_at,
-                    url = COALESCE(EXCLUDED.url, public.check_first.url),
-                    channel_id = COALESCE(EXCLUDED.channel_id, public.check_first.channel_id),
-                    platform_name = COALESCE(EXCLUDED.platform_name, public.check_first.platform_name),
-                    video_length_seconds = COALESCE(
-                        EXCLUDED.video_length_seconds, public.check_first.video_length_seconds
-                    )
-                """,
-                video_uuid,
-                url,
-                channel_id,
-                platform_name,
-                video_length_seconds,
-                now,
-            )
-            saved = await conn.fetchrow(
-                f"SELECT {SELECT_COLUMNS} FROM public.check_first WHERE video_uuid = $1",
-                video_uuid,
-            )
-            return _row_to_dict(saved) if saved else _default_row(
-                video_uuid=video_uuid,
-                url=url,
-                platform_name=platform_name,
-                channel_id=channel_id,
-                video_length_seconds=video_length_seconds,
-            )
-
     async def get_by_video_uuid(
         self,
         video_uuid: str,
@@ -168,7 +101,7 @@ class CheckFirstStore:
                     f"SELECT {SELECT_COLUMNS} FROM public.check_first WHERE video_uuid = $1",
                     video_uuid,
                 )
-            return _row_to_dict(row) if row else None
+            return check_first_row_to_dict(row) if row else None
 
     async def get_by_url(
         self,
@@ -201,7 +134,7 @@ class CheckFirstStore:
                     url.strip(),
                     normalized,
                 )
-            return _row_to_dict(row) if row else None
+            return check_first_row_to_dict(row) if row else None
 
     async def upsert_from_batch(
         self,
@@ -228,7 +161,7 @@ class CheckFirstStore:
                 )
                 now = datetime.now(tz=UTC)
                 if existing:
-                    row_dict = _row_to_dict(existing)
+                    row_dict = check_first_row_to_dict(existing)
                 else:
                     row_dict = _default_row(
                         video_uuid=video_uuid,
@@ -324,7 +257,7 @@ class CheckFirstStore:
                     f"SELECT {SELECT_COLUMNS} FROM public.check_first WHERE video_uuid = $1",
                     video_uuid,
                 )
-                return _row_to_dict(saved) if saved else None
+                return check_first_row_to_dict(saved) if saved else None
 
     async def prepare_for_check_start(
         self,
@@ -381,69 +314,7 @@ class CheckFirstStore:
                 f"SELECT {SELECT_COLUMNS} FROM public.check_first WHERE video_uuid = $1",
                 video_uuid,
             )
-            return _row_to_dict(saved) if saved else _default_row(
-                video_uuid=video_uuid,
-                url=url,
-                platform_name=platform_name,
-                channel_id=channel_id,
-                video_length_seconds=video_length_seconds,
-            )
-
-    async def record_search_start(
-        self,
-        *,
-        video_uuid: str,
-        url: str | None = None,
-        platform_name: str | None = None,
-        channel_id: str | None = None,
-        video_length_seconds: float | None = None,
-    ) -> dict[str, Any]:
-        """Ensure row exists, increment search_count, return current state."""
-        now = datetime.now(tz=UTC)
-        async with self._pool.acquire() as conn:
-            existing = await conn.fetchrow(
-                f"SELECT {SELECT_COLUMNS} FROM public.check_first WHERE video_uuid = $1",
-                video_uuid,
-            )
-            if existing:
-                await conn.execute(
-                    """
-                    UPDATE public.check_first SET
-                        search_count = search_count + 1,
-                        last_searched_at = $2,
-                        url = COALESCE($3, url),
-                        platform_name = COALESCE($4, platform_name),
-                        channel_id = COALESCE($5, channel_id),
-                        video_length_seconds = COALESCE($6, video_length_seconds)
-                    WHERE video_uuid = $1
-                    """,
-                    video_uuid,
-                    now,
-                    url,
-                    platform_name,
-                    channel_id,
-                    video_length_seconds,
-                )
-            else:
-                await conn.execute(
-                    """
-                    INSERT INTO public.check_first (
-                        video_uuid, url, channel_id, platform_name, video_length_seconds,
-                        search_count, first_checked_at, last_searched_at, analysis_status
-                    ) VALUES ($1, $2, $3, $4, $5, 1, $6, $6, 'pending')
-                    """,
-                    video_uuid,
-                    url,
-                    channel_id,
-                    platform_name,
-                    video_length_seconds,
-                    now,
-                )
-            saved = await conn.fetchrow(
-                f"SELECT {SELECT_COLUMNS} FROM public.check_first WHERE video_uuid = $1",
-                video_uuid,
-            )
-            return _row_to_dict(saved) if saved else _default_row(
+            return check_first_row_to_dict(saved) if saved else _default_row(
                 video_uuid=video_uuid,
                 url=url,
                 platform_name=platform_name,
@@ -559,34 +430,22 @@ async def sync_check_first_after_job(
     agent_response: dict[str, Any] | None = None,
     failed: bool = False,
     error_message: str | None = None,
-) -> None:
+) -> dict[str, Any] | None:
     """Load job manifest and upsert check_first (no-op if disabled)."""
     store = CheckFirstStore.from_settings()
     if store is None:
-        return
+        return None
     data = await job_store.get_job(job_id)
     if not data:
-        return
+        return None
     video_id = data.get("video_id", "")
     scan_id = data.get("scan_id", "")
     batch_index = int(data.get("batch_index", 0))
-    raw_payload = data.get("agent_payload")
-    uid: str | None = None
-    if raw_payload:
-        try:
-            payload = json.loads(raw_payload)
-            uid = payload.get("uid")
-        except json.JSONDecodeError:
-            payload = {}
-    else:
-        payload = {}
+    uid = uid_from_job_data(data)
 
-    manifest_raw = await job_store._r.get(
-        f"df:scan:{video_id}:{scan_id}:batch:{batch_index}"
-    )
-    if not manifest_raw:
-        return
-    manifest = json.loads(manifest_raw)
+    manifest = await job_store.get_batch_manifest(video_id, scan_id, batch_index)
+    if not manifest:
+        return None
     meta = manifest.get("metadata") or {}
     platform_name = meta.get("platform_name")
     channel_id = meta.get("channel_id") or meta.get("channel_name")
@@ -604,12 +463,11 @@ async def sync_check_first_after_job(
     try:
         from .user_sync import sync_user_tables_after_job
 
-        await sync_user_tables_after_job(
+        return await sync_user_tables_after_job(
             job_store,
             job_id,
-            agent_response=agent_response,
             failed=failed,
             check_first_row=row,
         )
     except Exception:
-        pass
+        return None

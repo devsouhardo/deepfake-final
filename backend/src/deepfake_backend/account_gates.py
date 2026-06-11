@@ -66,7 +66,3 @@ def assert_account_gates(account: dict[str, Any], settings: Settings) -> None:
             "daily_limit",
             f"Daily check limit reached ({used}/{limit}). Try again tomorrow.",
         )
-
-
-def evaluate_account_gates(account: dict[str, Any], settings: Settings) -> None:
-    assert_account_gates(account, settings)

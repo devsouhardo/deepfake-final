@@ -73,6 +73,76 @@ def test_apply_batch_authentic_partial_keeps_final_status_null() -> None:
     assert out["analysis_status"] == "processing"
 
 
+def test_apply_batch_authentic_after_deepfake_preserves_verdict() -> None:
+    row = {
+        "checked_ranges": [{"start_seconds": 0.0, "end_seconds": 10.0}],
+        "video_length_seconds": 100.0,
+        "final_status": "Deepfake",
+        "coverage_status": "partial",
+        "analysis_status": "completed",
+        "deepfake_found_at_second": 42.0,
+    }
+    manifest = {
+        "metadata": {"batch_index": 3, "video_total_seconds": 100},
+        "frames": [
+            {"sequence_id": 20, "timestamp_seconds": 20.0},
+            {"sequence_id": 21, "timestamp_seconds": 25.0},
+        ],
+    }
+    agent = {"batch_verdict": "authentic", "confidence": 70, "suspicious_frame_numbers": []}
+    out = apply_batch_result(row, manifest=manifest, agent_response=agent)
+    assert out["final_status"] == "Deepfake"
+    assert out["analysis_status"] == "completed"
+    assert out["deepfake_found_at_second"] == 42.0
+
+
+def test_apply_batch_authentic_full_after_deepfake_preserves_verdict() -> None:
+    row = {
+        "checked_ranges": [{"start_seconds": 0.0, "end_seconds": 90.0}],
+        "video_length_seconds": 100.0,
+        "final_status": "Deepfake",
+        "coverage_status": "partial",
+        "analysis_status": "completed",
+        "deepfake_found_at_second": 42.0,
+    }
+    manifest = {
+        "metadata": {"batch_index": 4, "video_total_seconds": 100, "is_final_batch": True},
+        "frames": [
+            {"sequence_id": 30, "timestamp_seconds": 90.0},
+            {"sequence_id": 31, "timestamp_seconds": 99.0},
+        ],
+    }
+    agent = {"batch_verdict": "authentic", "confidence": 85, "suspicious_frame_numbers": []}
+    out = apply_batch_result(row, manifest=manifest, agent_response=agent)
+    assert out["final_status"] == "Deepfake"
+    assert out["analysis_status"] == "completed"
+    assert out["deepfake_found_at_second"] == 42.0
+
+
+def test_apply_batch_authentic_full_clears_stale_deepfake_fields() -> None:
+    row = {
+        "checked_ranges": [{"start_seconds": 0.0, "end_seconds": 90.0}],
+        "video_length_seconds": 100.0,
+        "final_status": None,
+        "coverage_status": "partial",
+        "analysis_status": "processing",
+        "deepfake_found_at_second": 42.0,
+        "deepfake_evidence_range": {"batch_index": 1, "start_seconds": 40.0, "end_seconds": 45.0},
+    }
+    manifest = {
+        "metadata": {"batch_index": 2, "video_total_seconds": 100},
+        "frames": [
+            {"sequence_id": 10, "timestamp_seconds": 90.0},
+            {"sequence_id": 11, "timestamp_seconds": 99.0},
+        ],
+    }
+    agent = {"batch_verdict": "authentic", "confidence": 85, "suspicious_frame_numbers": []}
+    out = apply_batch_result(row, manifest=manifest, agent_response=agent)
+    assert out["final_status"] == "Real"
+    assert out["deepfake_found_at_second"] is None
+    assert out["deepfake_evidence_range"] is None
+
+
 def test_apply_batch_authentic_full_sets_real() -> None:
     row = {
         "checked_ranges": [{"start_seconds": 0.0, "end_seconds": 90.0}],

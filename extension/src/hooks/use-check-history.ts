@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
 import { getUserCheckHistoryAll, type UserCheckHistoryItem } from '../lib/backend-api';
+import { upsertHistoryCheck } from '../lib/check-history';
 import { isBackendUnreachableError, friendlyHistoryError } from '../lib/onboarding-errors';
+import type { CheckHistoryPatchMessage } from '../shared/types';
+import { useCheckHistoryEvents } from './use-check-history-events';
 
 export const HISTORY_PAGE_SIZE = 20;
-const CHECK_HISTORY_BUMP_KEY = 'veriCheckHistoryBump';
-const HISTORY_REFRESH_DEBOUNCE_MS = 400;
-const HISTORY_FINAL_REFRESH_DELAY_MS = 2000;
 
 export function useCheckHistory(session: Session | null) {
   const [allChecks, setAllChecks] = useState<UserCheckHistoryItem[]>([]);
@@ -22,6 +22,12 @@ export function useCheckHistory(session: Session | null) {
     const start = (page - 1) * HISTORY_PAGE_SIZE;
     return allChecks.slice(start, start + HISTORY_PAGE_SIZE);
   }, [allChecks, page]);
+
+  const upsertCheck = useCallback((item: UserCheckHistoryItem) => {
+    setAllChecks((current) => upsertHistoryCheck(current, item));
+    setPage(1);
+    setError(null);
+  }, []);
 
   const loadAll = useCallback(
     async (bustCache: boolean) => {
@@ -80,76 +86,25 @@ export function useCheckHistory(session: Session | null) {
     void loadAll(true);
   }, [loadAll]);
 
-  const refetch = useCallback(() => {
-    void loadAll(false);
-  }, [loadAll]);
-
-  const refetchFresh = useCallback(() => {
-    void loadAll(true);
-  }, [loadAll]);
-
   useEffect(() => {
-    if (!session?.access_token) {
-      return;
-    }
-
-    let debounceTimer: ReturnType<typeof setTimeout> | null = null;
-    let finalRefreshTimer: ReturnType<typeof setTimeout> | null = null;
-
-    const runRefresh = () => {
-      setPage(1);
-      void loadAll(true);
-    };
-
-    const scheduleRefresh = () => {
-      if (debounceTimer) {
-        clearTimeout(debounceTimer);
-      }
-      debounceTimer = setTimeout(runRefresh, HISTORY_REFRESH_DEBOUNCE_MS);
-    };
-
-    const scheduleFinalRefresh = () => {
-      if (finalRefreshTimer) {
-        clearTimeout(finalRefreshTimer);
-      }
-      finalRefreshTimer = setTimeout(runRefresh, HISTORY_FINAL_REFRESH_DELAY_MS);
-    };
-
-    const onStorageChanged = (
-      changes: Record<string, chrome.storage.StorageChange>,
-      area: string
-    ) => {
-      if (area === 'local' && changes[CHECK_HISTORY_BUMP_KEY]?.newValue != null) {
-        scheduleRefresh();
-      }
-    };
-
-    const onRuntimeMessage = (message: unknown) => {
+    const onMessage = (message: unknown) => {
       if (
         message &&
         typeof message === 'object' &&
-        (message as { type?: string }).type === 'CHECK_HISTORY_UPDATED'
+        (message as CheckHistoryPatchMessage).type === 'CHECK_HISTORY_PATCH'
       ) {
-        scheduleRefresh();
-        if ((message as { final?: boolean }).final) {
-          scheduleFinalRefresh();
-        }
+        const patch = message as CheckHistoryPatchMessage;
+        upsertCheck(patch.payload.item);
       }
     };
 
-    chrome.storage.onChanged.addListener(onStorageChanged);
-    chrome.runtime.onMessage.addListener(onRuntimeMessage);
+    chrome.runtime.onMessage.addListener(onMessage);
     return () => {
-      if (debounceTimer) {
-        clearTimeout(debounceTimer);
-      }
-      if (finalRefreshTimer) {
-        clearTimeout(finalRefreshTimer);
-      }
-      chrome.storage.onChanged.removeListener(onStorageChanged);
-      chrome.runtime.onMessage.removeListener(onRuntimeMessage);
+      chrome.runtime.onMessage.removeListener(onMessage);
     };
-  }, [session?.access_token, loadAll]);
+  }, [upsertCheck]);
+
+  useCheckHistoryEvents(session, upsertCheck);
 
   return {
     checks,
@@ -161,8 +116,6 @@ export function useCheckHistory(session: Session | null) {
     error,
     isBackendUnreachable: error ? isBackendUnreachableError(error) : false,
     goToPage,
-    refresh,
-    refetch,
-    refetchFresh
+    refresh
   };
 }

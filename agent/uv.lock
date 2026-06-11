@@ -221,11 +221,27 @@ wheels = [
 ]
 
 [[package]]
-name = "deepfake-grid-analyzer"
+name = "deepfake-common"
 version = "0.1.0"
+source = { editable = "../common" }
+dependencies = [
+    { name = "boto3" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "boto3", specifier = ">=1.35,<2" },
+    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.3,<9" },
+]
+provides-extras = ["dev"]
+
+[[package]]
+name = "deepfake-grid-analyzer"
+version = "0.2.0"
 source = { editable = "." }
 dependencies = [
     { name = "boto3" },
+    { name = "deepfake-common" },
     { name = "google-genai" },
     { name = "pillow" },
     { name = "python-dotenv" },
@@ -240,6 +256,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "boto3", specifier = ">=1.35,<2" },
+    { name = "deepfake-common", editable = "../common" },
     { name = "google-genai", specifier = ">=1.30,<2" },
     { name = "pillow", specifier = ">=10.4,<12" },
     { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.3,<9" },

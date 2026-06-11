@@ -25,7 +25,6 @@ DEFAULT_BATCH_SIZE = 20
 FIRST_PHASE_SECONDS = 5.0
 FIRST_PHASE_FPS = 4.0
 SECOND_PHASE_FPS = 1.0
-FULL_VIDEO_FPS = 4.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -34,13 +33,6 @@ class ExtractedFrame:
     timestamp_ms: int
     path: Path
     content_type: str = "image/jpeg"
-
-
-@dataclass(frozen=True, slots=True)
-class BatchPostResult:
-    request_body: bytes
-    content_type: str
-    response: dict[str, object]
 
 
 def _read_request_payload(path: Path | None) -> dict[str, object]:
@@ -107,14 +99,11 @@ def _build_manual_request(raw_paths: list[Path], uid: str, request_id: str | Non
     return BatchAnalysisRequest(
         request_id=generated_request_id,
         uid=uid,
-        video_total_seconds=max(1, frame_count),
         batch_index=1,
         batch_start_frame=1,
         batch_end_frame=frame_count,
-        is_final_batch=True,
         frame_count=frame_count,
         frames=frames,
-        vector_match=None,
     )
 
 
@@ -279,10 +268,8 @@ def _iter_batches(items: list[ExtractedFrame], batch_size: int) -> list[list[Ext
 def _build_multipart_batch(
     *,
     uid: str,
-    video_total_seconds: int,
     batch_index: int,
     frames: list[ExtractedFrame],
-    is_final_batch: bool,
 ) -> tuple[bytes, str]:
     if not frames:
         raise ValidationError("Cannot build a multipart batch without frames")
@@ -291,11 +278,9 @@ def _build_multipart_batch(
     metadata = {
         "request_id": str(uuid.uuid4()),
         "uid": uid,
-        "video_total_seconds": max(video_total_seconds, 1),
         "batch_index": batch_index,
         "batch_start_frame": frames[0].frame_number,
         "batch_end_frame": frames[-1].frame_number,
-        "is_final_batch": is_final_batch,
         "frame_count": len(frames),
         "frames": [
             {
@@ -418,10 +403,8 @@ def _run_channel_test(
             for index, batch in enumerate(batches, start=1):
                 body, content_type = _build_multipart_batch(
                     uid=uid,
-                    video_total_seconds=int(round(duration)),
                     batch_index=index,
                     frames=batch,
-                    is_final_batch=index == len(batches),
                 )
                 response = _post_multipart_batch(agent_url, body, content_type)
                 result = {
@@ -498,7 +481,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
     serve_parser = subparsers.add_parser("serve", help="Start the HTTP agent service")
     serve_parser.add_argument("--host", default=os.getenv("AGENT_HOST", "127.0.0.1"))
-    serve_parser.add_argument("--port", type=int, default=int(os.getenv("AGENT_PORT", "8080")))
+    serve_parser.add_argument("--port", type=int, default=int(os.getenv("AGENT_PORT", "8002")))
     serve_parser.add_argument("--model-version", default=os.getenv("AGENT_MODEL_VERSION", "gemini-v1"))
 
     analyze_parser = subparsers.add_parser("analyze", help="Analyze one batch request from a JSON file or stdin")
@@ -531,10 +514,21 @@ def build_arg_parser() -> argparse.ArgumentParser:
 
     channel_parser = subparsers.add_parser(
         "test-channel",
-        help="Extract sampled frames from a channel video and send multipart batches to a running agent",
+        help="Extract frames from channel video(s) and send multipart batches to a running agent",
     )
     channel_parser.add_argument("channel_dir", type=Path, help="Path to a channel folder under agent/channels")
-    channel_parser.add_argument("--video", required=True, help="Video id/stem to test, for example V9")
+    channel_parser.add_argument("--video", default=None, help="Video id/stem to test, for example V9 (omit with --all)")
+    channel_parser.add_argument(
+        "--all",
+        action="store_true",
+        help="Run over every supported video in the channel folder",
+    )
+    channel_parser.add_argument(
+        "--fps",
+        type=float,
+        default=None,
+        help="Constant capture fps for the whole video (default: 4 fps for first 5 s then 1 fps)",
+    )
     channel_parser.add_argument(
         "--agent-url",
         default=os.getenv("AGENT_BASE_URL", "http://127.0.0.1:8002"),
@@ -550,101 +544,19 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--output",
         type=Path,
         default=None,
-        help="Optional JSONL path to write batch responses",
+        help="Optional JSONL path to write batch responses (single-video mode)",
+    )
+    channel_parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("artifacts/channel-tests"),
+        help="Directory to write one JSONL response file per video (--all mode)",
     )
     channel_parser.add_argument(
         "--save-frame-dir",
         type=Path,
         default=None,
         help="Optional directory to keep extracted test frames; defaults to a temporary directory",
-    )
-
-    channel_4fps_parser = subparsers.add_parser(
-        "test-channel-4fps",
-        help="Extract frames at 4 fps for the whole channel video and send multipart batches to a running agent",
-    )
-    channel_4fps_parser.add_argument("channel_dir", type=Path, help="Path to a channel folder under agent/channels")
-    channel_4fps_parser.add_argument("--video", required=True, help="Video id/stem to test, for example V9")
-    channel_4fps_parser.add_argument(
-        "--agent-url",
-        default=os.getenv("AGENT_BASE_URL", "http://127.0.0.1:8002"),
-        help="Running agent base URL",
-    )
-    channel_4fps_parser.add_argument(
-        "--batch-size",
-        type=int,
-        default=DEFAULT_BATCH_SIZE,
-        help=f"Number of sampled frames per multipart batch (default: {DEFAULT_BATCH_SIZE})",
-    )
-    channel_4fps_parser.add_argument(
-        "--output",
-        type=Path,
-        default=None,
-        help="Optional JSONL path to write batch responses",
-    )
-    channel_4fps_parser.add_argument(
-        "--save-frame-dir",
-        type=Path,
-        default=None,
-        help="Optional directory to keep extracted test frames; defaults to a temporary directory",
-    )
-
-    channel_all_parser = subparsers.add_parser(
-        "test-channel-all",
-        help="Run test-channel over every supported video in a channel folder",
-    )
-    channel_all_parser.add_argument("channel_dir", type=Path, help="Path to a channel folder under agent/channels")
-    channel_all_parser.add_argument(
-        "--agent-url",
-        default=os.getenv("AGENT_BASE_URL", "http://127.0.0.1:8002"),
-        help="Running agent base URL",
-    )
-    channel_all_parser.add_argument(
-        "--batch-size",
-        type=int,
-        default=DEFAULT_BATCH_SIZE,
-        help=f"Number of sampled frames per multipart batch (default: {DEFAULT_BATCH_SIZE})",
-    )
-    channel_all_parser.add_argument(
-        "--output-dir",
-        type=Path,
-        default=Path("artifacts/channel-tests"),
-        help="Directory to write one JSONL response file per video",
-    )
-    channel_all_parser.add_argument(
-        "--save-frame-dir",
-        type=Path,
-        default=None,
-        help="Optional directory to keep extracted test frames; defaults to temporary directories",
-    )
-
-    channel_all_4fps_parser = subparsers.add_parser(
-        "test-channel-all-4fps",
-        help="Run test-channel-4fps over every supported video in a channel folder",
-    )
-    channel_all_4fps_parser.add_argument("channel_dir", type=Path, help="Path to a channel folder under agent/channels")
-    channel_all_4fps_parser.add_argument(
-        "--agent-url",
-        default=os.getenv("AGENT_BASE_URL", "http://127.0.0.1:8002"),
-        help="Running agent base URL",
-    )
-    channel_all_4fps_parser.add_argument(
-        "--batch-size",
-        type=int,
-        default=DEFAULT_BATCH_SIZE,
-        help=f"Number of sampled frames per multipart batch (default: {DEFAULT_BATCH_SIZE})",
-    )
-    channel_all_4fps_parser.add_argument(
-        "--output-dir",
-        type=Path,
-        default=Path("artifacts/channel-tests"),
-        help="Directory to write one JSONL response file per video",
-    )
-    channel_all_4fps_parser.add_argument(
-        "--save-frame-dir",
-        type=Path,
-        default=None,
-        help="Optional directory to keep extracted test frames; defaults to temporary directories",
     )
 
     return parser
@@ -691,63 +603,32 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     if command == "test-channel":
+        if args.all and args.video:
+            parser.error("test-channel: use either --video or --all, not both")
+        if not args.all and not args.video:
+            parser.error("test-channel: --video is required unless --all is set")
+
+        fps = args.fps if args.fps is not None else None
         try:
-            _run_channel_test(
-                channel_dir=args.channel_dir,
-                video_id=args.video,
-                agent_url=args.agent_url,
-                batch_size=args.batch_size,
-                output_path=args.output,
-                keep_frame_dir=args.save_frame_dir,
-            )
-        except (ValidationError, subprocess.CalledProcessError, OSError) as exc:
-            print(json.dumps({"status": "error", "error_code": "channel_test_failed", "message": str(exc)}), file=sys.stderr)
-            return 2
-
-        return 0
-
-    if command == "test-channel-4fps":
-        try:
-            _run_channel_test(
-                channel_dir=args.channel_dir,
-                video_id=args.video,
-                agent_url=args.agent_url,
-                batch_size=args.batch_size,
-                output_path=args.output,
-                keep_frame_dir=args.save_frame_dir,
-                fps=FULL_VIDEO_FPS,
-            )
-        except (ValidationError, subprocess.CalledProcessError, OSError) as exc:
-            print(json.dumps({"status": "error", "error_code": "channel_test_failed", "message": str(exc)}), file=sys.stderr)
-            return 2
-
-        return 0
-
-    if command == "test-channel-all":
-        try:
-            _run_channel_all_test(
-                channel_dir=args.channel_dir,
-                agent_url=args.agent_url,
-                batch_size=args.batch_size,
-                output_dir=args.output_dir,
-                keep_frame_dir=args.save_frame_dir,
-            )
-        except (ValidationError, subprocess.CalledProcessError, OSError) as exc:
-            print(json.dumps({"status": "error", "error_code": "channel_test_failed", "message": str(exc)}), file=sys.stderr)
-            return 2
-
-        return 0
-
-    if command == "test-channel-all-4fps":
-        try:
-            _run_channel_all_test(
-                channel_dir=args.channel_dir,
-                agent_url=args.agent_url,
-                batch_size=args.batch_size,
-                output_dir=args.output_dir,
-                keep_frame_dir=args.save_frame_dir,
-                fps=FULL_VIDEO_FPS,
-            )
+            if args.all:
+                _run_channel_all_test(
+                    channel_dir=args.channel_dir,
+                    agent_url=args.agent_url,
+                    batch_size=args.batch_size,
+                    output_dir=args.output_dir,
+                    keep_frame_dir=args.save_frame_dir,
+                    fps=fps,
+                )
+            else:
+                _run_channel_test(
+                    channel_dir=args.channel_dir,
+                    video_id=args.video,
+                    agent_url=args.agent_url,
+                    batch_size=args.batch_size,
+                    output_path=args.output,
+                    keep_frame_dir=args.save_frame_dir,
+                    fps=fps,
+                )
         except (ValidationError, subprocess.CalledProcessError, OSError) as exc:
             print(json.dumps({"status": "error", "error_code": "channel_test_failed", "message": str(exc)}), file=sys.stderr)
             return 2

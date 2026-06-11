@@ -8,12 +8,10 @@ import re
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from functools import lru_cache
 from typing import Any
 
-import boto3
 from botocore.client import BaseClient
-from botocore.config import Config as BotoConfig
+from deepfake_common import client_for_config, io_worker_count, s3_config_from_settings
 
 from .config import Settings, get_settings
 
@@ -64,36 +62,7 @@ def extension_for_mime(mime_type: str) -> str:
 
 
 def _s3_client(settings: Settings) -> BaseClient:
-    return _s3_client_for_config(
-        endpoint_url=settings.supabase_s3_endpoint,
-        region_name=settings.supabase_s3_region,
-        access_key_id=settings.supabase_s3_access_key_id,
-        secret_access_key=settings.supabase_s3_secret_access_key,
-        addressing_style=settings.supabase_s3_addressing_style,
-    )
-
-
-@lru_cache
-def _s3_client_for_config(
-    *,
-    endpoint_url: str,
-    region_name: str,
-    access_key_id: str,
-    secret_access_key: str,
-    addressing_style: str,
-) -> BaseClient:
-    addressing = addressing_style.lower()
-    s3_config = BotoConfig(
-        region_name=region_name,
-        s3={"addressing_style": addressing if addressing in {"auto", "path", "virtual"} else "auto"},
-    )
-    return boto3.client(
-        "s3",
-        endpoint_url=endpoint_url or None,
-        aws_access_key_id=access_key_id or None,
-        aws_secret_access_key=secret_access_key or None,
-        config=s3_config,
-    )
+    return client_for_config(s3_config_from_settings(settings))
 
 
 def upload_frame_bytes(
@@ -240,7 +209,7 @@ def delete_objects_by_keys(keys: list[str], *, settings: Settings | None = None)
         return
     client = _s3_client(settings)
     bucket = settings.supabase_s3_bucket
-    max_workers = min(len(unique), settings.s3_io_concurrency)
+    max_workers = io_worker_count(len(unique), settings.s3_io_concurrency)
 
     def delete_one(key: str) -> None:
         try:

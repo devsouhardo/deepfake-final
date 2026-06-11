@@ -2,14 +2,18 @@ from __future__ import annotations
 
 import json
 from concurrent.futures import ThreadPoolExecutor
-from email import policy
-from email.parser import BytesParser
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import ClassVar
 
 from .analyzer import AudioAnalyzer, BatchAnalyzer
-from .contracts import ValidationError, parse_audio_request, parse_batch_request, parse_multipart_audio_request
+from .contracts import (
+    ValidationError,
+    parse_audio_request,
+    parse_batch_request,
+    parse_multipart_audio_request,
+    parse_multipart_batch_request,
+)
 from .s3_batch import parse_s3_batch_request
 
 
@@ -126,49 +130,3 @@ def run_server(host: str, port: int, *, model_version: str = "gemini-v1") -> Non
         host_name, bound_port = server.server_address
         print(f"Deepfake agent listening on http://{host_name}:{bound_port}")
         server.serve_forever()
-
-
-def parse_multipart_batch_request(raw_body: bytes, content_type: str) -> BatchAnalysisRequest:
-    message_bytes = (
-        f"Content-Type: {content_type}\r\n"
-        "MIME-Version: 1.0\r\n"
-        "\r\n"
-    ).encode("utf-8") + raw_body
-    message = BytesParser(policy=policy.default).parsebytes(message_bytes)
-    if not message.is_multipart():
-        raise ValidationError("multipart request must contain form-data parts")
-
-    metadata_payload: bytes | None = None
-    frame_bytes_by_field: dict[str, bytes] = {}
-    frame_content_types_by_field: dict[str, str] = {}
-    seen_fields: set[str] = set()
-
-    for part in message.iter_parts():
-        name = part.get_param("name", header="content-disposition")
-        if not name:
-            raise ValidationError("multipart part is missing a form-data name")
-        if name in seen_fields:
-            raise ValidationError(f"duplicate multipart field: {name}")
-        seen_fields.add(name)
-
-        payload = part.get_payload(decode=True) or b""
-        if name == "metadata":
-            metadata_payload = payload
-            continue
-
-        frame_bytes_by_field[name] = payload
-        frame_content_types_by_field[name] = part.get_content_type() or "application/octet-stream"
-
-    if metadata_payload is None:
-        raise ValidationError("multipart request must include metadata part")
-
-    try:
-        metadata = json.loads(metadata_payload.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ValidationError("metadata part must be valid UTF-8 JSON") from exc
-
-    return parse_batch_request(
-        metadata,
-        frame_bytes_by_field=frame_bytes_by_field,
-        frame_content_types_by_field=frame_content_types_by_field,
-    )

@@ -21,10 +21,11 @@ See [.env.example](.env.example).
 ## API
 
 - `GET /healthz`
-- `POST /v1/videos/{video_id}/frames` — upload a batch of frames (base64 or raw bytes + JSON metadata)
-- `POST /v1/videos/{video_id}/analyze` — enqueue one agent job per stored batch (from prior frame uploads)
+- `POST /v1/check/start` — begin a user check session; prepares `check_first` and records user video check (requires auth + user DB + `check_first`)
+- `POST /v1/videos/{video_id}/frames` — upload a batch of frames (base64 or raw bytes + JSON metadata); jobs enqueue inline when `enqueue=true`
+- `POST /v1/videos/{video_id}/audio` — upload audio clip; forwards synchronously to agent `/v1/analyze/audio` and updates `check_first` audio fields
 - `GET /v1/jobs/{job_id}` — job status and agent result when complete
-- `GET /v1/videos/{video_id}/results?scan_id=...` — aggregate progress for a scan
+- `GET /v1/jobs/{job_id}/stream` — SSE stream of job status until terminal state (`completed`, `failed`, or `rate_limited`)
 - `GET /v1/check-first/{video_uuid}` — global verification state (e.g. `youtube:VIDEO_ID`)
 - `GET /v1/check-first?url=...` — same lookup by canonical video URL
 - `GET /billing/return/success` — Stripe checkout success page (close tab, return to extension)
@@ -34,6 +35,7 @@ See [.env.example](.env.example).
 - `GET /v1/me/account` — user account status (requires auth when `USER_DB_ENABLED=true`)
 - `POST /v1/billing/checkout-session` — create Stripe Checkout URL
 - `POST /v1/billing/portal-session` — create Stripe Customer Portal URL
+- `POST /v1/webhooks/stripe` — Stripe webhook handler (signature-verified; checkout, subscription, invoice events)
 
 ## Supabase Postgres (`check_first`)
 
@@ -58,6 +60,6 @@ Workers update `check_first` after each batch job completes or fails. The Chrome
 2. Run [`migrations/007_check_first_thumbnail.sql`](migrations/007_check_first_thumbnail.sql) after prior migrations.
 3. Set `SUPABASE_S3_THUMBNAILS_BUCKET=thumbnails` in `.env`.
 
-On the first frame batch of a scan (`batch_index=0`), the backend stores the first captured frame in the thumbnails bucket and records its key on `check_first`. History API responses include a public `thumbnail_url`.
+On the first frame batch of a scan (`batch_start_frame == 1`), the backend stores the first captured frame in the thumbnails bucket and records its key on `check_first`. History API responses include a public `thumbnail_url`.
 
 Set `CHECK_FIRST_ENABLED=false` to run without Postgres (Redis-only mode).
