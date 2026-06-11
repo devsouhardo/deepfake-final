@@ -63,7 +63,9 @@ async def sync_user_tables_after_job(
             checked_to = float(check_first_row["deepfake_found_at_second"])
 
         status = "processing"
-        if check_first_row.get("analysis_status") == "completed":
+        if check_first_row.get("final_status") == "Deepfake":
+            status = "completed"
+        elif check_first_row.get("analysis_status") == "completed":
             status = "completed"
         elif (
             check_first_row.get("coverage_status") == "full"
