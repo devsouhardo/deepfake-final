@@ -2,8 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import functools
 import logging
 import re
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from functools import lru_cache
@@ -14,6 +16,21 @@ from botocore.client import BaseClient
 from botocore.config import Config as BotoConfig
 
 from .config import Settings, get_settings
+
+_s3_executor: ThreadPoolExecutor | None = None
+_s3_executor_lock = threading.Lock()
+
+
+def _get_s3_executor(max_workers: int) -> ThreadPoolExecutor:
+    global _s3_executor
+    if _s3_executor is None:
+        with _s3_executor_lock:
+            if _s3_executor is None:
+                _s3_executor = ThreadPoolExecutor(
+                    max_workers=max_workers,
+                    thread_name_prefix="s3-io",
+                )
+    return _s3_executor
 
 logger = logging.getLogger(__name__)
 
@@ -127,12 +144,13 @@ async def upload_frames_parallel(
     if not frames:
         return []
 
-    concurrency = min(len(frames), settings.s3_io_concurrency)
-    semaphore = asyncio.Semaphore(concurrency)
+    executor = _get_s3_executor(settings.s3_io_concurrency)
+    loop = asyncio.get_running_loop()
 
     async def upload_one(frame: DecodedFrameUpload) -> dict[str, Any]:
-        async with semaphore:
-            key = await asyncio.to_thread(
+        key = await loop.run_in_executor(
+            executor,
+            functools.partial(
                 upload_frame_bytes,
                 user_id=user_id,
                 video_id=video_id,
@@ -141,7 +159,8 @@ async def upload_frames_parallel(
                 body=frame.body,
                 content_type=frame.mime_type,
                 settings=settings,
-            )
+            ),
+        )
         return {
             "sequence_id": frame.sequence_id,
             "timestamp_seconds": frame.timestamp_seconds,
@@ -173,11 +192,33 @@ def upload_thumbnail_bytes(
     return key
 
 
+async def upload_thumbnail_bytes_async(
+    *,
+    video_uuid: str,
+    body: bytes,
+    content_type: str,
+    settings: Settings,
+) -> str:
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(
+        _get_s3_executor(settings.s3_io_concurrency),
+        functools.partial(
+            upload_thumbnail_bytes,
+            video_uuid=video_uuid,
+            body=body,
+            content_type=content_type,
+            settings=settings,
+        ),
+    )
+
+
 def thumbnail_public_url(object_key: str, *, settings: Settings | None = None) -> str:
     settings = settings or get_settings()
+    key = object_key.lstrip("/")
+    if settings.thumbnail_cdn_base:
+        return f"{settings.thumbnail_cdn_base.rstrip('/')}/{key}"
     base = settings.supabase_url.rstrip("/")
     bucket = settings.supabase_s3_thumbnails_bucket.strip()
-    key = object_key.lstrip("/")
     return f"{base}/storage/v1/object/public/{bucket}/{key}"
 
 

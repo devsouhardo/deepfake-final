@@ -43,22 +43,35 @@ def compute_coverage(
     checked_ranges: list[dict[str, float]],
     video_length_seconds: float,
 ) -> str:
-    """Return none, partial, or full."""
+    """Return none, partial, or full.
+
+    Uses max end_seconds to avoid penalising scans that start after second 0
+    (e.g. first captured frame at 0.197s means total_covered is always short
+    by that offset, falsely yielding 'partial' on a complete scan).
+    """
     if not checked_ranges or video_length_seconds <= 0:
         return "none"
-    covered = total_covered_seconds(checked_ranges)
-    if covered >= max(0.0, video_length_seconds - COVERAGE_FULL_TOLERANCE_SECONDS):
+    max_end = max(r["end_seconds"] for r in checked_ranges)
+    if max_end >= max(0.0, video_length_seconds - COVERAGE_FULL_TOLERANCE_SECONDS):
         return "full"
     return "partial"
 
 
 def batch_time_range_from_manifest(manifest: dict[str, Any]) -> dict[str, float]:
+    meta = manifest.get("metadata") or {}
     frames = manifest.get("frames") or []
     if not frames:
-        meta = manifest.get("metadata") or {}
         return {"start_seconds": 0.0, "end_seconds": float(meta.get("video_total_seconds") or 0)}
     timestamps = [float(f.get("timestamp_seconds", 0)) for f in frames]
-    return {"start_seconds": min(timestamps), "end_seconds": max(timestamps)}
+    end_seconds = max(timestamps)
+    # Final batch: extend coverage to video end to avoid false "partial" caused
+    # by the ~0.5–1.5s frame-capture lag between the last captured frame and the
+    # video-ended DOM event. is_final_batch=True only when playback ended naturally.
+    if meta.get("is_final_batch"):
+        video_length = float(meta.get("video_total_seconds") or 0)
+        if video_length > 0:
+            end_seconds = max(end_seconds, video_length)
+    return {"start_seconds": min(timestamps), "end_seconds": end_seconds}
 
 
 def deepfake_timestamp_from_manifest(

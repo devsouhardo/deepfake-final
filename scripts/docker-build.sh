@@ -5,4 +5,4 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-exec docker compose build "$@"
+exec docker compose -f docker-compose.yml -f docker-compose.scale.yml build "$@"

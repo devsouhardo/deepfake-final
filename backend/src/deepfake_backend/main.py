@@ -10,7 +10,7 @@ from typing import Any
 
 import httpx
 from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Path, Query, Request, UploadFile, status
-from fastapi.responses import HTMLResponse
+from fastapi.responses import HTMLResponse, JSONResponse, StreamingResponse
 from pydantic import BaseModel
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -42,7 +42,7 @@ from .storage import (
     decode_image_base64,
     thumbnail_public_url,
     upload_frames_parallel,
-    upload_thumbnail_bytes,
+    upload_thumbnail_bytes_async,
 )
 from .user_accounts_store import UserAccountsStore
 from .user_video_checks_store import UserVideoChecksStore
@@ -152,8 +152,7 @@ async def maybe_save_scan_thumbnail(
         existing = await cf_store.get_thumbnail_object_key(video_uuid)
         if existing:
             return
-        key = await asyncio.to_thread(
-            upload_thumbnail_bytes,
+        key = await upload_thumbnail_bytes_async(
             video_uuid=video_uuid,
             body=first_frame_bytes,
             content_type=first_frame_mime,
@@ -268,8 +267,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
 
     @app.get("/healthz")
-    async def healthz() -> dict[str, str]:
-        return {"status": "ok"}
+    async def healthz(request: Request) -> JSONResponse:
+        job_store_: JobStore = request.app.state.job_store
+        try:
+            await job_store_._r.ping()
+        except Exception as exc:
+            return JSONResponse(
+                status_code=503,
+                content={"status": "error", "detail": f"redis: {exc}"},
+            )
+        pool = get_pool()
+        if pool is not None:
+            try:
+                async with pool.acquire() as conn:
+                    await conn.fetchval("SELECT 1")
+            except Exception as exc:
+                return JSONResponse(
+                    status_code=503,
+                    content={"status": "error", "detail": f"db: {exc}"},
+                )
+        return JSONResponse(status_code=200, content={"status": "ok"})
 
     def _billing_return_html(title: str, message: str) -> str:
         return f"""<!DOCTYPE html>
@@ -352,6 +369,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         user: AuthUser = Depends(get_current_user),
         limit: int = Query(default=10, ge=1, le=100),
         offset: int = Query(default=0, ge=0),
+        cursor: str | None = Query(default=None),
         all: bool = Query(default=False, alias="all"),
         refresh: bool = Query(default=False),
         sessions: UserVideoChecksStore | None = Depends(get_user_video_checks_store),
@@ -396,13 +414,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             user.user_id,
             limit=limit,
             offset=offset,
+            before_started_at=cursor,
         )
         checks = [history_row_to_item(row, settings=settings) for row in rows]
+        next_cursor: str | None = None
+        if len(rows) == limit and rows:
+            last_started = rows[-1].get("started_at")
+            if last_started:
+                next_cursor = str(last_started)
         return UserCheckHistoryResponse(
             checks=checks,
             total=total,
             limit=limit,
             offset=offset,
+            next_cursor=next_cursor,
         )
 
     @app.post("/v1/check/start", response_model=CheckStartResponse)
@@ -664,6 +689,52 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             batch_index=int(data["batch_index"]) if data.get("batch_index") else None,
             error=data.get("error") or None,
             agent_response=agent_response,
+        )
+
+    @app.get("/v1/jobs/{job_id}/stream")
+    async def stream_job(
+        job_id: str,
+        job_store: JobStore = Depends(get_job_store),
+    ) -> StreamingResponse:
+        async def generate() -> AsyncIterator[str]:
+            loop = asyncio.get_event_loop()
+            deadline = loop.time() + 90.0
+            poll_delay = 0.4
+            while loop.time() < deadline:
+                data = await job_store.get_job(job_id)
+                if not data:
+                    yield f"event: error\ndata: {json.dumps({'error': 'job not found'})}\n\n"
+                    return
+                st = data.get("status", "queued")
+                if st not in ("queued", "running", "completed", "failed", "rate_limited"):
+                    st = "failed"
+                if st in ("completed", "failed", "rate_limited"):
+                    agent_response = None
+                    raw_ar = data.get("agent_response")
+                    if raw_ar:
+                        with contextlib.suppress(json.JSONDecodeError):
+                            agent_response = json.loads(raw_ar)
+                    payload = {
+                        "job_id": data["job_id"],
+                        "status": st,
+                        "user_id": data.get("user_id"),
+                        "video_id": data.get("video_id"),
+                        "scan_id": data.get("scan_id"),
+                        "batch_index": int(data["batch_index"]) if data.get("batch_index") else None,
+                        "error": data.get("error") or None,
+                        "agent_response": agent_response,
+                    }
+                    yield f"event: done\ndata: {json.dumps(payload)}\n\n"
+                    return
+                yield f"event: status\ndata: {json.dumps({'status': st})}\n\n"
+                await asyncio.sleep(poll_delay)
+                poll_delay = min(poll_delay * 1.5, 3.0)
+            yield f"event: error\ndata: {json.dumps({'error': 'stream timed out'})}\n\n"
+
+        return StreamingResponse(
+            generate(),
+            media_type="text/event-stream",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
         )
 
     @app.get("/v1/check-first/{video_uuid:path}")

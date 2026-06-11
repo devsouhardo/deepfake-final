@@ -820,7 +820,7 @@ async function postFrameBatchThroughBackend(
     if (!raw.job_id) {
       throw new Error('Backend did not return job_id (set enqueue=true on upload).');
     }
-    return await pollBackendJob(raw.job_id, controller.signal);
+    return await streamBackendJob(raw.job_id, controller.signal);
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw new Error('Backend frame batch request timed out.');
@@ -831,11 +831,67 @@ async function postFrameBatchThroughBackend(
   }
 }
 
+async function streamBackendJob(
+  jobId: string,
+  outerSignal: AbortSignal
+): Promise<AgentBatchAnalysisResponse> {
+  let response: Response;
+  try {
+    response = await authorizedBackendFetch(
+      `${BACKEND_BASE}/v1/jobs/${encodeURIComponent(jobId)}/stream`,
+      { signal: outerSignal, headers: { Accept: 'text/event-stream' } }
+    );
+  } catch {
+    return pollBackendJob(jobId, outerSignal);
+  }
+  if (!response.ok || !response.body) {
+    return pollBackendJob(jobId, outerSignal);
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let buf = '';
+  try {
+    while (true) {
+      if (outerSignal.aborted) throw new DOMException('Aborted', 'AbortError');
+      const { done, value } = await reader.read();
+      if (done) break;
+      buf += decoder.decode(value, { stream: true });
+      const blocks = buf.split('\n\n');
+      buf = blocks.pop() ?? '';
+      for (const block of blocks) {
+        const lines = block.split('\n');
+        const eventType = lines.find((l) => l.startsWith('event:'))?.slice('event:'.length).trim();
+        const data = lines.find((l) => l.startsWith('data:'))?.slice('data:'.length).trim();
+        if (!eventType || !data) continue;
+        if (eventType === 'done') {
+          const j = JSON.parse(data) as {
+            status: string;
+            agent_response?: AgentBatchAnalysisResponse;
+            error?: string | null;
+          };
+          if (j.status === 'completed' && j.agent_response) {
+            return normalizeAgentBatchResponse(j.agent_response as unknown);
+          }
+          throw new Error(j.error || 'Backend analysis job failed');
+        }
+        if (eventType === 'error') {
+          const parsed = JSON.parse(data) as { error?: string };
+          throw new Error(parsed.error || 'Backend stream error');
+        }
+      }
+    }
+  } finally {
+    reader.cancel();
+  }
+  throw new Error('Backend job stream ended without result.');
+}
+
 async function pollBackendJob(
   jobId: string,
   outerSignal: AbortSignal
 ): Promise<AgentBatchAnalysisResponse> {
   const deadline = Date.now() + AGENT_BATCH_TIMEOUT_MS;
+  let delay = 400;
   while (Date.now() < deadline) {
     if (outerSignal.aborted) {
       throw new DOMException('Aborted', 'AbortError');
@@ -850,7 +906,8 @@ async function pollBackendJob(
     try {
       j = JSON.parse(text) as typeof j;
     } catch {
-      await new Promise((res) => setTimeout(res, 400));
+      await new Promise((res) => setTimeout(res, delay));
+      delay = Math.min(delay * 2, 5000);
       continue;
     }
     if (j.status === 'completed' && j.agent_response) {
@@ -859,7 +916,8 @@ async function pollBackendJob(
     if (j.status === 'failed') {
       throw new Error(j.error || 'Backend analysis job failed');
     }
-    await new Promise((res) => setTimeout(res, 400));
+    await new Promise((res) => setTimeout(res, delay));
+    delay = Math.min(delay * 2, 5000);
   }
   throw new Error('Backend job polling timed out.');
 }

@@ -60,6 +60,7 @@ class FakeSessionsStore:
         limit: int = 50,
         offset: int = 0,
         max_limit: int = 100,
+        before_started_at: str | None = None,
     ) -> list[dict]:
         assert user_id == "11111111-1111-1111-1111-111111111111"
         capped = max(1, min(limit, max_limit))
