@@ -220,7 +220,10 @@ export async function handleVideoFramesBatch(
     ? await postFrameBatchThroughBackend(payload)
     : await postFrameBatchToAgent(payload);
   const aggregate = await resolveBatchAggregate(payload, agentResponse);
-  const frameMarkers = computeFrameMarkers(payload, agentResponse);
+  let frameMarkers = computeFrameMarkers(payload, agentResponse);
+  if (aggregate.isDeepfake === false) {
+    frameMarkers = frameMarkers.filter((m) => m.kind === 'authentic');
+  }
 
   if (tabId && latestVideoScanByTab.get(tabId) === payload.scan_id) {
     await setTabIconTrust(tabId, aggregate.trustLevel).catch(() => {});

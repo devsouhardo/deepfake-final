@@ -14,7 +14,12 @@ import {
   resetAnalysisPillSession,
   syncAnalysisStatusPill
 } from './analysis-status-pill';
-import { mergeSeekbarMarkers, mergeSeekbarRanges, updateSeekbarOverlay } from './seekbar-markers';
+import {
+  mergeSeekbarMarkers,
+  mergeSeekbarRanges,
+  removeDeepfakeSeekbarMarkers,
+  updateSeekbarOverlay
+} from './seekbar-markers';
 import {
   authorizeRegularVideoFrameSending,
   getVideoTotalSeconds,
@@ -465,6 +470,9 @@ export function applyCheckFirstCachedState(
 
   const durationHint = metadata.duration_seconds;
   const record = lookup.record;
+  if (normalized.isDeepfake === false) {
+    removeDeepfakeSeekbarMarkers(metadata.video_id);
+  }
   if (record?.checked_ranges?.length) {
     mergeSeekbarRanges(
       metadata.video_id,

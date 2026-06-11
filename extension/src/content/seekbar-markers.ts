@@ -451,6 +451,20 @@ function getLargestVideoDurationSeconds(): number {
   return best?.duration ?? 0;
 }
 
+export function removeDeepfakeSeekbarMarkers(videoId: string): void {
+  const existing = markersByVideoId.get(videoId);
+  if (!existing?.some((m) => m.kind === 'deepfake')) {
+    return;
+  }
+  const filtered = existing.filter((m) => m.kind !== 'deepfake');
+  if (filtered.length === 0) {
+    markersByVideoId.delete(videoId);
+  } else {
+    markersByVideoId.set(videoId, filtered);
+  }
+  rerenderSeekbarOverlayFromCache();
+}
+
 export function mergeSeekbarMarkers(
   videoId: string,
   newMarkers: FrameMarker[],

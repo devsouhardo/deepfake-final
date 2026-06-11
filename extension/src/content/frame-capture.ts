@@ -14,6 +14,7 @@ import {
   clearAllSeekbarMarkers,
   mergeSeekbarMarkers,
   mergeSeekbarRanges,
+  removeDeepfakeSeekbarMarkers,
   removeProcessingBatch,
   setSeekbarHintElement,
   updateSeekbarOverlay
@@ -964,6 +965,9 @@ function isDeepfakeBatchHit(
   if (normalized.isDeepfake === true) {
     return true;
   }
+  if (normalized.isDeepfake === false) {
+    return false;
+  }
   return agent?.batch_verdict === 'deepfake';
 }
 
@@ -1125,20 +1129,32 @@ export function applyFrameBatchRuntimeResponse(
       error: batchResponse.ok === false ? batchResponse.error : undefined
     });
 
+    const contentIdentity = session.contentIdentity;
+    const current = contentStore.verificationByIdentity.get(contentIdentity);
+    const batchAggregate = batchResponse.aggregate
+      ? normalizeCardResult(batchResponse.aggregate)
+      : null;
+
     if (batchResponse.frameMarkers && batchResponse.frameMarkers.length > 0) {
       const durationHint = Math.max(
         session.metadata.duration_seconds > 0 ? session.metadata.duration_seconds : 0,
         Number.isFinite(session.media.duration) && session.media.duration > 0 ? session.media.duration : 0
       );
-      mergeSeekbarMarkers(session.metadata.video_id, batchResponse.frameMarkers, durationHint);
-      updateSeekbarOverlay(session.metadata.video_id, contentStore.extensionEnabled);
+      if (batchAggregate?.isDeepfake === false) {
+        removeDeepfakeSeekbarMarkers(session.metadata.video_id);
+      }
+      const markersToMerge =
+        batchAggregate?.isDeepfake === false
+          ? batchResponse.frameMarkers.filter((m) => m.kind === 'authentic')
+          : batchResponse.frameMarkers;
+      if (markersToMerge.length > 0) {
+        mergeSeekbarMarkers(session.metadata.video_id, markersToMerge, durationHint);
+        updateSeekbarOverlay(session.metadata.video_id, contentStore.extensionEnabled);
+      }
     }
 
-    const contentIdentity = session.contentIdentity;
-    const current = contentStore.verificationByIdentity.get(contentIdentity);
-
     if (batchResponse.aggregate) {
-      const normalized = normalizeCardResult(batchResponse.aggregate);
+      const normalized = batchAggregate ?? normalizeCardResult(batchResponse.aggregate);
 
       if (isDeepfakeBatchHit(normalized, batchResponse.agent)) {
         handleDeepfakeDetected(session, normalized, current);
@@ -1152,6 +1168,10 @@ export function applyFrameBatchRuntimeResponse(
           setAudioProcessingState(session);
           sendAudioForAnalysis(session);
         } else {
+          if (completeResult.isDeepfake === false) {
+            removeDeepfakeSeekbarMarkers(session.metadata.video_id);
+            updateSeekbarOverlay(session.metadata.video_id, contentStore.extensionEnabled);
+          }
           upsertIdentityState(contentIdentity, {
             status: 'done',
             result: completeResult,
@@ -1415,6 +1435,7 @@ export function startFrameCaptureSession(
   }
 
   stopFrameCaptureSession('start-new-session');
+  removeDeepfakeSeekbarMarkers(metadata.video_id);
 
   const session: FrameCaptureSession = {
     scanId: createFrameCaptureScanId(metadata),
