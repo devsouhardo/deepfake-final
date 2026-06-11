@@ -8,6 +8,8 @@ import type {
   VideoMetadataPayload
 } from '../shared/types';
 import { USE_BACKEND_ORCHESTRATOR } from '../shared/config';
+import { SUPABASE_SESSION_STORAGE_KEY } from '../shared/storage-keys';
+import { checkFirstToVerifyResult } from '../shared/trust';
 import { isSupportedVideoPageUrl } from '../shared/platform';
 import {
   pushAnalysisPillFact,
@@ -65,6 +67,180 @@ type CheckFirstLookupResponse = {
 };
 
 type CheckStartOutcome = 'gated' | 'skipped' | CheckFirstLookupResponse | null;
+
+const CHECK_FIRST_TIMING = 'veri-check-first';
+
+export function markCheckFirstTiming(label: string): void {
+  try {
+    performance.mark(`${CHECK_FIRST_TIMING}:${label}`);
+  } catch {
+    // ignore
+  }
+}
+
+export function measureCheckFirstTiming(from: string, to: string): void {
+  try {
+    performance.measure(`${CHECK_FIRST_TIMING}:${from}->${to}`, `${CHECK_FIRST_TIMING}:${from}`, `${CHECK_FIRST_TIMING}:${to}`);
+    const entries = performance.getEntriesByName(`${CHECK_FIRST_TIMING}:${from}->${to}`);
+    const last = entries[entries.length - 1];
+    if (last) {
+      console.debug('[VERI-Real] timing', `${from}->${to}`, `${last.duration.toFixed(1)}ms`);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+export async function hasSupabaseSession(): Promise<boolean> {
+  if (!hasChromeStorageApi()) {
+    return false;
+  }
+  const data = await chrome.storage.local.get(SUPABASE_SESSION_STORAGE_KEY);
+  const session = data[SUPABASE_SESSION_STORAGE_KEY] as { access_token?: string } | undefined;
+  return typeof session?.access_token === 'string' && session.access_token.length > 0;
+}
+
+export function getCachedCheckFirstLookup(videoUuid: string): CheckFirstLookupResponse | null {
+  const entry = contentStore.checkFirstByVideoUuid.get(videoUuid);
+  if (!entry) {
+    return null;
+  }
+  if (Date.now() - entry.fetchedAt > contentStore.CHECK_FIRST_PREFETCH_TTL_MS) {
+    contentStore.checkFirstByVideoUuid.delete(videoUuid);
+    return null;
+  }
+  return {
+    ok: true,
+    found: entry.found,
+    record: entry.record,
+    verifyResult: entry.verifyResult,
+    video_uuid: entry.video_uuid
+  };
+}
+
+function storeCheckFirstLookup(videoUuid: string, lookup: CheckFirstLookupResponse): void {
+  contentStore.checkFirstByVideoUuid.set(videoUuid, {
+    found: Boolean(lookup.found),
+    record: lookup.record,
+    verifyResult: lookup.verifyResult,
+    fetchedAt: Date.now(),
+    video_uuid: videoUuid
+  });
+}
+
+export async function prefetchCheckFirst(
+  metadata: VideoMetadataPayload,
+  platform: Platform
+): Promise<void> {
+  if (!USE_BACKEND_ORCHESTRATOR || !contentStore.extensionEnabled) {
+    return;
+  }
+  if (!(await hasSupabaseSession())) {
+    return;
+  }
+
+  const videoUuid = buildVideoUuid(platform, metadata.video_id);
+  if (getCachedCheckFirstLookup(videoUuid)) {
+    return;
+  }
+  if (contentStore.checkFirstPrefetchInFlight.has(videoUuid)) {
+    return;
+  }
+
+  contentStore.checkFirstPrefetchInFlight.add(videoUuid);
+  markCheckFirstTiming('prefetch-start');
+  try {
+    const lookup = await lookupCheckFirstFromBackend(metadata, platform);
+    if (lookup?.ok !== false) {
+      storeCheckFirstLookup(videoUuid, {
+        ok: true,
+        found: Boolean(lookup?.found),
+        record: lookup?.record,
+        verifyResult: lookup?.verifyResult ?? (lookup?.record ? checkFirstToVerifyResult(lookup.record) : undefined),
+        video_uuid: videoUuid
+      });
+    }
+    markCheckFirstTiming('prefetch-done');
+    measureCheckFirstTiming('prefetch-start', 'prefetch-done');
+  } catch (err) {
+    console.debug('[VERI-Real] check_first prefetch skipped:', err);
+  } finally {
+    contentStore.checkFirstPrefetchInFlight.delete(videoUuid);
+  }
+}
+
+export async function resolveCheckFirstForClick(
+  metadata: VideoMetadataPayload,
+  platform: Platform
+): Promise<CheckFirstLookupResponse | null> {
+  const videoUuid = buildVideoUuid(platform, metadata.video_id);
+  const cached = getCachedCheckFirstLookup(videoUuid);
+  if (cached) {
+    markCheckFirstTiming('cache-hit');
+    return cached;
+  }
+
+  if (USE_BACKEND_ORCHESTRATOR) {
+    markCheckFirstTiming('lookup-start');
+    const lookup = await lookupCheckFirstFromBackend(metadata, platform);
+    markCheckFirstTiming('lookup-done');
+    measureCheckFirstTiming('lookup-start', 'lookup-done');
+    if (lookup?.ok !== false) {
+      storeCheckFirstLookup(videoUuid, {
+        ok: true,
+        found: Boolean(lookup?.found),
+        record: lookup?.record,
+        verifyResult: lookup?.verifyResult ?? (lookup?.record ? checkFirstToVerifyResult(lookup.record) : undefined),
+        video_uuid: videoUuid
+      });
+    }
+    return lookup;
+  }
+
+  return null;
+}
+
+export function requestCheckStartInBackground(
+  media: HTMLVideoElement,
+  metadata: VideoMetadataPayload,
+  platform: Platform
+): void {
+  void requestCheckStart(media, metadata, platform).catch((err) => {
+    console.debug('[VERI-Real] background check/start failed:', err);
+  });
+}
+
+export async function authorizeCheckStartWithCache(
+  media: HTMLVideoElement,
+  metadata: VideoMetadataPayload,
+  platform: Platform
+): Promise<CheckStartOutcome> {
+  if (!USE_BACKEND_ORCHESTRATOR) {
+    const lookup = await resolveCheckFirstForClick(metadata, platform);
+    return lookup;
+  }
+
+  const cachedLookup = await resolveCheckFirstForClick(metadata, platform);
+  if (cachedLookup?.found && cachedLookup.verifyResult?.skipFrameCapture) {
+    requestCheckStartInBackground(media, metadata, platform);
+    return cachedLookup;
+  }
+
+  markCheckFirstTiming('check-start');
+  const startOutcome = await requestCheckStart(media, metadata, platform);
+  markCheckFirstTiming('check-start-done');
+  measureCheckFirstTiming('check-start', 'check-start-done');
+  return startOutcome;
+}
+
+export function warmServiceWorker(): void {
+  if (!hasChromeRuntimeApi()) {
+    return;
+  }
+  void chrome.runtime.sendMessage({ type: 'PING' }).catch(() => {
+    // service worker may be cold; ignore
+  });
+}
 
 export function hasAnyCheckingVerification(): boolean {
   for (const identityState of contentStore.verificationByIdentity.values()) {
@@ -439,6 +615,10 @@ export async function lookupCheckFirstFromBackend(
       return null;
     }
 
+    if (response?.found && response.record && !response.verifyResult) {
+      response.verifyResult = checkFirstToVerifyResult(response.record);
+    }
+
     return response;
   } catch (err) {
     console.warn('[VERI-Real] check_first lookup skipped:', err);
@@ -510,11 +690,10 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
   const contentIdentity = getMediaContentIdentity(media);
   let activeCheckRequestId: number | null = null;
   if (force) {
+    markCheckFirstTiming('click');
     activeCheckRequestId = beginCheckingForMedia(media, contentIdentity);
   }
 
-  const mediaUrl = getMediaUrl(media) ?? '';
-  const frameDataUrl = await captureFrameDataUrl(media);
   const extracted = extractContentData(media);
 
   if (isFeedScrollVideo(media)) {
@@ -523,6 +702,9 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
       authorizeSending: true,
       reason: 'button-click'
     });
+    if (force) {
+      measureCheckFirstTiming('click', 'scan-authorized');
+    }
     return;
   }
 
@@ -538,13 +720,32 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
         !contentStore.activeFrameCaptureSession.sendAuthorized
       ) {
         await authorizeRegularVideoFrameSending(contentStore.activeFrameCaptureSession, media, metadata);
+        if (force) {
+          measureCheckFirstTiming('click', 'scan-authorized');
+        }
         return;
       }
 
       void sendVideoMetadataMessage(metadata);
 
       if (USE_BACKEND_ORCHESTRATOR) {
+        const cachedLookup = await resolveCheckFirstForClick(metadata, adapter.key);
+        if (cachedLookup?.found && cachedLookup.verifyResult) {
+          applyCheckFirstCachedState(media, metadata, contentIdentity, cachedLookup);
+          markCheckFirstTiming('cache-applied');
+          measureCheckFirstTiming('click', 'cache-applied');
+          if (cachedLookup.verifyResult.skipFrameCapture) {
+            markFrameCaptureCompleted(metadata);
+            pushAnalysisPillFact('Loaded prior verification from database.');
+            requestCheckStartInBackground(media, metadata, adapter.key);
+            return;
+          }
+        }
+
+        markCheckFirstTiming('check-start');
         const startOutcome = await requestCheckStart(media, metadata, adapter.key);
+        markCheckFirstTiming('check-start-done');
+        measureCheckFirstTiming('check-start', 'check-start-done');
         if (startOutcome === 'gated') {
           upsertIdentityState(contentIdentity, {
             status: 'error',
@@ -573,7 +774,7 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
           }
         }
       } else {
-        const checkFirstLookup = await lookupCheckFirstFromBackend(metadata, adapter.key);
+        const checkFirstLookup = await resolveCheckFirstForClick(metadata, adapter.key);
         if (checkFirstLookup?.found && checkFirstLookup.verifyResult) {
           applyCheckFirstCachedState(media, metadata, contentIdentity, checkFirstLookup);
           if (checkFirstLookup.verifyResult.skipFrameCapture) {
@@ -594,6 +795,10 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
           restartShortsVideoFromBeginning(media);
         }
         startFrameCaptureSession(media, metadata);
+        if (force) {
+          markCheckFirstTiming('scan-authorized');
+          measureCheckFirstTiming('click', 'scan-authorized');
+        }
       }
     }
   } else if (
@@ -607,6 +812,9 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
   if (frameBatchVerificationActive) {
     return;
   }
+
+  const mediaUrl = getMediaUrl(media) ?? '';
+  const frameDataUrl = await captureFrameDataUrl(media);
 
   if (!mediaUrl && !frameDataUrl && !extracted?.url) {
     console.warn('[VERI-Real] No source found to verify for this element.');

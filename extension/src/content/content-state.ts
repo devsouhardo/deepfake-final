@@ -1,4 +1,4 @@
-import type { VideoMetadataPayload, VerifyResult } from '../shared/types';
+import type { CheckFirstRecord, VideoMetadataPayload, VerifyResult } from '../shared/types';
 import type {
   AudioCaptureSession,
   FrameCaptureSession,
@@ -29,6 +29,7 @@ export const contentStore = {
   SHORTS_SCROLL_SCAN_DEBOUNCE_MS: 450,
   SHORTS_RESTART_THRESHOLD_SECONDS: 2,
   MAX_CONTEXT_RECOVERY_ATTEMPTS: 3,
+  CHECK_FIRST_PREFETCH_TTL_MS: 60_000,
 
   extensionEnabled: true,
   nextId: 1,
@@ -83,6 +84,18 @@ export const contentStore = {
   >(),
   /** Scan IDs where a deepfake was found; suppresses further batches and audio for that scan. */
   deepfakeDetectedScanIds: new Set<string>(),
+
+  checkFirstByVideoUuid: new Map<
+    string,
+    {
+      found: boolean;
+      record?: CheckFirstRecord;
+      verifyResult?: VerifyResult;
+      fetchedAt: number;
+      video_uuid: string;
+    }
+  >(),
+  checkFirstPrefetchInFlight: new Set<string>(),
 
   rafId: null as number | null
 };

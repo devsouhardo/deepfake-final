@@ -158,6 +158,11 @@ export function registerMessageHandlers(): void {
       return true;
     }
 
+    if (message.type === 'PING') {
+      sendResponse({ ok: true });
+      return false;
+    }
+
     if (message.type === 'CHECK_START') {
       void (async () => {
         try {

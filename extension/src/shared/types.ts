@@ -186,6 +186,10 @@ export interface AudioAnalysisRequestMessage {
   };
 }
 
+export interface PingMessage {
+  type: 'PING';
+}
+
 export type RuntimeMessage =
   | VerifyMediaMessage
   | VideoMetadataMessage
@@ -195,7 +199,8 @@ export type RuntimeMessage =
   | SupabaseSessionMessage
   | SignOutMessage
   | OpenAccountSetupMessage
-  | AudioAnalysisRequestMessage;
+  | AudioAnalysisRequestMessage
+  | PingMessage;
 
 export interface VerifyResult {
   trustLevel: TrustLevel;

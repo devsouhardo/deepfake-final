@@ -26,6 +26,8 @@ export type BackendFrameBatchResult = {
 };
 
 let refreshInFlight: Promise<string | null> | null = null;
+let cachedAccessToken: string | null = null;
+let cachedAccessTokenExpiresAtMs: number | null = null;
 
 export async function storeSupabaseSession(session: unknown): Promise<void> {
   if (!session || typeof session !== 'object') {
@@ -38,23 +40,39 @@ export async function storeSupabaseSession(session: unknown): Promise<void> {
   }
 
   await chrome.storage.local.set({ [SUPABASE_SESSION_STORAGE_KEY]: payload });
+  cachedAccessToken = payload.access_token;
+  cachedAccessTokenExpiresAtMs = payload.expires_at ? payload.expires_at * 1000 : null;
   console.log('[VERI-Real] Stored Supabase session for user:', payload.user?.id ?? 'unknown');
 }
 
 export async function getAccessToken(): Promise<string | null> {
+  if (
+    cachedAccessToken &&
+    cachedAccessTokenExpiresAtMs !== null &&
+    cachedAccessTokenExpiresAtMs > Date.now() + 30_000
+  ) {
+    return cachedAccessToken;
+  }
+
   const data = await chrome.storage.local.get(SUPABASE_SESSION_STORAGE_KEY);
   const session = data[SUPABASE_SESSION_STORAGE_KEY] as SupabaseSessionPayload | undefined;
   if (!session?.access_token) {
+    cachedAccessToken = null;
+    cachedAccessTokenExpiresAtMs = null;
     return null;
   }
 
   const expiresAtMs = session.expires_at ? session.expires_at * 1000 : null;
   const needsRefresh = expiresAtMs !== null && expiresAtMs < Date.now() + 30_000;
   if (!needsRefresh) {
+    cachedAccessToken = session.access_token;
+    cachedAccessTokenExpiresAtMs = expiresAtMs;
     return session.access_token;
   }
 
   if (!session.refresh_token || !SUPABASE_URL || !SUPABASE_ANON_KEY) {
+    cachedAccessToken = null;
+    cachedAccessTokenExpiresAtMs = null;
     return null;
   }
 
@@ -68,9 +86,13 @@ export async function getAccessToken(): Promise<string | null> {
         );
         if (!refreshed) {
           await chrome.storage.local.remove(SUPABASE_SESSION_STORAGE_KEY);
+          cachedAccessToken = null;
+          cachedAccessTokenExpiresAtMs = null;
           return null;
         }
         await chrome.storage.local.set({ [SUPABASE_SESSION_STORAGE_KEY]: refreshed });
+        cachedAccessToken = refreshed.access_token;
+        cachedAccessTokenExpiresAtMs = refreshed.expires_at ? refreshed.expires_at * 1000 : null;
         return refreshed.access_token;
       } finally {
         refreshInFlight = null;
@@ -83,6 +105,8 @@ export async function getAccessToken(): Promise<string | null> {
 
 export async function clearSupabaseSession(): Promise<void> {
   await chrome.storage.local.remove(SUPABASE_SESSION_STORAGE_KEY);
+  cachedAccessToken = null;
+  cachedAccessTokenExpiresAtMs = null;
 }
 
 export async function getAuthenticatedUserId(): Promise<string | null> {
@@ -207,7 +231,7 @@ export async function postCheckStart(payload: CheckStartPayload): Promise<CheckS
   }
 }
 
-export async function fetchCheckFirst(
+export async function fetchCheckFirstPublic(
   videoUuid: string,
   url?: string
 ): Promise<CheckFirstRecord | null> {
@@ -222,7 +246,7 @@ export async function fetchCheckFirst(
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 15000);
   try {
-    const res = await authorizedBackendFetch(endpoint, { signal: controller.signal });
+    const res = await fetch(endpoint, { signal: controller.signal });
     if (res.status === 404) {
       return null;
     }
@@ -234,6 +258,13 @@ export async function fetchCheckFirst(
   } finally {
     clearTimeout(timeoutId);
   }
+}
+
+export async function fetchCheckFirst(
+  videoUuid: string,
+  url?: string
+): Promise<CheckFirstRecord | null> {
+  return fetchCheckFirstPublic(videoUuid, url);
 }
 
 export async function postFrameBatchThroughBackend(

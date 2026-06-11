@@ -18,6 +18,7 @@ import {
   ensureShortsBufferingForVisibleVideo,
   reconcileRegularVideoScan
 } from './frame-capture';
+import { warmServiceWorker } from './verification-flow';
 
 export async function bootstrap(): Promise<void> {
   console.log('[VERI-Real] Extension initializing on:', window.location.href);
@@ -29,6 +30,7 @@ export async function bootstrap(): Promise<void> {
 
   injectStyles();
   ensureUiElements();
+  warmServiceWorker();
   await hydrateEnabledState();
   console.log('[VERI-Real] Extension enabled state:', contentStore.extensionEnabled);
   updateUiVisibility();

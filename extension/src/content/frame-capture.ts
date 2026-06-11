@@ -40,8 +40,9 @@ import {
 } from './overlay-ui';
 import {
   applyCheckFirstCachedState,
+  authorizeCheckStartWithCache,
   lookupCheckFirstFromBackend,
-  requestCheckStart,
+  prefetchCheckFirst,
   sendRuntimeMessage,
   sleep,
   syncActiveStateFromVisibleMedia,
@@ -191,7 +192,7 @@ export async function authorizeShortsFrameSending(
   media: HTMLVideoElement
 ): Promise<boolean> {
   if (USE_BACKEND_ORCHESTRATOR) {
-    const startOutcome = await requestCheckStart(media, session.metadata, session.platform);
+    const startOutcome = await authorizeCheckStartWithCache(media, session.metadata, session.platform);
     if (startOutcome === 'gated') {
       const contentIdentity = session.contentIdentity;
       upsertIdentityState(contentIdentity, {
@@ -265,7 +266,7 @@ export async function authorizeRegularVideoFrameSending(
   metadata: VideoMetadataPayload
 ): Promise<boolean> {
   if (USE_BACKEND_ORCHESTRATOR) {
-    const startOutcome = await requestCheckStart(media, metadata, session.platform);
+    const startOutcome = await authorizeCheckStartWithCache(media, metadata, session.platform);
     if (startOutcome === 'gated') {
       const contentIdentity = session.contentIdentity;
       upsertIdentityState(contentIdentity, {
@@ -655,6 +656,8 @@ export async function ensureShortsBufferingForVisibleVideo(): Promise<void> {
     return;
   }
 
+  void prefetchCheckFirst(metadata, adapter.key);
+
   if (isFrameCaptureAlreadyCompleted(metadata)) {
     return;
   }
@@ -766,6 +769,8 @@ export async function reconcileRegularVideoScan(): Promise<void> {
     console.log(`[VERI-Real][${platform}] reconcileRegularVideoScan: extractMetadata returned null`);
     return;
   }
+
+  void prefetchCheckFirst(metadata, adapter.key);
 
   if (metadata.video_id !== contentStore.regularVideoScanState.currentVideoId) {
     contentStore.regularVideoScanState.currentVideoId = metadata.video_id;
