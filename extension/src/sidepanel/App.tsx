@@ -15,6 +15,7 @@ import {
 } from '../lib/check-history';
 import type { UserCheckHistoryItem } from '../lib/backend-api';
 import { AccountTab } from './AccountTab';
+import { OdinLogo } from './OdinLogo';
 import { ThemeToggle } from './ThemeToggle';
 
 type Tab = 'history' | 'account' | 'scanning';
@@ -220,9 +221,10 @@ export function App() {
 
   useEffect(() => {
     refreshActiveTabStatus();
-    const interval = window.setInterval(refreshActiveTabStatus, 3000);
+    const intervalMs = pageStatus?.state === 'checking' ? 500 : 2000;
+    const interval = window.setInterval(refreshActiveTabStatus, intervalMs);
     return () => window.clearInterval(interval);
-  }, [refreshActiveTabStatus]);
+  }, [refreshActiveTabStatus, pageStatus?.state]);
 
   useEffect(() => {
     const handler = (
@@ -273,21 +275,7 @@ export function App() {
   return (
     <div className="sidebar">
       <header className="sidebar-header">
-        <svg className="logo-seal" viewBox="0 0 64 64" aria-hidden>
-          <path
-            className="logo-seal-star"
-            d="M32 6l8 5 9-1 3 8 8 4-1 9 5 8-6 7 1 9-8 4-3 8-9-1-8 5-8-5-9 1-3-8-8-4 1-9-5-8 6-7-1-9 8-4 3-8 9 1z"
-          />
-          <circle className="logo-seal-inner" cx="32" cy="32" r="13" />
-          <path
-            className="logo-seal-check"
-            d="M25 33l5 5 10-11"
-            strokeWidth="4"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            fill="none"
-          />
-        </svg>
+        <OdinLogo className="logo-mark" playing={pageStatus?.state === 'checking'} />
         <span className="logo-text">ODIN</span>
         <div className="header-actions">
           <ThemeToggle theme={theme} onToggle={toggleTheme} />

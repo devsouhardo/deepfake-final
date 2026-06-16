@@ -62,7 +62,7 @@ export default defineManifest({
   ],
   web_accessible_resources: [
     {
-      resources: ['icons/icon6.png'],
+      resources: ['icons/icon6.png', 'icons/odin-ghost.webm'],
       matches: [
         'https://x.com/*',
         'https://twitter.com/*',

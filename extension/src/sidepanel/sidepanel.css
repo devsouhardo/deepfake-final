@@ -49,23 +49,13 @@ input:focus-visible {
   flex-shrink: 0;
 }
 
-.logo-seal {
-  width: 26px;
-  height: 26px;
+.logo-mark {
+  width: 28px;
+  height: 28px;
   flex-shrink: 0;
-}
-
-.logo-seal-star {
-  fill: var(--color-accent);
-  opacity: 0.92;
-}
-
-.logo-seal-inner {
-  fill: var(--color-bg);
-}
-
-.logo-seal-check {
-  stroke: var(--color-accent);
+  object-fit: contain;
+  pointer-events: none;
+  background: transparent;
 }
 
 .logo-text {
