@@ -232,9 +232,9 @@ const youtubeAdapter: PlatformAdapter = {
 const TWITTER_STATUS_RE = /^\/([A-Za-z0-9_]+)\/status\/(\d+)/;
 
 function extractTwitterUrl(media: MediaElement, pointerTarget: Element | null): string | null {
-  const pointerArticle = pointerTarget?.closest?.('article') as HTMLElement | null;
   const mediaArticle = media.closest('article') as HTMLElement | null;
-  const article = pointerArticle ?? mediaArticle;
+  const pointerArticle = pointerTarget?.closest?.('article') as HTMLElement | null;
+  const article = mediaArticle ?? pointerArticle;
   if (!article) {
     if (window.location.pathname.match(TWITTER_STATUS_RE)) {
       const match = window.location.pathname.match(TWITTER_STATUS_RE);

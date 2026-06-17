@@ -43,6 +43,9 @@ export function syncCheckButtonVideoPlayback(
     video.loop = false;
     video.pause();
     video.currentTime = 0;
+    if (video.poster) {
+      video.load();
+    }
     return;
   }
 
@@ -58,6 +61,9 @@ export function syncCheckButtonVideoPlayback(
     finishListeners.delete(video);
     video.pause();
     video.currentTime = 0;
+    if (video.poster) {
+      video.load();
+    }
   };
   finishListeners.set(video, onEnded);
   video.addEventListener('ended', onEnded);

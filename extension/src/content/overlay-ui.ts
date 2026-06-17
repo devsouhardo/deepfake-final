@@ -50,7 +50,6 @@ export function updateUiVisibility(): void {
   // Check if contentStore.hoveredMedia is still valid (connected and on screen)
   if (contentStore.hoveredMedia && (!contentStore.hoveredMedia.isConnected || !isCandidate(contentStore.hoveredMedia) || !isOnScreen(contentStore.hoveredMedia))) {
     contentStore.hoveredMedia = null;
-    contentStore.lastPointerTarget = null;
   }
 
   pruneVerificationState();
@@ -59,7 +58,7 @@ export function updateUiVisibility(): void {
   syncCheckButtons();
 
   for (const [media, button] of contentStore.checkButtonsByMedia.entries()) {
-    if (!media.isConnected || !button.isConnected || !extractContentData(media)) {
+    if (!media.isConnected || !button.isConnected || !extractContentData(media, null)) {
       continue;
     }
 
@@ -165,6 +164,9 @@ export function ensureCheckButton(media: MediaElement): HTMLButtonElement {
   const videoUrl = hasChromeRuntimeApi()
     ? chrome.runtime.getURL('icons/odin-ghost.webm')
     : '';
+  const posterUrl = hasChromeRuntimeApi()
+    ? chrome.runtime.getURL('icons/icon6.png')
+    : '';
 
   const btn = document.createElement('button');
   btn.className = contentStore.CLASS_CHECK_BUTTON;
@@ -173,6 +175,9 @@ export function ensureCheckButton(media: MediaElement): HTMLButtonElement {
     const video = document.createElement('video');
     video.className = 'odin-check-icon';
     video.src = videoUrl;
+    if (posterUrl) {
+      video.poster = posterUrl;
+    }
     video.muted = true;
     video.playsInline = true;
     video.preload = 'auto';
@@ -288,7 +293,7 @@ export function collectVerifiableMedia(): MediaElement[] {
 
     if (!isCandidate(node)) continue;
     if (!isSelectedPlayingVideo(node)) continue;
-    const contentData = extractContentData(node);
+    const contentData = extractContentData(node, null);
     if (!contentData) {
       const adapter = getActiveAdapter();
       if (adapter && (adapter.key === 'twitter' || adapter.key === 'tiktok')) {
@@ -323,7 +328,7 @@ export function syncCheckButtons(): void {
     if (
       !media.isConnected ||
       !button.isConnected ||
-      !extractContentData(media) ||
+      !extractContentData(media, null) ||
       !verifiableSet.has(media)
     ) {
       button.remove();
@@ -584,6 +589,9 @@ export function scheduleReposition(): void {
 
     repositionVisibleCheckButtons();
 
+    pruneVerificationState();
+    syncActiveStateFromVisibleMedia();
+
     syncAnalysisStatusPill({
       enabled: contentStore.extensionEnabled,
       checking: contentStore.isCheckingActive,
@@ -591,10 +599,19 @@ export function scheduleReposition(): void {
     });
 
     if (contentStore.activeMedia && contentStore.activeResult && contentStore.statusDotEl && contentStore.extensionEnabled && isMediaVisible(contentStore.activeMedia)) {
-      positionStatusDot(contentStore.activeMedia, contentStore.statusDotEl);
+      renderBadge(contentStore.activeMedia, contentStore.activeResult, true, contentStore.activeMediaContentIdentity ?? undefined);
       if (contentStore.statusTooltipEl?.style.display === 'block') {
         positionStatusTooltip(contentStore.activeMedia, contentStore.statusTooltipEl);
       }
+    } else if (contentStore.statusDotEl) {
+      contentStore.statusDotEl.style.display = 'none';
+      if (contentStore.statusTooltipEl) {
+        contentStore.statusTooltipEl.style.display = 'none';
+      }
+    }
+
+    if (contentStore.extensionEnabled) {
+      updateUiVisibility();
     }
 
     const pageVideoId =

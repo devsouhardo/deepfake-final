@@ -146,6 +146,7 @@ export async function bootstrap(): Promise<void> {
         });
       }
       contentStore.lastScrollY = currentScrollY;
+      updateUiVisibility();
       scheduleReposition();
     },
     true

@@ -96,13 +96,14 @@ export function normalizeUrl(raw: string): string {
 }
 
 export function extractContentData(
-  media: MediaElement
+  media: MediaElement,
+  pointerTarget: Element | null = contentStore.lastPointerTarget
 ): { url: string; platform: Platform } | null {
   const adapter = getActiveAdapter();
   if (!adapter) {
     return null;
   }
-  const url = adapter.extractContentUrl(media, contentStore.lastPointerTarget);
+  const url = adapter.extractContentUrl(media, pointerTarget);
   if (!url) {
     return null;
   }
