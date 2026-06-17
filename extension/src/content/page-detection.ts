@@ -7,7 +7,8 @@ export function hasChromeStorageApi(): boolean {
   return (
     typeof chrome !== 'undefined' &&
     typeof chrome.storage !== 'undefined' &&
-    typeof chrome.storage.sync !== 'undefined' &&
+    typeof chrome.storage.sync?.get === 'function' &&
+    typeof chrome.storage.local?.get === 'function' &&
     typeof chrome.storage.onChanged !== 'undefined'
   );
 }
@@ -83,6 +84,40 @@ export function isFeedScrollVideo(media: MediaElement): media is HTMLVideoElemen
 
 export function currentPageVideoId(): string | null {
   return getActiveAdapter()?.videoIdFromUrl(window.location.href) ?? null;
+}
+
+export function isPrimaryFeedVideo(media: MediaElement): boolean {
+  const adapter = getActiveAdapter();
+  if (!adapter?.isFeedScrollPage()) {
+    return true;
+  }
+  if (!(media instanceof HTMLVideoElement)) {
+    return false;
+  }
+  return adapter.findVisibleFeedVideo() === media;
+}
+
+/** Seekbar markers follow the visible feed video, not stale capture session state. */
+export function resolveSeekbarVideoId(): string | null {
+  const adapter = getActiveAdapter();
+  if (!adapter) {
+    return null;
+  }
+
+  const pageId = currentPageVideoId();
+  if (pageId) {
+    return pageId;
+  }
+
+  if (adapter.isFeedScrollPage()) {
+    const visible = adapter.findVisibleFeedVideo();
+    if (!visible) {
+      return null;
+    }
+    return adapter.extractMetadata(visible)?.video_id ?? null;
+  }
+
+  return null;
 }
 
 export function normalizeUrl(raw: string): string {

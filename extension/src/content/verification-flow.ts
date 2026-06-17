@@ -95,18 +95,26 @@ export async function hasSupabaseSession(): Promise<boolean> {
   if (!hasChromeStorageApi()) {
     return false;
   }
-  const data = await chrome.storage.local.get(SUPABASE_SESSION_STORAGE_KEY);
-  const session = data[SUPABASE_SESSION_STORAGE_KEY] as { access_token?: string } | undefined;
-  return typeof session?.access_token === 'string' && session.access_token.length > 0;
+  try {
+    const data = await chrome.storage.local.get(SUPABASE_SESSION_STORAGE_KEY);
+    const session = data[SUPABASE_SESSION_STORAGE_KEY] as { access_token?: string } | undefined;
+    return typeof session?.access_token === 'string' && session.access_token.length > 0;
+  } catch {
+    return false;
+  }
 }
 
 export function getCachedCheckFirstLookup(videoUuid: string): CheckFirstLookupResponse | null {
-  const entry = contentStore.checkFirstByVideoUuid.get(videoUuid);
+  const cache = contentStore.checkFirstByVideoUuid;
+  if (!cache) {
+    return null;
+  }
+  const entry = cache.get(videoUuid);
   if (!entry) {
     return null;
   }
   if (Date.now() - entry.fetchedAt > contentStore.CHECK_FIRST_PREFETCH_TTL_MS) {
-    contentStore.checkFirstByVideoUuid.delete(videoUuid);
+    cache.delete(videoUuid);
     return null;
   }
   return {
@@ -119,7 +127,11 @@ export function getCachedCheckFirstLookup(videoUuid: string): CheckFirstLookupRe
 }
 
 function storeCheckFirstLookup(videoUuid: string, lookup: CheckFirstLookupResponse): void {
-  contentStore.checkFirstByVideoUuid.set(videoUuid, {
+  const cache = contentStore.checkFirstByVideoUuid;
+  if (!cache) {
+    return;
+  }
+  cache.set(videoUuid, {
     found: Boolean(lookup.found),
     record: lookup.record,
     verifyResult: lookup.verifyResult,
@@ -132,40 +144,46 @@ export async function prefetchCheckFirst(
   metadata: VideoMetadataPayload,
   platform: Platform
 ): Promise<void> {
-  if (!USE_BACKEND_ORCHESTRATOR || !contentStore.extensionEnabled) {
-    return;
-  }
-  if (!(await hasSupabaseSession())) {
-    return;
-  }
-
-  const videoUuid = buildVideoUuid(platform, metadata.video_id);
-  if (getCachedCheckFirstLookup(videoUuid)) {
-    return;
-  }
-  if (contentStore.checkFirstPrefetchInFlight.has(videoUuid)) {
-    return;
-  }
-
-  contentStore.checkFirstPrefetchInFlight.add(videoUuid);
-  markCheckFirstTiming('prefetch-start');
   try {
-    const lookup = await lookupCheckFirstFromBackend(metadata, platform);
-    if (lookup?.ok !== false) {
-      storeCheckFirstLookup(videoUuid, {
-        ok: true,
-        found: Boolean(lookup?.found),
-        record: lookup?.record,
-        verifyResult: lookup?.verifyResult ?? (lookup?.record ? checkFirstToVerifyResult(lookup.record) : undefined),
-        video_uuid: videoUuid
-      });
+    if (!USE_BACKEND_ORCHESTRATOR || !contentStore.extensionEnabled) {
+      return;
     }
-    markCheckFirstTiming('prefetch-done');
-    measureCheckFirstTiming('prefetch-start', 'prefetch-done');
+    if (!(await hasSupabaseSession())) {
+      return;
+    }
+
+    const videoUuid = buildVideoUuid(platform, metadata.video_id);
+    if (getCachedCheckFirstLookup(videoUuid)) {
+      return;
+    }
+
+    const inFlight = contentStore.checkFirstPrefetchInFlight;
+    if (!inFlight || inFlight.has(videoUuid)) {
+      return;
+    }
+
+    inFlight.add(videoUuid);
+    markCheckFirstTiming('prefetch-start');
+    try {
+      const lookup = await lookupCheckFirstFromBackend(metadata, platform);
+      if (lookup?.ok !== false) {
+        storeCheckFirstLookup(videoUuid, {
+          ok: true,
+          found: Boolean(lookup?.found),
+          record: lookup?.record,
+          verifyResult: lookup?.verifyResult ?? (lookup?.record ? checkFirstToVerifyResult(lookup.record) : undefined),
+          video_uuid: videoUuid
+        });
+      }
+      markCheckFirstTiming('prefetch-done');
+      measureCheckFirstTiming('prefetch-start', 'prefetch-done');
+    } catch (err) {
+      console.debug('[ODIN] check_first prefetch skipped:', err);
+    } finally {
+      inFlight.delete(videoUuid);
+    }
   } catch (err) {
-    console.debug('[ODIN] check_first prefetch skipped:', err);
-  } finally {
-    contentStore.checkFirstPrefetchInFlight.delete(videoUuid);
+    console.debug('[ODIN] check_first prefetch failed:', err);
   }
 }
 

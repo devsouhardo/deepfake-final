@@ -656,7 +656,7 @@ export async function ensureShortsBufferingForVisibleVideo(): Promise<void> {
     return;
   }
 
-  void prefetchCheckFirst(metadata, adapter.key);
+  void prefetchCheckFirst(metadata, adapter.key).catch(() => {});
 
   if (isFrameCaptureAlreadyCompleted(metadata)) {
     return;
@@ -770,7 +770,7 @@ export async function reconcileRegularVideoScan(): Promise<void> {
     return;
   }
 
-  void prefetchCheckFirst(metadata, adapter.key);
+  void prefetchCheckFirst(metadata, adapter.key).catch(() => {});
 
   if (metadata.video_id !== contentStore.regularVideoScanState.currentVideoId) {
     contentStore.regularVideoScanState.currentVideoId = metadata.video_id;

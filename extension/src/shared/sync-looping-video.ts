@@ -23,47 +23,50 @@ export function syncLoopingVideo(video: HTMLVideoElement, playing: boolean): voi
 }
 
 export function syncCheckButtonVideoPlayback(
-  video: HTMLVideoElement,
+  button: HTMLButtonElement,
   phase: CheckButtonVideoPhase
 ): void {
+  const video = button.querySelector('video');
+  if (!(video instanceof HTMLVideoElement)) {
+    return;
+  }
+
   const existing = finishListeners.get(video);
   if (existing) {
     video.removeEventListener('ended', existing);
     finishListeners.delete(video);
   }
 
-  if (prefersReducedMotion()) {
+  const showPoster = () => {
+    button.classList.remove('is-video-active');
     video.loop = false;
     video.pause();
     video.currentTime = 0;
+  };
+
+  if (prefersReducedMotion()) {
+    showPoster();
     return;
   }
 
   if (phase === 'idle') {
-    video.loop = false;
-    video.pause();
-    video.currentTime = 0;
-    if (video.poster) {
-      video.load();
-    }
+    showPoster();
     return;
   }
 
   if (phase === 'analyzing') {
+    button.classList.add('is-video-active');
     video.loop = true;
     void video.play().catch(() => undefined);
     return;
   }
 
+  button.classList.add('is-video-active');
   video.loop = false;
   const onEnded = () => {
     video.removeEventListener('ended', onEnded);
     finishListeners.delete(video);
-    video.pause();
-    video.currentTime = 0;
-    if (video.poster) {
-      video.load();
-    }
+    showPoster();
   };
   finishListeners.set(video, onEnded);
   video.addEventListener('ended', onEnded);

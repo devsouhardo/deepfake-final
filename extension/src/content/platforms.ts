@@ -322,14 +322,22 @@ const TIKTOK_VIDEO_RE = /^\/@([A-Za-z0-9._-]+)\/video\/(\d+)/;
 const TIKTOK_FEED_PATHS = ['/', '/foryou', '/for-you', '/following', '/explore', '/live'];
 
 // Stable per-element synthetic IDs for feed videos when no real ID can be found in DOM/src.
-const tikTokFeedSyntheticIds = new WeakMap<HTMLVideoElement, string>();
+type TikTokSyntheticEntry = { id: string; srcKey: string };
+const tikTokFeedSyntheticIds = new WeakMap<HTMLVideoElement, TikTokSyntheticEntry>();
+
+function tikTokVideoSrcKey(v: HTMLVideoElement): string {
+  return v.currentSrc || v.src || '';
+}
 
 function getOrCreateTikTokFeedId(v: HTMLVideoElement): string {
+  const srcKey = tikTokVideoSrcKey(v);
   const existing = tikTokFeedSyntheticIds.get(v);
-  if (existing) return existing;
+  if (existing && existing.srcKey === srcKey) {
+    return existing.id;
+  }
   // 19-digit numeric ID so TIKTOK_VIDEO_RE (\d+) matches it.
   const id = `${Date.now()}${String(Math.floor(Math.random() * 1_000_000)).padStart(6, '0')}`;
-  tikTokFeedSyntheticIds.set(v, id);
+  tikTokFeedSyntheticIds.set(v, { id, srcKey });
   return id;
 }
 

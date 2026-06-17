@@ -5,6 +5,8 @@ import {
   updateUiVisibility,
   handlePointerMove,
   scheduleReposition,
+  refreshCheckButtonVisibilityOnScroll,
+  repositionVisibleCheckButtons,
   clearAllBadges,
   injectStyles,
   ensureUiElements
@@ -118,6 +120,7 @@ export async function bootstrap(): Promise<void> {
 
   const observer = new MutationObserver(() => {
     updateUiVisibility();
+    repositionVisibleCheckButtons();
     scheduleReposition();
   });
 
@@ -146,7 +149,7 @@ export async function bootstrap(): Promise<void> {
         });
       }
       contentStore.lastScrollY = currentScrollY;
-      updateUiVisibility();
+      refreshCheckButtonVisibilityOnScroll();
       scheduleReposition();
     },
     true
@@ -155,6 +158,7 @@ export async function bootstrap(): Promise<void> {
     contentStore.hoveredMedia = null;
     contentStore.lastPointerTarget = null;
     updateUiVisibility();
+    repositionVisibleCheckButtons();
     scheduleReposition();
   });
   window.addEventListener('mousemove', handlePointerMove, { passive: true });
@@ -176,8 +180,8 @@ export async function bootstrap(): Promise<void> {
   setInterval(() => {
     if (contentStore.extensionEnabled) {
       reconcileShortsScanSession();
-      void ensureShortsBufferingForVisibleVideo();
-      void reconcileRegularVideoScan();
+      void ensureShortsBufferingForVisibleVideo().catch(() => {});
+      void reconcileRegularVideoScan().catch(() => {});
       updateUiVisibility();
       scheduleReposition();
     }

@@ -1,5 +1,6 @@
 import type { FrameMarker, FrameMarkerKind } from '../shared/types';
 import { getActiveAdapter } from './platforms';
+import { resolveSeekbarVideoId } from './page-detection';
 
 function seekbarSupported(): boolean {
   const key = getActiveAdapter()?.key;
@@ -486,7 +487,11 @@ export function mergeSeekbarMarkers(
 }
 
 function rerenderSeekbarOverlayFromCache(): void {
-  updateSeekbarOverlay(lastOverlayVideoId, lastOverlayExtensionEnabled);
+  const adapter = getActiveAdapter();
+  const videoId =
+    resolveSeekbarVideoId() ??
+    (adapter?.isFeedScrollPage() ? null : lastOverlayVideoId);
+  updateSeekbarOverlay(videoId, lastOverlayExtensionEnabled);
 }
 
 export function addProcessingBatch(
@@ -580,6 +585,9 @@ export function updateSeekbarOverlay(
   // persist through session end and video loops on platforms where the ID isn't in the URL.
   if (currentVideoId !== null) {
     lastOverlayVideoId = currentVideoId;
+  } else if (getActiveAdapter()?.isFeedScrollPage()) {
+    document.getElementById(OVERLAY_ID)?.remove();
+    return;
   }
   lastOverlayExtensionEnabled = extensionEnabled;
 
@@ -681,6 +689,9 @@ export function updateSeekbarOverlay(
 
   if (processingByScan) {
     for (const byBatch of processingByScan.values()) {
+      if (!byBatch) {
+        continue;
+      }
       for (const span of byBatch.values()) {
         appendSegmentLi(
           {
