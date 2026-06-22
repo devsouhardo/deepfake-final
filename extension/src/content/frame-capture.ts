@@ -21,6 +21,12 @@ import {
 } from './seekbar-markers';
 import {
   formatAgentBatchPillFact,
+  odinPillBatchFailed,
+  odinPillBatchFallback,
+  odinPillDeepfakeStop,
+  odinPillRemembered,
+  odinPillSamplingFrame,
+  odinPillSendingBatch,
   pushAnalysisPillFact,
   resetAnalysisPillSession
 } from './analysis-status-pill';
@@ -216,7 +222,7 @@ export async function authorizeShortsFrameSending(
       applyCheckFirstCachedState(media, session.metadata, session.contentIdentity, startOutcome);
       if (startOutcome.verifyResult.skipFrameCapture) {
         markFrameCaptureCompleted(session.metadata);
-        pushAnalysisPillFact('Loaded prior verification from database.');
+        pushAnalysisPillFact(odinPillRemembered());
         stopFrameCaptureSession('check-first-cache');
         return false;
       }
@@ -289,7 +295,7 @@ export async function authorizeRegularVideoFrameSending(
       applyCheckFirstCachedState(media, metadata, session.contentIdentity, startOutcome);
       if (startOutcome.verifyResult.skipFrameCapture) {
         markFrameCaptureCompleted(metadata);
-        pushAnalysisPillFact('Loaded prior verification from database.');
+        pushAnalysisPillFact(odinPillRemembered());
         stopFrameCaptureSession('check-first-cache');
         return false;
       }
@@ -300,7 +306,7 @@ export async function authorizeRegularVideoFrameSending(
       applyCheckFirstCachedState(media, metadata, session.contentIdentity, checkFirstLookup);
       if (checkFirstLookup.verifyResult.skipFrameCapture) {
         markFrameCaptureCompleted(metadata);
-        pushAnalysisPillFact('Loaded prior verification from database.');
+        pushAnalysisPillFact(odinPillRemembered());
         stopFrameCaptureSession('check-first-cache');
         return false;
       }
@@ -901,7 +907,7 @@ export async function flushCapturedFrames(session: FrameCaptureSession, options?
     session.batchIndex += 1;
     updateSeekbarOverlay(session.metadata.video_id, contentStore.extensionEnabled);
     addProcessingBatch(session.metadata.video_id, session.scanId, sentBatchIndex, startSec, endSec, durationHint);
-    pushAnalysisPillFact(`Sending batch ${sentBatchIndex} (${frames.length} frames)…`);
+    pushAnalysisPillFact(odinPillSendingBatch(sentBatchIndex, frames.length));
     queueMicrotask(() => sendFrameBatch(session, message));
   }
 
@@ -946,7 +952,7 @@ export async function flushCapturedFrames(session: FrameCaptureSession, options?
   session.batchIndex += 1;
   updateSeekbarOverlay(session.metadata.video_id, contentStore.extensionEnabled);
   addProcessingBatch(session.metadata.video_id, session.scanId, sentBatchIndex, startSec, endSec, durationHint);
-  pushAnalysisPillFact(`Sending batch ${sentBatchIndex} (${frames.length} frames)…`);
+  pushAnalysisPillFact(odinPillSendingBatch(sentBatchIndex, frames.length));
   queueMicrotask(() => sendFrameBatch(session, message));
 }
 
@@ -1041,7 +1047,7 @@ function handleDeepfakeDetected(
     lastMediaRef: session.media
   });
 
-  pushAnalysisPillFact('Deepfake detected. Analysis stopped.');
+  pushAnalysisPillFact(odinPillDeepfakeStop());
   if (shouldSyncUiForBatchResponse(session)) {
     syncVerificationUi(contentIdentity);
   }
@@ -1055,21 +1061,16 @@ function handleDeepfakeDetected(
 
 export function buildBatchReplyPillFact(
   agent: VideoFramesBatchRuntimeResponse['agent'],
-  normalized: VerifyResult
+  _normalized: VerifyResult
 ): string {
-  const parts: string[] = [];
   if (
     agent &&
     typeof agent.batch_index === 'number' &&
     typeof agent.batch_verdict === 'string'
   ) {
-    parts.push(formatAgentBatchPillFact(agent));
+    return formatAgentBatchPillFact(agent);
   }
-  const reason = normalized.reason?.trim();
-  if (reason) {
-    parts.push(reason);
-  }
-  return parts.length > 0 ? parts.join(' · ') : 'Batch update received.';
+  return odinPillBatchFallback();
 }
 
 
@@ -1204,7 +1205,7 @@ export function applyFrameBatchRuntimeResponse(
     }
 
     if (batchResponse.ok === false) {
-      pushAnalysisPillFact(batchResponse.error ?? 'Agent frame analysis failed.');
+      pushAnalysisPillFact(odinPillBatchFailed(batchResponse.error));
       upsertIdentityState(contentIdentity, {
         status: 'error',
         result: {
@@ -1401,7 +1402,7 @@ export async function captureFrameTick(session: FrameCaptureSession, tickStart =
     await flushCapturedFrames(session);
 
     if (session.sendAuthorized && session.sequence > 0 && session.sequence % 10 === 0) {
-      pushAnalysisPillFact(`Sampling video… frame ${session.sequence}`);
+      pushAnalysisPillFact(odinPillSamplingFrame(session.sequence));
     }
 
     console.log('[ODIN] Captured frame:', {

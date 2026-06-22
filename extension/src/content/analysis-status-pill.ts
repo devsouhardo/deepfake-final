@@ -1,39 +1,32 @@
+import { contentStore } from './content-state';
+import { getActiveAdapter } from './platforms';
+
 type MediaElement = HTMLImageElement | HTMLVideoElement;
 
 const STYLE_ID = 'odin-analysis-pill-style';
 const PILL_ID = 'odin-analysis-pill-root';
 
-const FILLER_PHRASES: readonly string[] = [
-  'Analyzing…',
-  'Thinking…',
-  'Inspecting frames…',
-  'Cross-checking signals…',
-  'Tinkering with the model…',
-  'Crunching visual cues…',
-  'Reading pixel patterns…',
-  'Running consistency checks…',
-  'Building a verdict…',
-  'Scanning for anomalies…',
-  'Parsing motion cues…',
-  'Almost there…',
-  'Validating textures…',
-  'Comparing temporal hints…',
-  'Stabilizing confidence…'
-];
-
-const PRIMARY_INTERVAL_MS = 2800;
 const FACT_MAX_CHARS = 120;
 const FADE_MS = 200;
 
 let pillRoot: HTMLDivElement | null = null;
 let primaryEl: HTMLSpanElement | null = null;
 let secondaryEl: HTMLDivElement | null = null;
-let fillerTimer: ReturnType<typeof setInterval> | null = null;
-let shuffledFillers: string[] = [];
-let fillerIndex = 0;
 let primaryFadeToken = 0;
+let cachedPillWidth = 0;
+let lastSecondaryText = '';
+let lastSecondaryPoolKey = '';
+let cachedSecondaryBucket = '';
+let cachedSecondaryLine = '';
 
-function shuffle<T>(items: readonly T[]): T[] {
+const shyConfidenceLines = (pct: string): readonly string[] => [
+  `I think ${pct}%?`,
+  `um… maybe ${pct}%`,
+  `like ${pct}% sure I guess`,
+  `…${pct}%? if that helps`
+] as const;
+
+function shuffleLines<T>(items: readonly T[]): T[] {
   const copy = [...items];
   for (let i = copy.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
@@ -41,6 +34,308 @@ function shuffle<T>(items: readonly T[]): T[] {
   }
   return copy;
 }
+
+const variationBags = new Map<string, string[]>();
+const variationCursor = new Map<string, number>();
+const variationLast = new Map<string, string>();
+
+function resetVariationState(): void {
+  variationBags.clear();
+  variationCursor.clear();
+  variationLast.clear();
+  lastSecondaryPoolKey = '';
+  cachedSecondaryBucket = '';
+  cachedSecondaryLine = '';
+}
+
+function pickLine(poolKey: string, pool: readonly string[]): string {
+  if (pool.length === 0) {
+    return '';
+  }
+  if (pool.length === 1) {
+    return pool[0];
+  }
+
+  let bag = variationBags.get(poolKey);
+  let cursor = variationCursor.get(poolKey) ?? 0;
+  if (!bag || cursor >= bag.length) {
+    bag = shuffleLines(pool);
+    variationBags.set(poolKey, bag);
+    cursor = 0;
+    variationCursor.set(poolKey, 0);
+  }
+
+  const last = variationLast.get(poolKey);
+  let picked = bag[cursor];
+  let guard = 0;
+  while (picked === last && guard < bag.length) {
+    cursor = (cursor + 1) % bag.length;
+    picked = bag[cursor];
+    guard++;
+  }
+
+  variationCursor.set(poolKey, (cursor + 1) % bag.length);
+  variationLast.set(poolKey, picked);
+  return picked;
+}
+
+function pickSecondary(poolKey: string, pool: readonly string[]): string {
+  if (poolKey === lastSecondaryPoolKey && lastSecondaryText) {
+    return lastSecondaryText;
+  }
+  lastSecondaryPoolKey = poolKey;
+  const line = pickLine(poolKey, pool);
+  lastSecondaryText = line;
+  return line;
+}
+
+const ON_THE_CASE = [
+  "um… ok I can look if you want",
+  "oh gosh here we go…",
+  "eep — ok I'll try",
+  "I-I'll watch it… quietly",
+  "ok ok don't make it scary please"
+] as const;
+
+const QUEUED = [
+  "wait wait — getting ready…",
+  "hold on I'm not ready yet",
+  "ok ok one second… deep breath",
+  "um… lining up to peek",
+  "give me a sec I'm nervous"
+] as const;
+
+const REMEMBERED = [
+  "oh! I already saw this one… phew",
+  "wait I checked this before — same result I promise",
+  "um I remember this… saved me a scare",
+  "oh thank goodness I don't have to watch again",
+  "I already hid behind the couch for this one"
+] as const;
+
+const BUFFERING = [
+  "hang on… loading it slowly",
+  "um… getting the pictures ready",
+  "one sec… I'm psyching myself up",
+  "ok ok almost ready to look",
+  "wait I need a moment first"
+] as const;
+
+const SAMPLING = [
+  "watching… please be normal",
+  "ok I'm looking… don't jump-scare me",
+  "still watching… so far so ok?",
+  "um… eyes on the whole thing",
+  "I'm here… quietly… watching"
+] as const;
+
+const SAMPLING_MID = [
+  "still going… nothing jumped out yet",
+  "ok still watching… I'm ok",
+  "um we're pretty far in now",
+  "still here… please stay normal",
+  "deep breath… still looking"
+] as const;
+
+const SAMPLING_TICK = [
+  "yep still watching…",
+  "mmhm still here…",
+  "ok still looking…",
+  "um… still going…",
+  "…still watching quietly"
+] as const;
+
+const WATCHING_PLATFORM = (platform: string): readonly string[] => [
+  `um… a ${platform} video. I'll be quiet`,
+  `oh it's ${platform}… ok I'll peek`,
+  `eep — ${platform}. hope it's not scary`,
+  `ok ${platform}… please be nice`,
+  `a ${platform} video… I'll watch from here`
+] as const;
+
+const SENDING_BATCH_FIRST = [
+  "ok first piece… wish me luck",
+  "um sending the first bit… I'm scared",
+  "here goes piece one… eep",
+  "ok… first look. please be fine",
+  "I-I'll start with a small peek"
+] as const;
+
+const SENDING_BATCH_LATER = (batch: number): readonly string[] => [
+  `ok piece ${batch}… please don't be weird`,
+  `um sending piece ${batch}… nervous`,
+  `eep — piece ${batch} is next`,
+  `piece ${batch}… deep breath ok`,
+  `ok ok piece ${batch}… don't scare me`
+] as const;
+
+const DEEPFAKE_STOP = [
+  "AH— that's fake I'm hiding",
+  "nope nope nope that's fake",
+  "I knew it— fake!! I'm scared",
+  "eep that's not real I'm out",
+  "oh no oh no it's fake…"
+] as const;
+
+const BATCH_FAILED = [
+  "um that part broke… one sec",
+  "eep my brain froze, trying again",
+  "sorry that bit scared my brain off",
+  "ok that part glitched… hang on",
+  "wait wait I lost that piece…"
+] as const;
+
+const BATCH_FALLBACK = [
+  "ok I think I got that part",
+  "um… read on that bit I guess",
+  "ok… something about that piece",
+  "I… I have a feeling about that part",
+  "that piece said… something"
+] as const;
+
+const AUDIO_CAPTURING = [
+  "shh… listening…",
+  "um… ears out…",
+  "ok I'll listen quietly",
+  "…hearing things now…",
+  "eep — sound check…"
+] as const;
+
+const AUDIO_SENDING = [
+  "ok now I have to hear it too…",
+  "um… judging the audio now…",
+  "sound's next… please be normal",
+  "ok ears… don't hear anything scary",
+  "I-I'll listen to the audio too"
+] as const;
+
+const AUDIO_SKIPPED = [
+  "no audio? oh… ok phew",
+  "um nothing to hear — that's fine",
+  "no sound? less to scare me I guess",
+  "ok skipped audio… relief",
+  "silent? I'll take it"
+] as const;
+
+const AUDIO_FAILED = [
+  "my ears got scared and quit",
+  "um the audio part broke…",
+  "eep couldn't hear that properly",
+  "sorry ears gave up on that",
+  "ok audio failed… I'm ok though"
+] as const;
+
+const AUDIO_CLEAN = [
+  "audio sounded ok… I think?",
+  "oh… sound seems fine. phew",
+  "um nothing scary in the audio",
+  "ears say it's normal… relief",
+  "ok audio didn't spook me"
+] as const;
+
+const AUDIO_DEEPFAKE = [
+  "WAIT the voice is scary— fake??",
+  "eep the audio is fake that's worse",
+  "oh no the voice isn't real…",
+  "AH— fake voice I'm hiding",
+  "the sound scared me it's fake"
+] as const;
+
+const GATE_SIGN_IN = [
+  "um… sign in first? side panel",
+  "eep I need you logged in — side panel",
+  "oh… sign in please? I'm shy alone",
+  "wait sign in first — side panel",
+  "I can't check alone… sign in?"
+] as const;
+
+const GATE_CARD = [
+  "um need a card on file… side panel",
+  "oh… card required sorry — side panel",
+  "eep setup first — side panel",
+  "wait I need billing set up — side panel",
+  "sorry card on file first — side panel"
+] as const;
+
+const GATE_SETUP = [
+  "um finish setup first — side panel",
+  "oh… side panel setup please",
+  "eep I need help setting up — side panel",
+  "wait not ready yet — side panel",
+  "ok setup first in the side panel"
+] as const;
+
+const BATCH_AUTHENTIC = (n: number, suffix: string): readonly string[] => [
+  `oh… piece ${n} seemed ok${suffix}`,
+  `piece ${n} looked fine I think${suffix}`,
+  `um piece ${n} didn't scare me${suffix}`,
+  `phew piece ${n} was normal${suffix}`,
+  `ok ok piece ${n} seems real${suffix}`
+] as const;
+
+const BATCH_DEEPFAKE = (n: number, suffix: string): readonly string[] => [
+  `AH— piece ${n} scared me${suffix}`,
+  `eep piece ${n} feels wrong${suffix}`,
+  `I don't like piece ${n}…${suffix}`,
+  `oh no piece ${n} is sus${suffix}`,
+  `piece ${n} made me hide${suffix}`
+] as const;
+
+const BATCH_WEIRD = (n: number, suffix: string): readonly string[] => [
+  `um piece ${n} was weird${suffix}`,
+  `piece ${n}… I don't know?${suffix}`,
+  `ok piece ${n} confused me${suffix}`,
+  `eep piece ${n} felt odd${suffix}`,
+  `piece ${n}… huh${suffix}`
+] as const;
+
+const SECONDARY_DEEP = [
+  "ok I've seen a lot… still scared though",
+  "we're so far in… please end ok",
+  "um… that's a long video…",
+  "still watching… my hands are shaking",
+  "so much video… still no jumpscares?"
+] as const;
+
+const SECONDARY_MID = [
+  "still watching… so far ok I guess",
+  "um… getting through it",
+  "ok still here… quietly",
+  "not scared yet… I think",
+  "still peeking… please be nice"
+] as const;
+
+const SECONDARY_CHUNK = (batch: number): readonly string[] => [
+  `on piece ${batch}… hang on`,
+  `piece ${batch}… deep breath`,
+  `um chunk ${batch}… I'm ok`,
+  `ok piece ${batch}… don't spook me`,
+  `still going… piece ${batch}`
+] as const;
+
+const SECONDARY_WARMUP = [
+  "just starting… eep",
+  "ok… warming up to look",
+  "um… first little peek",
+  "here goes… be brave Odin",
+  "ok ok… beginning now"
+] as const;
+
+const SECONDARY_AUDIO = [
+  "shh… listening hard",
+  "ears out… mouth shut",
+  "um… sound check time",
+  "ok… hearing things now",
+  "…listening nervously"
+] as const;
+
+const SECONDARY_PLATFORM = (platform: string): readonly string[] => [
+  `hiding on ${platform}`,
+  `um… lurking on ${platform}`,
+  `quietly on ${platform}`,
+  `peeking at ${platform}`,
+  `on ${platform}… don't notice me`
+] as const;
 
 function prefersReducedMotion(): boolean {
   try {
@@ -134,6 +429,10 @@ export function injectAnalysisPillStyles(): void {
       transition: opacity ${FADE_MS}ms ease, transform ${FADE_MS}ms ease;
     }
 
+    .odin-analysis-pill__secondary:empty {
+      display: none;
+    }
+
     .odin-analysis-pill__secondary.odin-analysis-pill__secondary--dim {
       opacity: 0.45;
       transform: translateY(2px);
@@ -172,20 +471,13 @@ export function ensureAnalysisPillInRoot(overlayRoot: HTMLElement): void {
     existing = document.createElement('div');
     existing.id = PILL_ID;
     existing.innerHTML = `
-      <span class="odin-analysis-pill__primary" aria-hidden="true"></span>
-      <div class="odin-analysis-pill__secondary" role="status" aria-live="polite"></div>
+      <span class="odin-analysis-pill__primary" role="status" aria-live="polite"></span>
+      <div class="odin-analysis-pill__secondary" aria-hidden="true"></div>
     `;
     overlayRoot.appendChild(existing);
   }
 
   wirePillElements(existing);
-}
-
-function stopFillerTimer(): void {
-  if (fillerTimer !== null) {
-    window.clearInterval(fillerTimer);
-    fillerTimer = null;
-  }
 }
 
 function truncateFact(text: string): string {
@@ -196,14 +488,28 @@ function truncateFact(text: string): string {
   return `${t.slice(0, FACT_MAX_CHARS - 1)}…`;
 }
 
+function remeasurePillWidth(): void {
+  if (!pillRoot) {
+    return;
+  }
+  cachedPillWidth = pillRoot.offsetWidth;
+}
+
 function setPrimaryText(text: string): void {
   if (!primaryEl) {
     return;
   }
 
+  if (primaryEl.textContent === text) {
+    return;
+  }
+
+  const isInitial = !primaryEl.textContent?.trim();
   const reduced = prefersReducedMotion();
-  if (reduced) {
+  if (reduced || isInitial) {
     primaryEl.textContent = text;
+    primaryEl.classList.remove('odin-analysis-pill__primary--dim');
+    remeasurePillWidth();
     return;
   }
 
@@ -216,30 +522,121 @@ function setPrimaryText(text: string): void {
     }
     primaryEl.textContent = text;
     primaryEl.classList.remove('odin-analysis-pill__primary--dim');
+    remeasurePillWidth();
   }, FADE_MS);
 }
 
-function advancePrimaryFiller(): void {
-  if (!primaryEl || !pillRoot || pillRoot.style.display === 'none') {
+function setSecondaryText(text: string): void {
+  if (!secondaryEl || secondaryEl.textContent === text) {
     return;
   }
-  if (shuffledFillers.length === 0) {
-    shuffledFillers = shuffle(FILLER_PHRASES);
-  }
-  const phrase = shuffledFillers[fillerIndex % shuffledFillers.length] ?? 'Analyzing…';
-  fillerIndex += 1;
-  setPrimaryText(phrase);
+
+  secondaryEl.textContent = text;
+  lastSecondaryText = text;
+  remeasurePillWidth();
 }
 
-function startFillerTimer(): void {
-  if (fillerTimer !== null) {
-    return;
+function deriveDefaultStatus(): string {
+  const session = contentStore.activeFrameCaptureSession;
+  if (session) {
+    if (!session.sendAuthorized) {
+      return odinPillBuffering();
+    }
+    if (session.sequence > 0) {
+      return odinPillSamplingFrame(session.sequence);
+    }
+    return odinPillSampling();
   }
-  if (shuffledFillers.length === 0) {
-    shuffledFillers = shuffle(FILLER_PHRASES);
+
+  const audio = contentStore.activeAudioCaptureSession;
+  if (audio && !audio.stopped) {
+    return audio.analysisStarted ? odinPillAudioSending() : odinPillAudioCapturing();
   }
-  advancePrimaryFiller();
-  fillerTimer = window.setInterval(advancePrimaryFiller, PRIMARY_INTERVAL_MS);
+
+  const adapter = getActiveAdapter();
+  if (adapter) {
+    return odinPillWatchingPlatform(adapter.displayName);
+  }
+
+  return odinPillOnTheCase();
+}
+
+function secondaryMetricsBucket(): string {
+  const session = contentStore.activeFrameCaptureSession;
+  if (session) {
+    if (session.capturedFrames.length > 40) {
+      return 'deep';
+    }
+    if (session.capturedFrames.length > 10) {
+      return 'mid';
+    }
+    if (session.batchIndex > 0) {
+      return `chunk-${session.batchIndex}`;
+    }
+    if (session.capturedFrames.length > 0) {
+      return 'warmup';
+    }
+    return '';
+  }
+
+  const audio = contentStore.activeAudioCaptureSession;
+  if (audio && !audio.stopped) {
+    return 'audio';
+  }
+
+  const adapter = getActiveAdapter();
+  if (adapter) {
+    return `platform-${adapter.key}`;
+  }
+
+  return '';
+}
+
+function deriveSessionMetrics(): string {
+  const bucket = secondaryMetricsBucket();
+  if (!bucket) {
+    cachedSecondaryBucket = '';
+    cachedSecondaryLine = '';
+    return '';
+  }
+
+  if (bucket === cachedSecondaryBucket && cachedSecondaryLine) {
+    return cachedSecondaryLine;
+  }
+
+  cachedSecondaryBucket = bucket;
+
+  const session = contentStore.activeFrameCaptureSession;
+  if (session) {
+    if (bucket === 'deep') {
+      cachedSecondaryLine = pickSecondary('sec-deep', SECONDARY_DEEP);
+    } else if (bucket === 'mid') {
+      cachedSecondaryLine = pickSecondary('sec-mid', SECONDARY_MID);
+    } else if (bucket.startsWith('chunk-')) {
+      cachedSecondaryLine = pickSecondary(bucket, SECONDARY_CHUNK(session.batchIndex));
+    } else {
+      cachedSecondaryLine = pickSecondary('sec-warmup', SECONDARY_WARMUP);
+    }
+    return cachedSecondaryLine;
+  }
+
+  const audio = contentStore.activeAudioCaptureSession;
+  if (audio && !audio.stopped) {
+    cachedSecondaryLine = pickSecondary('sec-audio', SECONDARY_AUDIO);
+    return cachedSecondaryLine;
+  }
+
+  const adapter = getActiveAdapter();
+  if (adapter) {
+    cachedSecondaryLine = pickSecondary(`sec-platform-${adapter.key}`, SECONDARY_PLATFORM(adapter.displayName));
+    return cachedSecondaryLine;
+  }
+
+  return '';
+}
+
+function syncPillSecondaryFromSystem(): void {
+  setSecondaryText(deriveSessionMetrics());
 }
 
 function positionPill(media: MediaElement): void {
@@ -256,7 +653,10 @@ function positionPill(media: MediaElement): void {
   pillRoot.style.top = `${anchorY}px`;
   pillRoot.style.left = `${centerX}px`;
 
-  const w = pillRoot.offsetWidth;
+  const w = cachedPillWidth > 0 ? cachedPillWidth : pillRoot.offsetWidth;
+  if (w > 0) {
+    cachedPillWidth = w;
+  }
   const half = w / 2;
   const minCenter = 8 + half;
   const maxCenter = window.innerWidth - 8 - half;
@@ -273,10 +673,10 @@ function positionPill(media: MediaElement): void {
 }
 
 export function resetAnalysisPillSession(): void {
-  stopFillerTimer();
-  shuffledFillers = shuffle(FILLER_PHRASES);
-  fillerIndex = 0;
   primaryFadeToken++;
+  cachedPillWidth = 0;
+  lastSecondaryText = '';
+  resetVariationState();
   if (primaryEl) {
     primaryEl.textContent = '';
     primaryEl.classList.remove('odin-analysis-pill__primary--dim');
@@ -287,6 +687,13 @@ export function resetAnalysisPillSession(): void {
   }
 }
 
+export function repositionAnalysisStatusPill(media: MediaElement | null): void {
+  if (!pillRoot || pillRoot.style.display === 'none' || !media?.isConnected) {
+    return;
+  }
+  positionPill(media);
+}
+
 export function syncAnalysisStatusPill(options: {
   enabled: boolean;
   checking: boolean;
@@ -295,7 +702,6 @@ export function syncAnalysisStatusPill(options: {
   const { enabled, checking, media } = options;
 
   if (!enabled || !checking || !media || !media.isConnected) {
-    stopFillerTimer();
     if (pillRoot) {
       pillRoot.classList.remove('odin-analysis-pill--pulse');
       pillRoot.style.display = 'none';
@@ -309,8 +715,11 @@ export function syncAnalysisStatusPill(options: {
   }
 
   ensureAnalysisPillInRoot(overlay);
+  if (!primaryEl?.textContent?.trim()) {
+    setPrimaryText(deriveDefaultStatus());
+  }
+  syncPillSecondaryFromSystem();
   positionPill(media);
-  startFillerTimer();
 }
 
 export function pushAnalysisPillFact(text: string): void {
@@ -319,39 +728,24 @@ export function pushAnalysisPillFact(text: string): void {
     ensureAnalysisPillInRoot(overlay);
   }
 
-  if (!secondaryEl) {
+  if (!primaryEl) {
     return;
   }
 
   const next = truncateFact(text);
-  if (secondaryEl.textContent === next) {
-    return;
-  }
-
-  if (prefersReducedMotion()) {
-    secondaryEl.textContent = next;
-    return;
-  }
-
-  secondaryEl.classList.add('odin-analysis-pill__secondary--dim');
-  window.setTimeout(() => {
-    if (!secondaryEl) {
-      return;
-    }
-    secondaryEl.textContent = next;
-    secondaryEl.classList.remove('odin-analysis-pill__secondary--dim');
-  }, FADE_MS);
+  setPrimaryText(next);
+  syncPillSecondaryFromSystem();
 }
 
 export function disposeAnalysisPill(): void {
-  stopFillerTimer();
   primaryFadeToken++;
+  cachedPillWidth = 0;
+  lastSecondaryText = '';
+  resetVariationState();
   pillRoot?.remove();
   pillRoot = null;
   primaryEl = null;
   secondaryEl = null;
-  shuffledFillers = [];
-  fillerIndex = 0;
 }
 
 export function formatConfidenceSnippet(confidence: number | undefined): string | null {
@@ -360,7 +754,98 @@ export function formatConfidenceSnippet(confidence: number | undefined): string 
   }
   const normalized = confidence > 1 ? confidence : confidence * 100;
   const bounded = Math.max(0, Math.min(100, normalized));
-  return `${bounded.toFixed(0)}% conf.`;
+  return pickLine('conf', shyConfidenceLines(bounded.toFixed(0)));
+}
+
+export function odinPillOnTheCase(): string {
+  return pickLine('on-case', ON_THE_CASE);
+}
+
+export function odinPillQueued(): string {
+  return pickLine('queued', QUEUED);
+}
+
+export function odinPillRemembered(): string {
+  return pickLine('remembered', REMEMBERED);
+}
+
+export function odinPillBuffering(): string {
+  return pickLine('buffering', BUFFERING);
+}
+
+export function odinPillSampling(): string {
+  return pickLine('sampling', SAMPLING);
+}
+
+export function odinPillSamplingFrame(frame: number): string {
+  if (frame % 20 === 0) {
+    return pickLine('sampling-mid', SAMPLING_MID);
+  }
+  return pickLine('sampling-tick', SAMPLING_TICK);
+}
+
+export function odinPillWatchingPlatform(platformName: string): string {
+  return pickLine(`platform-${platformName}`, WATCHING_PLATFORM(platformName));
+}
+
+export function odinPillSendingBatch(batch: number, _frames: number): string {
+  if (batch === 1) {
+    return pickLine('send-first', SENDING_BATCH_FIRST);
+  }
+  return pickLine(`send-${batch}`, SENDING_BATCH_LATER(batch));
+}
+
+export function odinPillDeepfakeStop(): string {
+  return pickLine('deepfake-stop', DEEPFAKE_STOP);
+}
+
+export function odinPillBatchFailed(_error?: string): string {
+  return pickLine('batch-fail', BATCH_FAILED);
+}
+
+export function odinPillBatchFallback(): string {
+  return pickLine('batch-fallback', BATCH_FALLBACK);
+}
+
+export function odinPillAudioCapturing(): string {
+  return pickLine('audio-cap', AUDIO_CAPTURING);
+}
+
+export function odinPillAudioSending(): string {
+  return pickLine('audio-send', AUDIO_SENDING);
+}
+
+export function odinPillAudioSkipped(): string {
+  return pickLine('audio-skip', AUDIO_SKIPPED);
+}
+
+export function odinPillAudioFailed(_error?: string): string {
+  return pickLine('audio-fail', AUDIO_FAILED);
+}
+
+export function odinPillAudioClean(): string {
+  return pickLine('audio-clean', AUDIO_CLEAN);
+}
+
+export function odinPillAudioDeepfake(): string {
+  return pickLine('audio-fake', AUDIO_DEEPFAKE);
+}
+
+export function odinPillGate(code: string, backendMessage?: string): string {
+  if (
+    backendMessage &&
+    code !== 'unauthorized' &&
+    code !== 'card_required'
+  ) {
+    return backendMessage;
+  }
+  if (code === 'unauthorized') {
+    return pickLine('gate-signin', GATE_SIGN_IN);
+  }
+  if (code === 'card_required') {
+    return pickLine('gate-card', GATE_CARD);
+  }
+  return backendMessage ?? pickLine('gate-setup', GATE_SETUP);
 }
 
 export function formatAgentBatchPillFact(agent: {
@@ -368,15 +853,14 @@ export function formatAgentBatchPillFact(agent: {
   batch_verdict: string;
   confidence?: number;
 }): string {
-  const n = agent.batch_index;
   const conf = formatConfidenceSnippet(agent.confidence);
   const suffix = conf ? ` · ${conf}` : '';
 
   if (agent.batch_verdict === 'authentic') {
-    return `Batch ${n}: segment looks natural${suffix}`;
+    return pickLine(`batch-ok-${agent.batch_index}`, BATCH_AUTHENTIC(agent.batch_index, suffix));
   }
   if (agent.batch_verdict === 'deepfake') {
-    return `Batch ${n}: deepfake signals detected${suffix}`;
+    return pickLine(`batch-bad-${agent.batch_index}`, BATCH_DEEPFAKE(agent.batch_index, suffix));
   }
-  return `Batch ${n} complete (${agent.batch_verdict})${suffix}`;
+  return pickLine(`batch-weird-${agent.batch_index}`, BATCH_WEIRD(agent.batch_index, suffix));
 }

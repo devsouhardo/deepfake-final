@@ -1,7 +1,7 @@
 import type { VerifyResult } from '../shared/types';
-import { syncCheckButtonVideoPlayback } from '../shared/sync-looping-video';
 import {
   disposeAnalysisPill,
+  repositionAnalysisStatusPill,
   syncAnalysisStatusPill
 } from './analysis-status-pill';
 import { clearAllSeekbarMarkers, setSeekbarHintElement, updateSeekbarOverlay } from './seekbar-markers';
@@ -206,38 +206,23 @@ export function ensureCheckButton(media: MediaElement): HTMLButtonElement {
     return existing;
   }
 
-  const videoUrl = hasChromeRuntimeApi()
-    ? chrome.runtime.getURL('icons/odin-ghost.webm')
-    : '';
-  const posterUrl = hasChromeRuntimeApi()
-    ? chrome.runtime.getURL('icons/icon6.png')
+  const iconUrl = hasChromeRuntimeApi()
+    ? chrome.runtime.getURL('icons/odin-icon.png')
     : '';
 
   const btn = document.createElement('button');
   btn.className = contentStore.CLASS_CHECK_BUTTON;
   btn.type = 'button';
-  if (videoUrl) {
+  if (iconUrl) {
     const shell = document.createElement('span');
     shell.className = 'odin-check-icon-shell';
 
-    if (posterUrl) {
-      const poster = document.createElement('img');
-      poster.className = 'odin-check-icon-poster';
-      poster.src = posterUrl;
-      poster.alt = '';
-      poster.setAttribute('aria-hidden', 'true');
-      shell.appendChild(poster);
-    }
-
-    const video = document.createElement('video');
-    video.className = 'odin-check-icon';
-    video.src = videoUrl;
-    video.muted = true;
-    video.playsInline = true;
-    video.preload = 'auto';
-    video.disablePictureInPicture = true;
-    video.setAttribute('aria-hidden', 'true');
-    shell.appendChild(video);
+    const icon = document.createElement('img');
+    icon.className = 'odin-check-icon';
+    icon.src = iconUrl;
+    icon.alt = '';
+    icon.setAttribute('aria-hidden', 'true');
+    shell.appendChild(icon);
     btn.appendChild(shell);
   }
   btn.title = 'Check Deepfake';
@@ -298,14 +283,6 @@ export function ensureCheckButton(media: MediaElement): HTMLButtonElement {
 }
 
 
-function syncCheckButtonVideo(
-  button: HTMLButtonElement,
-  phase: 'idle' | 'analyzing' | 'finishing'
-): void {
-  syncCheckButtonVideoPlayback(button, phase);
-}
-
-
 export function updateAllButtonDisabledStates(): void {
   const checkingIdentity = getCheckingIdentity();
   const onFeedScroll = isFeedScrollPage();
@@ -342,9 +319,6 @@ export function updateAllButtonDisabledStates(): void {
       contentStore.CLASS_CHECK_BUTTON_CHECKING_ACTIVE,
       Boolean(checkingIdentity && mediaIdentity === checkingIdentity)
     );
-    if (checkingIdentity && mediaIdentity === checkingIdentity) {
-      syncCheckButtonVideo(button, 'analyzing');
-    }
   }
 }
 
@@ -531,7 +505,6 @@ export function renderBadge(
       button.classList.remove('is-checking-active');
       button.classList.add('is-result-ready');
     }
-    syncCheckButtonVideo(button, isChecking ? 'analyzing' : 'finishing');
   }
 
   // Keep status dot hidden - we show color only via button circle
@@ -657,11 +630,9 @@ export function scheduleReposition(): void {
     pruneVerificationState();
     syncActiveStateFromVisibleMedia();
 
-    syncAnalysisStatusPill({
-      enabled: contentStore.extensionEnabled,
-      checking: contentStore.isCheckingActive,
-      media: contentStore.activeMedia && isMediaVisible(contentStore.activeMedia) ? contentStore.activeMedia : null
-    });
+    repositionAnalysisStatusPill(
+      contentStore.activeMedia && isMediaVisible(contentStore.activeMedia) ? contentStore.activeMedia : null
+    );
 
     if (contentStore.activeMedia && contentStore.activeResult && contentStore.statusDotEl && contentStore.extensionEnabled && isMediaVisible(contentStore.activeMedia)) {
       renderBadge(contentStore.activeMedia, contentStore.activeResult, true, contentStore.activeMediaContentIdentity ?? undefined);
@@ -736,8 +707,7 @@ export function injectStyles(): void {
       pointer-events: none;
     }
 
-    .odin-check-icon-shell img,
-    .odin-check-icon-shell video {
+    .odin-check-icon-shell img {
       position: absolute;
       inset: 0;
       width: 100%;
@@ -745,21 +715,6 @@ export function injectStyles(): void {
       object-fit: contain;
       pointer-events: none;
       background: transparent;
-    }
-
-    .odin-check-icon-shell video {
-      opacity: 0;
-      visibility: hidden;
-    }
-
-    .odin-check-button.is-video-active .odin-check-icon-shell video {
-      opacity: 1;
-      visibility: visible;
-    }
-
-    .odin-check-button.is-video-active .odin-check-icon-shell img {
-      opacity: 0;
-      visibility: hidden;
     }
 
     .odin-check-button.is-disabled {

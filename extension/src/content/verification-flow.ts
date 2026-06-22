@@ -12,6 +12,9 @@ import { SUPABASE_SESSION_STORAGE_KEY } from '../shared/storage-keys';
 import { checkFirstToVerifyResult } from '../shared/trust';
 import { isSupportedVideoPageUrl } from '../shared/platform';
 import {
+  odinPillGate,
+  odinPillQueued,
+  odinPillRemembered,
   pushAnalysisPillFact,
   resetAnalysisPillSession,
   syncAnalysisStatusPill
@@ -402,7 +405,7 @@ export function beginCheckingForMedia(
     lastMediaRef: media
   });
   resetAnalysisPillSession();
-  pushAnalysisPillFact('Queued for verification…');
+  pushAnalysisPillFact(odinPillQueued());
   syncActiveStateFromVisibleMedia(contentIdentity);
   renderBadge(media, pending, false, contentIdentity);
   updateAllButtonDisabledStates();
@@ -503,24 +506,6 @@ export async function verifyMedia(
   syncVerificationUi(contentIdentity);
 }
 
-export function gatePillMessage(code: string, backendMessage?: string): string {
-  if (
-    backendMessage &&
-    code !== 'unauthorized' &&
-    code !== 'card_required'
-  ) {
-    return backendMessage;
-  }
-  if (code === 'unauthorized') {
-    return 'Sign in in the ODIN side panel';
-  }
-  if (code === 'card_required') {
-    return 'Add payment method in the side panel';
-  }
-  return backendMessage ?? 'Complete setup in the ODIN side panel';
-}
-
-
 export function requestAccountSetup(code: string): void {
   if (!hasChromeRuntimeApi()) {
     return;
@@ -577,7 +562,7 @@ export async function requestCheckStart(
 
     if (isGateErrorResponse(response)) {
       requestAccountSetup(response.code);
-      pushAnalysisPillFact(gatePillMessage(response.code, response.message));
+      pushAnalysisPillFact(odinPillGate(response.code, response.message));
       return 'gated';
     }
 
@@ -754,7 +739,7 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
           measureCheckFirstTiming('click', 'cache-applied');
           if (cachedLookup.verifyResult.skipFrameCapture) {
             markFrameCaptureCompleted(metadata);
-            pushAnalysisPillFact('Loaded prior verification from database.');
+            pushAnalysisPillFact(odinPillRemembered());
             requestCheckStartInBackground(media, metadata, adapter.key);
             return;
           }
@@ -786,7 +771,7 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
             applyCheckFirstCachedState(media, metadata, contentIdentity, startOutcome);
             if (startOutcome.verifyResult.skipFrameCapture) {
               markFrameCaptureCompleted(metadata);
-              pushAnalysisPillFact('Loaded prior verification from database.');
+              pushAnalysisPillFact(odinPillRemembered());
               return;
             }
           }
@@ -797,7 +782,7 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
           applyCheckFirstCachedState(media, metadata, contentIdentity, checkFirstLookup);
           if (checkFirstLookup.verifyResult.skipFrameCapture) {
             markFrameCaptureCompleted(metadata);
-            pushAnalysisPillFact('Loaded prior verification from database.');
+            pushAnalysisPillFact(odinPillRemembered());
             return;
           }
         }
@@ -901,7 +886,7 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
       lastMediaRef: media
     });
     resetAnalysisPillSession();
-    pushAnalysisPillFact('Queued for verification…');
+    pushAnalysisPillFact(odinPillQueued());
     syncActiveStateFromVisibleMedia(contentIdentity);
     renderBadge(media, pending, false, contentIdentity);
     updateAllButtonDisabledStates();

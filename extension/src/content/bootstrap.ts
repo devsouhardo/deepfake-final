@@ -118,10 +118,21 @@ export async function bootstrap(): Promise<void> {
   console.log('[ODIN] Extension enabled state:', contentStore.extensionEnabled);
   updateUiVisibility();
 
+  let domReactionRafId: number | null = null;
+  const scheduleDomReaction = (): void => {
+    if (domReactionRafId !== null) {
+      return;
+    }
+    domReactionRafId = window.requestAnimationFrame(() => {
+      domReactionRafId = null;
+      updateUiVisibility();
+      repositionVisibleCheckButtons();
+      scheduleReposition();
+    });
+  };
+
   const observer = new MutationObserver(() => {
-    updateUiVisibility();
-    repositionVisibleCheckButtons();
-    scheduleReposition();
+    scheduleDomReaction();
   });
 
   observer.observe(document.documentElement, {
