@@ -7,8 +7,8 @@ import subprocess
 from pathlib import Path
 
 ICONS_DIR = Path(__file__).parent
-TOOLBAR_SOURCE = ICONS_DIR / 'odin-toolbar.png'
-OVERLAY_SOURCE = ICONS_DIR / 'odin-ghost.webm'
+TOOLBAR_SOURCE = ICONS_DIR / 'odin-icon.png'
+OVERLAY_SOURCE = ICONS_DIR / 'odin-icon.png'
 
 TOOLBAR_SIZES = {
     'icon16.png': 16,
@@ -86,9 +86,9 @@ def main() -> None:
         )
 
     if OVERLAY_SOURCE.exists():
-        create_overlay_poster(OVERLAY_SOURCE, 128, ICONS_DIR / 'icon6.png')
+        create_scaled_icon(OVERLAY_SOURCE, 128, ICONS_DIR / 'icon6.png', crop=TOOLBAR_HEAD_CROP)
     else:
-        print('Skipped icon6.png (missing odin-ghost.webm)')
+        print('Skipped icon6.png (missing odin-icon.png)')
 
     print('Icon generation complete')
 
