@@ -19,6 +19,7 @@ import {
   isMainVideoPage
 } from './page-detection';
 import { getActiveAdapter } from './platforms';
+import { initTikTokApiIntercept, TIKTOK_CACHE_UPDATED_EVENT } from './tiktok-api-intercept';
 import {
   flushCapturedFrames,
   stopFrameCaptureSession,
@@ -113,6 +114,16 @@ export async function bootstrap(): Promise<void> {
 
   injectStyles();
   ensureUiElements();
+  if (getActiveAdapter()?.key === 'tiktok') {
+    initTikTokApiIntercept();
+    window.addEventListener(TIKTOK_CACHE_UPDATED_EVENT, () => {
+      if (!contentStore.extensionEnabled) return;
+      updateUiVisibility();
+      repositionVisibleCheckButtons();
+      scheduleReposition();
+      void reconcileShortsScanSession();
+    });
+  }
   warmServiceWorker();
   await hydrateEnabledState();
   console.log('[ODIN] Extension enabled state:', contentStore.extensionEnabled);

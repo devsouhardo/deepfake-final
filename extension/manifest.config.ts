@@ -47,6 +47,16 @@ export default defineManifest({
   content_scripts: [
     {
       matches: [
+        'https://www.tiktok.com/*',
+        'https://tiktok.com/*',
+        'https://m.tiktok.com/*'
+      ],
+      js: ['src/content/tiktok-page-hook.ts'],
+      run_at: 'document_start',
+      world: 'MAIN'
+    },
+    {
+      matches: [
         'https://x.com/*',
         'https://twitter.com/*',
         'https://www.youtube.com/*',

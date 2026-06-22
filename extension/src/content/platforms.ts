@@ -1,4 +1,5 @@
 import type { Platform, VideoMetadataPayload } from '../shared/types';
+import { getTikTokItemByAwemeId, resolveTikTokFeedUrl } from './tiktok-api-intercept';
 
 export type { Platform };
 
@@ -425,11 +426,23 @@ function extractTikTokUrl(media: MediaElement, pointerTarget: Element | null): s
     if (proxUrl) return proxUrl;
   }
 
+  // API intercept cache: match feed item_list responses (DOM or aweme_id from CDN src).
+  if (media instanceof HTMLVideoElement && isTikTokFeedPath()) {
+    const srcToCheck = media.currentSrc || media.src;
+    const awemeIdHint = srcToCheck ? parseTikTokVideoIdFromSrc(srcToCheck) : null;
+    const apiUrl = resolveTikTokFeedUrl(media, { awemeIdHint });
+    if (apiUrl) return apiUrl;
+  }
+
   // Fallback: extract video ID from CDN src URL (works when src is a direct CDN URL, not blob MSE).
   if (media instanceof HTMLVideoElement) {
     const srcToCheck = media.currentSrc || media.src;
     const videoId = srcToCheck ? parseTikTokVideoIdFromSrc(srcToCheck) : null;
-    if (videoId) return `https://www.tiktok.com/@unknown/video/${videoId}`;
+    if (videoId) {
+      const cached = getTikTokItemByAwemeId(videoId);
+      if (cached) return cached.url;
+      return `https://www.tiktok.com/@unknown/video/${videoId}`;
+    }
   }
 
   // Last resort on feed pages: stable synthetic ID per video element.
@@ -446,6 +459,17 @@ function parseTikTokVideoId(rawUrl: string): string | null {
     const parsed = new URL(rawUrl, window.location.origin);
     const match = parsed.pathname.match(TIKTOK_VIDEO_RE);
     return match ? match[2] : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseTikTokUsernameFromUrl(rawUrl: string): string | null {
+  try {
+    const parsed = new URL(rawUrl, window.location.origin);
+    const match = parsed.pathname.match(TIKTOK_VIDEO_RE);
+    if (!match || match[1] === 'unknown') return null;
+    return match[1];
   } catch {
     return null;
   }
@@ -494,6 +518,7 @@ const tiktokAdapter: PlatformAdapter = {
     const authorEl =
       (container?.querySelector('[data-e2e="video-author-uniqueid"]') as HTMLElement | null) ??
       (document.querySelector('[data-e2e="browse-username"]') as HTMLElement | null);
+    const usernameFromUrl = parseTikTokUsernameFromUrl(canonicalUrl);
     const descEl =
       (container?.querySelector('[data-e2e="browse-video-desc"], [data-e2e="video-desc"]') as
         | HTMLElement
@@ -507,7 +532,7 @@ const tiktokAdapter: PlatformAdapter = {
       platform: 'tiktok',
       duration_seconds: durationFromMedia(media),
       publish_date: null,
-      channel_name: authorEl?.textContent?.trim() ?? null,
+      channel_name: authorEl?.textContent?.trim()?.replace(/^@/, '') ?? usernameFromUrl ?? null,
       content_title: descEl?.textContent?.trim()?.slice(0, 200) ?? null,
       captured_at: new Date().toISOString()
     };

@@ -13,5 +13,6 @@
     "strict": true,
     "types": ["chrome", "vite/client"]
   },
-  "include": ["manifest.config.ts", "src"]
+  "include": ["manifest.config.ts", "src"],
+  "exclude": ["src/**/__tests__/**"]
 }
