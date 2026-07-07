@@ -1,4 +1,4 @@
-import type { Theme } from '../hooks/use-theme';
+import type { Theme } from '../../hooks/use-theme';
 
 function SunIcon() {
   return (

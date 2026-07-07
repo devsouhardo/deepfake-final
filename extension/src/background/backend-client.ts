@@ -39,7 +39,7 @@ export async function storeSupabaseSession(session: unknown): Promise<void> {
     throw new Error('Supabase session is missing access_token.');
   }
 
-  await chrome.storage.local.set({ [SUPABASE_SESSION_STORAGE_KEY]: payload });
+  await browser.storage.local.set({ [SUPABASE_SESSION_STORAGE_KEY]: payload });
   cachedAccessToken = payload.access_token;
   cachedAccessTokenExpiresAtMs = payload.expires_at ? payload.expires_at * 1000 : null;
   console.log('[ODIN] Stored Supabase session for user:', payload.user?.id ?? 'unknown');
@@ -54,7 +54,7 @@ export async function getAccessToken(): Promise<string | null> {
     return cachedAccessToken;
   }
 
-  const data = await chrome.storage.local.get(SUPABASE_SESSION_STORAGE_KEY);
+  const data = await browser.storage.local.get(SUPABASE_SESSION_STORAGE_KEY);
   const session = data[SUPABASE_SESSION_STORAGE_KEY] as SupabaseSessionPayload | undefined;
   if (!session?.access_token) {
     cachedAccessToken = null;
@@ -85,12 +85,12 @@ export async function getAccessToken(): Promise<string | null> {
           session.refresh_token!
         );
         if (!refreshed) {
-          await chrome.storage.local.remove(SUPABASE_SESSION_STORAGE_KEY);
+          await browser.storage.local.remove(SUPABASE_SESSION_STORAGE_KEY);
           cachedAccessToken = null;
           cachedAccessTokenExpiresAtMs = null;
           return null;
         }
-        await chrome.storage.local.set({ [SUPABASE_SESSION_STORAGE_KEY]: refreshed });
+        await browser.storage.local.set({ [SUPABASE_SESSION_STORAGE_KEY]: refreshed });
         cachedAccessToken = refreshed.access_token;
         cachedAccessTokenExpiresAtMs = refreshed.expires_at ? refreshed.expires_at * 1000 : null;
         return refreshed.access_token;
@@ -104,13 +104,13 @@ export async function getAccessToken(): Promise<string | null> {
 }
 
 export async function clearSupabaseSession(): Promise<void> {
-  await chrome.storage.local.remove(SUPABASE_SESSION_STORAGE_KEY);
+  await browser.storage.local.remove(SUPABASE_SESSION_STORAGE_KEY);
   cachedAccessToken = null;
   cachedAccessTokenExpiresAtMs = null;
 }
 
 export async function getAuthenticatedUserId(): Promise<string | null> {
-  const data = await chrome.storage.local.get(SUPABASE_SESSION_STORAGE_KEY);
+  const data = await browser.storage.local.get(SUPABASE_SESSION_STORAGE_KEY);
   const session = data[SUPABASE_SESSION_STORAGE_KEY] as SupabaseSessionPayload | undefined;
   return session?.user?.id ?? null;
 }
@@ -130,11 +130,11 @@ export async function authorizedBackendFetch(url: string, init?: RequestInit): P
 }
 
 async function getBackendUserId(): Promise<string> {
-  const data = await chrome.storage.local.get(BACKEND_USER_ID_KEY);
+  const data = await browser.storage.local.get(BACKEND_USER_ID_KEY);
   let id = data[BACKEND_USER_ID_KEY] as string | undefined;
   if (!id || typeof id !== 'string') {
     id = crypto.randomUUID();
-    await chrome.storage.local.set({ [BACKEND_USER_ID_KEY]: id });
+    await browser.storage.local.set({ [BACKEND_USER_ID_KEY]: id });
   }
   return id;
 }

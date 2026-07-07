@@ -1,12 +1,10 @@
-import { registerMessageHandlers } from './message-handlers';
+import { registerMessageHandlers } from '../background/message-handlers';
 import {
   BACKEND_USER_ID_KEY,
   CHECK_HISTORY_BUMP_KEY,
   PENDING_ACCOUNT_FOCUS_KEY,
   SUPABASE_SESSION_STORAGE_KEY
 } from '../shared/storage-keys';
-
-registerMessageHandlers();
 
 const LEGACY_SYNC_KEYS: Record<string, string> = {
   veriRealEnabled: 'odinEnabled'
@@ -22,7 +20,7 @@ const LEGACY_LOCAL_KEYS: Record<string, string> = {
 };
 
 async function migrateStorageArea(
-  area: chrome.storage.StorageArea,
+  area: Browser.storage.StorageArea,
   migrations: Record<string, string>
 ): Promise<void> {
   const newKeys = Object.values(migrations);
@@ -50,18 +48,23 @@ async function migrateStorageArea(
 }
 
 async function migrateLegacyStorageKeys(): Promise<void> {
-  await migrateStorageArea(chrome.storage.sync, LEGACY_SYNC_KEYS);
+  await migrateStorageArea(browser.storage.sync, LEGACY_SYNC_KEYS);
 
-  const data = await chrome.storage.sync.get('odinEnabled');
+  const data = await browser.storage.sync.get('odinEnabled');
   if (typeof data.odinEnabled !== 'boolean') {
-    await chrome.storage.sync.set({ odinEnabled: true });
+    await browser.storage.sync.set({ odinEnabled: true });
   }
 
-  await migrateStorageArea(chrome.storage.local, LEGACY_LOCAL_KEYS);
+  await migrateStorageArea(browser.storage.local, LEGACY_LOCAL_KEYS);
 }
 
-chrome.runtime.onInstalled.addListener(async () => {
-  await migrateLegacyStorageKeys();
-  await chrome.action.setBadgeText({ text: '' });
-  await chrome.sidePanel.setPanelBehavior({ openPanelOnActionClick: true });
+export default defineBackground(() => {
+  registerMessageHandlers();
+
+  browser.runtime.onInstalled.addListener(async () => {
+    await migrateLegacyStorageKeys();
+    await browser.action.setBadgeText({ text: '' });
+    // Chrome-only; Firefox uses sidebar_action (opened from the sidebar UI).
+    await browser.sidePanel?.setPanelBehavior({ openPanelOnActionClick: true });
+  });
 });

@@ -11,7 +11,7 @@ function parseOAuthCallbackUrl(responseUrl: string): URL {
 
 export async function signInWithGoogle(): Promise<void> {
   const supabase = createClient();
-  const redirectTo = chrome.identity.getRedirectURL();
+  const redirectTo = browser.identity.getRedirectURL();
 
   const { data, error } = await supabase.auth.signInWithOAuth({
     provider: 'google',
@@ -28,19 +28,13 @@ export async function signInWithGoogle(): Promise<void> {
     throw new Error('Google sign-in did not return an authorization URL.');
   }
 
-  const responseUrl = await new Promise<string>((resolve, reject) => {
-    chrome.identity.launchWebAuthFlow({ url: data.url, interactive: true }, (callbackUrl) => {
-      if (chrome.runtime.lastError) {
-        reject(new Error(chrome.runtime.lastError.message));
-        return;
-      }
-      if (!callbackUrl) {
-        reject(new Error('Google sign-in was canceled.'));
-        return;
-      }
-      resolve(callbackUrl);
-    });
+  const responseUrl = await browser.identity.launchWebAuthFlow({
+    url: data.url,
+    interactive: true
   });
+  if (!responseUrl) {
+    throw new Error('Google sign-in was canceled.');
+  }
 
   const url = parseOAuthCallbackUrl(responseUrl);
   const code = url.searchParams.get('code');

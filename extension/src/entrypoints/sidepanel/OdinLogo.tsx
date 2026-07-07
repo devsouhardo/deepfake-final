@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react';
-import { syncLoopingVideo } from '../shared/sync-looping-video';
+import { syncLoopingVideo } from '../../shared/sync-looping-video';
 
-const LOGO_SRC = chrome.runtime.getURL('icons/odin-ghost.webm');
-const LOGO_POSTER = chrome.runtime.getURL('icons/icon128.png');
+const LOGO_SRC = browser.runtime.getURL('/icons/odin-ghost.webm');
+const LOGO_POSTER = browser.runtime.getURL('/icons/icon128.png');
 
 export function OdinLogo({
   className,

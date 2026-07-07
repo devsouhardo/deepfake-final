@@ -21,7 +21,7 @@ export function broadcastCheckHistoryPatch(item: UserCheckHistoryItem): void {
     type: 'CHECK_HISTORY_PATCH',
     payload: { item, action: 'upsert' }
   };
-  void chrome.runtime.sendMessage(message).catch(() => {
+  void browser.runtime.sendMessage(message).catch(() => {
     // Sidepanel may be closed; SSE fallback handles missed updates.
   });
 }
@@ -85,7 +85,7 @@ async function handleAudioAnalysis(
 }
 
 export function registerMessageHandlers(): void {
-  chrome.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendResponse) => {
+  browser.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendResponse) => {
     console.log('[ODIN] Service Worker received message:', message);
 
     if (message.type === 'VIDEO_METADATA') {
@@ -141,12 +141,15 @@ export function registerMessageHandlers(): void {
       void (async () => {
         try {
           const tabId = sender.tab?.id;
-          if (tabId !== undefined) {
-            await chrome.sidePanel.open({ tabId });
+          if (tabId !== undefined && browser.sidePanel) {
+            await browser.sidePanel.open({ tabId });
+          } else {
+            // Firefox: sidebar_action instead of sidePanel.
+            await (browser as { sidebarAction?: { open(): Promise<void> } }).sidebarAction?.open();
           }
-          await chrome.storage.local.set({ [PENDING_ACCOUNT_FOCUS_KEY]: true });
-          await chrome.action.setBadgeText({ text: '!' });
-          await chrome.action.setBadgeBackgroundColor({ color: '#07c7aa' });
+          await browser.storage.local.set({ [PENDING_ACCOUNT_FOCUS_KEY]: true });
+          await browser.action.setBadgeText({ text: '!' });
+          await browser.action.setBadgeBackgroundColor({ color: '#07c7aa' });
           sendResponse({ ok: true });
         } catch (err) {
           sendResponse({

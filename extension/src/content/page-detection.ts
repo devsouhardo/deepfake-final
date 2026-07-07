@@ -5,20 +5,17 @@ import type { MediaElement } from './content-types';
 
 export function hasChromeStorageApi(): boolean {
   return (
-    typeof chrome !== 'undefined' &&
-    typeof chrome.storage !== 'undefined' &&
-    typeof chrome.storage.sync?.get === 'function' &&
-    typeof chrome.storage.local?.get === 'function' &&
-    typeof chrome.storage.onChanged !== 'undefined'
+    typeof browser !== 'undefined' &&
+    typeof browser.storage !== 'undefined' &&
+    typeof browser.storage.sync?.get === 'function' &&
+    typeof browser.storage.local?.get === 'function' &&
+    typeof browser.storage.onChanged !== 'undefined'
   );
 }
 
 export function hasChromeRuntimeApi(): boolean {
-  return (
-    typeof chrome !== 'undefined' &&
-    typeof chrome.runtime !== 'undefined' &&
-    typeof chrome.runtime.id === 'string'
-  );
+  // runtime.id disappears when the extension context is invalidated (e.g. reload).
+  return typeof browser?.runtime?.id === 'string';
 }
 
 export function isMediaVisible(media: MediaElement): boolean {

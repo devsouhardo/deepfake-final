@@ -187,7 +187,7 @@ export function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
       let response: { ok?: boolean; verdict?: string; confidence?: number | null; error?: string } | null = null;
       try {
         const audioUuid = buildVideoUuid(audioSession.platform, audioSession.videoId);
-        response = await chrome.runtime.sendMessage({
+        response = await browser.runtime.sendMessage({
           type: 'AUDIO_ANALYSIS_REQUEST',
           payload: {
             scan_id: audioSession.scanId,

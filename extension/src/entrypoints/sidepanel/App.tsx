@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import type { ActiveTabStatusResponse } from '../shared/types';
-import { useAuthSession } from '../hooks/use-auth-session';
-import { HISTORY_PAGE_SIZE, useCheckHistory } from '../hooks/use-check-history';
-import { PENDING_ACCOUNT_FOCUS_KEY } from '../shared/storage-keys';
-import { useTheme } from '../hooks/use-theme';
+import type { ActiveTabStatusResponse } from '../../shared/types';
+import { useAuthSession } from '../../hooks/use-auth-session';
+import { HISTORY_PAGE_SIZE, useCheckHistory } from '../../hooks/use-check-history';
+import { PENDING_ACCOUNT_FOCUS_KEY } from '../../shared/storage-keys';
+import { useTheme } from '../../hooks/use-theme';
 import {
   formatHistoryTime,
   groupChecksByTime,
@@ -12,8 +12,8 @@ import {
   scannedAtForCheck,
   trustLevelForCheck,
   verdictLabelForCheck
-} from '../lib/check-history';
-import type { UserCheckHistoryItem } from '../lib/backend-api';
+} from '../../lib/check-history';
+import type { UserCheckHistoryItem } from '../../lib/backend-api';
 import { AccountTab } from './AccountTab';
 import { OdinLogo } from './OdinLogo';
 import { ThemeToggle } from './ThemeToggle';
@@ -111,7 +111,7 @@ function ProtectionStatus({
 }
 
 async function getActiveTabStatus(): Promise<ActiveTabStatusResponse> {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+  const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id) {
     return {
       state: 'unsupported',
@@ -121,7 +121,7 @@ async function getActiveTabStatus(): Promise<ActiveTabStatusResponse> {
   }
 
   try {
-    return await chrome.tabs.sendMessage(tab.id, { type: 'GET_ACTIVE_TAB_STATUS' });
+    return await browser.tabs.sendMessage(tab.id, { type: 'GET_ACTIVE_TAB_STATUS' });
   } catch {
     return statusFromTabUrl(tab.url);
   }
@@ -214,7 +214,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    void chrome.storage.sync.get('odinEnabled').then((data) => {
+    void browser.storage.sync.get('odinEnabled').then((data) => {
       setEnabled(data.odinEnabled !== false);
     });
   }, []);
@@ -228,20 +228,20 @@ export function App() {
 
   useEffect(() => {
     const handler = (
-      changes: Record<string, chrome.storage.StorageChange>,
+      changes: Record<string, Browser.storage.StorageChange>,
       area: string
     ) => {
       if (area === 'local' && changes[PENDING_ACCOUNT_FOCUS_KEY]?.newValue) {
         setTab('account');
       }
     };
-    chrome.storage.onChanged.addListener(handler);
-    void chrome.storage.local.get(PENDING_ACCOUNT_FOCUS_KEY).then((data) => {
+    browser.storage.onChanged.addListener(handler);
+    void browser.storage.local.get(PENDING_ACCOUNT_FOCUS_KEY).then((data) => {
       if (data[PENDING_ACCOUNT_FOCUS_KEY]) {
         setTab('account');
       }
     });
-    return () => chrome.storage.onChanged.removeListener(handler);
+    return () => browser.storage.onChanged.removeListener(handler);
   }, []);
 
   useEffect(() => {
@@ -252,7 +252,7 @@ export function App() {
 
   async function toggle(checked: boolean) {
     setEnabled(checked);
-    await chrome.storage.sync.set({ odinEnabled: checked });
+    await browser.storage.sync.set({ odinEnabled: checked });
     setSaved(true);
     if (!checked) {
       setPageStatus({

@@ -9,8 +9,8 @@ This repository is a three-part deepfake detection stack. `extension/` is a Mani
 - `scripts/start.sh`: start local Redis if needed, then agent on `:8002` and backend on `:8003`.
 - `scripts/stop.sh`: stop local agent/backend listeners and the helper Redis container.
 - `scripts/docker-up.sh`: start the Redis, agent, and backend compose stack.
-- `cd extension && pnpm dev`: build the unpacked extension into `dist/`; use `pnpm build` for production.
-- `cd extension && pnpm exec tsc --noEmit`: type-check extension TypeScript (not yet wired into `pnpm build`; run before commits that touch `src/`).
+- `cd extension && pnpm dev`: WXT dev mode — builds the unpacked extension into `.output/chrome-mv3/`; use `pnpm build` for production (includes type-check).
+- `cd extension && pnpm exec tsc --noEmit`: type-check extension TypeScript on its own (requires `pnpm install`, which runs `wxt prepare`).
 - `cd backend && uv sync && uv run pytest`: install backend dependencies and run tests.
 - `cd agent && uv sync && uv run pytest`: install agent dependencies and run tests.
 

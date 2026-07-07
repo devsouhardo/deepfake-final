@@ -1,25 +1,25 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { Session } from '@supabase/supabase-js';
-import { PENDING_ACCOUNT_FOCUS_KEY } from '../shared/storage-keys';
-import { signInWithGoogle } from '../lib/auth/google-oauth';
+import { PENDING_ACCOUNT_FOCUS_KEY } from '../../shared/storage-keys';
+import { signInWithGoogle } from '../../lib/auth/google-oauth';
 import {
   signInWithPassword,
   signOut,
   signUpWithPassword
-} from '../lib/auth/session';
+} from '../../lib/auth/session';
 import {
   createCheckoutSession,
   createPortalSession,
   type UserAccount
-} from '../lib/backend-api';
-import { friendlyAuthError, isBackendUnreachableError } from '../lib/onboarding-errors';
+} from '../../lib/backend-api';
+import { friendlyAuthError, isBackendUnreachableError } from '../../lib/onboarding-errors';
 import {
   isAccountBlocked,
   labelAccessStatus,
   labelOnboardingStatus,
   labelPaymentStatus
-} from '../lib/onboarding-labels';
-import { useAccount } from '../hooks/use-account';
+} from '../../lib/onboarding-labels';
+import { useAccount } from '../../hooks/use-account';
 
 type AuthMode = 'signin' | 'signup';
 
@@ -85,17 +85,17 @@ export function AccountTab({ session }: { session: Session | null }) {
   const [billingUpdated, setBillingUpdated] = useState(false);
 
   useEffect(() => {
-    void chrome.storage.local.get(PENDING_ACCOUNT_FOCUS_KEY).then((data) => {
+    void browser.storage.local.get(PENDING_ACCOUNT_FOCUS_KEY).then((data) => {
       if (data[PENDING_ACCOUNT_FOCUS_KEY]) {
-        void chrome.storage.local.remove(PENDING_ACCOUNT_FOCUS_KEY);
-        void chrome.action.setBadgeText({ text: '' });
+        void browser.storage.local.remove(PENDING_ACCOUNT_FOCUS_KEY);
+        void browser.action.setBadgeText({ text: '' });
       }
     });
   }, []);
 
   const openStripeUrl = useCallback(
     async (url: string) => {
-      await chrome.tabs.create({ url, active: true });
+      await browser.tabs.create({ url, active: true });
       setBillingUpdated(false);
       void pollUntilReady();
     },
