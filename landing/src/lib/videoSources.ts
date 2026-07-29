@@ -1,3 +1,5 @@
+import { asset } from './media';
+
 /** The one source ladder every clip on the page uses.
  *
  *  AV1 first, and it is the only real encode: measured against a lossless
@@ -15,10 +17,10 @@
 export const AV1_MP4 = 'video/mp4; codecs="av01.0.08M.08"';
 export const H264_MP4 = 'video/mp4; codecs="avc1.640028"';
 
-/** `/media/demo-real` → the two `<source>` entries, in preference order. */
-export function sources(base: string) {
+/** `demo-real` → the two `<source>` entries, in preference order. */
+export function sources(name: string) {
   return [
-    { src: `${base}-av1.mp4`, type: AV1_MP4 },
-    { src: `${base}-h264.mp4`, type: H264_MP4 },
+    { src: asset(`${name}-av1.mp4`), type: AV1_MP4 },
+    { src: asset(`${name}-h264.mp4`), type: H264_MP4 },
   ];
 }

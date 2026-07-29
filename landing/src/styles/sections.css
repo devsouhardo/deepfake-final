@@ -399,6 +399,32 @@
   }
 }
 
+/* Below-fold sections skip layout and paint until they are scrolled near.
+   The intrinsic sizes are rough measured heights — they only exist to keep the
+   scrollbar honest while the section is still skipped. */
+.section,
+.band-matte,
+.slab-dark,
+.slab-blue,
+.footer {
+  content-visibility: auto;
+}
+.section {
+  contain-intrinsic-size: auto 600px;
+}
+.slab-dark {
+  contain-intrinsic-size: auto 700px;
+}
+.band-matte {
+  contain-intrinsic-size: auto 800px;
+}
+.slab-blue {
+  contain-intrinsic-size: auto 480px;
+}
+.footer {
+  contain-intrinsic-size: auto 320px;
+}
+
 /* ============================================================ *
    PROOF — the same behaviour on three sites, as recorded. Vertical and
    horizontal captures cannot share one aspect box, so the tall one

@@ -1,0 +1,29 @@
+# Cache policy for the built site.
+#
+# Read natively by Cloudflare Pages (and Netlify). If the site is served from
+# nginx behind Cloudflare instead, the equivalent config is in landing/README.md
+# — these values are the source of truth either way.
+#
+# The split is only safe because of where the files live. Everything under
+# /assets/ is emitted by Vite with a content hash in its name, including the
+# clips and posters (they sit in src/media/, not public/, precisely for this),
+# so a re-encode is a new URL and there is no edge cache to purge on deploy.
+# Anything copied verbatim out of public/ keeps its name between builds and
+# therefore cannot be immutable.
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# Unhashed: named the same every build, so a finite TTL rather than immutable.
+# A month is far longer than either of these changes.
+/fonts/*
+  Cache-Control: public, max-age=2592000
+/favicon.svg
+  Cache-Control: public, max-age=2592000
+
+# The entry point has to be re-fetched or a deploy never lands: it is the only
+# thing that knows the new hashed asset names.
+/
+  Cache-Control: no-cache
+/index.html
+  Cache-Control: no-cache

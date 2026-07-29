@@ -200,15 +200,14 @@ export function Proof({ still }: { still: boolean }) {
         <ul className="proof__grid">
           {PROOF.map((p, i) => (
             <Reveal as="li" key={p.key} className={`pcard pcard--${p.key}`} delay={i * 0.06}>
-              <div className="pcard__frame" style={{ aspectRatio: p.ratio }}>
-                <LoopClip
-                  className="pcard__clip"
-                  src={`/media/proof-${p.key}`}
-                  poster={`/media/proof-${p.key}-poster.webp`}
-                  alt={p.alt}
-                  still={still}
-                />
-              </div>
+              <LoopClip
+                frameClassName="pcard__frame"
+                style={{ aspectRatio: p.ratio }}
+                className="pcard__clip"
+                name={`proof-${p.key}`}
+                alt={p.alt}
+                still={still}
+              />
               <p className="pcard__meta">
                 <span className="pcard__site">
                   {p.mark}
@@ -402,14 +401,7 @@ export function CallToAction({ still }: { still: boolean }) {
   return (
     <section className="slab-blue" id="install">
       <div className="shell cta">
-        <LoopClip
-          className="cta__ghost"
-          src="/media/odin-ghost"
-          poster="/media/odin-ghost-poster.webp"
-          alt=""
-          alpha
-          still={still}
-        />
+        <LoopClip className="cta__ghost" name="odin-ghost" alt="" alpha still={still} />
         <h2 className="cta__head">Install it. Watch it work.</h2>
         <a className="btn btn--on-blue cta__btn" href="#install">
           <ChromeMark className="btn__icon" />

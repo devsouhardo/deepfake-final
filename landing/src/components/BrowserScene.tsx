@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { YouTubeMark, CheckMark, CrossMark } from './Marks';
 import { Ghost } from './Ghost';
 import { sources } from '../lib/videoSources';
+import { asset, lqipStyle } from '../lib/media';
 
 /**
  *  The hero: two real recordings of the extension working, in a browser frame.
@@ -22,7 +23,7 @@ import { sources } from '../lib/videoSources';
 const CLIPS = [
   {
     key: 'real',
-    base: '/media/demo-real',
+    name: 'demo-real',
     title: 'Me at the zoo',
     url: 'youtube.com/watch?v=jNQXAC9IVRw',
     /** seconds into the clip when the panel returns its verdict */
@@ -34,7 +35,7 @@ const CLIPS = [
   },
   {
     key: 'fake',
-    base: '/media/demo-fake',
+    name: 'demo-fake',
     title: 'Will Smith eating Spaghetti 2026 AI',
     url: 'youtube.com/watch?v=xnY-j43lh_0',
     verdictAt: 7.8,
@@ -142,14 +143,14 @@ export function BrowserScene({ still = false }: { still?: boolean }) {
         </div>
 
         {/* ---- the recording ---- */}
-        <div className="stage">
+        <div className="stage" style={lqipStyle(CLIPS[active].name)}>
           {CLIPS.map((c, i) =>
             still ? (
               // the landed verdict, not the opening frame — a finished state
               <img
                 key={c.key}
                 className={`shot ${i === active ? 'is-on' : ''}`}
-                src={`${c.base}-still.webp`}
+                src={asset(`${c.name}-still.webp`)}
                 alt={c.label}
                 width={1400}
                 height={788}
@@ -163,7 +164,7 @@ export function BrowserScene({ still = false }: { still?: boolean }) {
                 }}
                 className={`shot ${i === active ? 'is-on' : ''}`}
                 /* the trim's first frame, so starting playback is not a jump */
-                poster={i === 0 || warm ? `${c.base}-poster.webp` : undefined}
+                poster={i === 0 || warm ? asset(`${c.name}-poster.webp`) : undefined}
                 width={1400}
                 height={788}
                 aria-label={c.label}
@@ -176,7 +177,7 @@ export function BrowserScene({ still = false }: { still?: boolean }) {
                 preload="none"
                 disablePictureInPicture
               >
-                {sources(c.base).map((s) => (
+                {sources(c.name).map((s) => (
                   <source key={s.src} src={s.src} type={s.type} />
                 ))}
               </video>

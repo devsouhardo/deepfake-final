@@ -30,7 +30,9 @@
 set -euo pipefail
 
 SRC="${1:-$HOME/Downloads}"
-OUT="$(cd "$(dirname "$0")/.." && pwd)/public/media"
+# src/, not public/: Vite content-hashes anything under src/, which is what makes
+# `Cache-Control: immutable` safe on the CDN. See src/lib/media.ts.
+OUT="$(cd "$(dirname "$0")/.." && pwd)/src/media"
 mkdir -p "$OUT"
 
 have() { [[ -f "$SRC/$1" ]] || { echo "missing: $SRC/$1" >&2; return 1; }; }
@@ -55,9 +57,15 @@ clip() {
 }
 
 # $1 out-name  $2 source  $3 filter chain (no fps/tpad)  $4 timestamp  $5 suffix
+#
+# Quality splits by role. `-poster` is transient — it covers the LQIP for the
+# moment before the video paints, so 58 is plenty and buys back ~20kB on first
+# paint. `-still` is what reduced-motion readers keep looking at, so it gets 80.
 poster() {
+  local q=58
+  [[ $5 == still ]] && q=80
   ffmpeg -v error -y -ss "$4" -i "$2" -frames:v 1 -vf "$3" \
-    -c:v libwebp -quality 74 -compression_level 6 "$OUT/$1-$5.webp"
+    -c:v libwebp -quality "$q" -compression_level 6 "$OUT/$1-$5.webp"
 }
 
 # ---------------------------------------------------------------------------
@@ -106,9 +114,11 @@ if have tiktok2-odin.mp4; then
   poster proof-tiktok "$SRC/tiktok2-odin.mp4" "$TIKTOK_CROP" 1.5 poster
 fi
 
+# Ends before t=12: the recording's window resizes there and the post shrinks to
+# a corner of a zoomed-out X page, which reads as a broken crop.
 if have twitter-odin.mp4; then
-  clip proof-x "$SRC/twitter-odin.mp4" "$X_CROP,fps=25" 6.0 8.0 46 31
-  poster proof-x "$SRC/twitter-odin.mp4" "$X_CROP" 6.0 poster
+  clip proof-x "$SRC/twitter-odin.mp4" "$X_CROP,fps=25" 4.0 7.5 46 31
+  poster proof-x "$SRC/twitter-odin.mp4" "$X_CROP" 4.0 poster
 fi
 
 # ---------------------------------------------------------------------------
@@ -127,6 +137,32 @@ if [[ -f "$GHOST" ]]; then
     -c:v libwebp -lossless 0 -quality 82 -compression_level 6 \
     "$OUT/odin-ghost-poster.webp"
 fi
+
+# ---------------------------------------------------------------------------
+# LQIP — a 24px-wide WebP of each poster, inlined as base64 so the frames paint
+# on the very first render with zero requests. Scaled up to full width the
+# browser's own bilinear filtering does the blurring, so no CSS filter is needed.
+# Poster, then video, each covering the last.
+# ---------------------------------------------------------------------------
+python3 - "$OUT" <<'PYEOF'
+import base64, json, subprocess, sys, pathlib
+out = pathlib.Path(sys.argv[1])
+lqip = {}
+for poster in sorted(out.glob('*-poster.webp')):
+    name = poster.name.removesuffix('-poster.webp')
+    if name == 'odin-ghost':
+        continue  # transparent asset: a blurred blob on the blue slab helps nobody
+    tiny = subprocess.run(
+        ['ffmpeg', '-v', 'error', '-y', '-i', str(poster),
+         '-vf', 'scale=24:-1', '-c:v', 'libwebp', '-quality', '38',
+         '-f', 'image2pipe', '-'],
+        capture_output=True, check=True).stdout
+    lqip[name] = 'data:image/webp;base64,' + base64.b64encode(tiny).decode()
+target = out / 'lqip.json'
+target.write_text(json.dumps(lqip, indent=2, sort_keys=True) + '\n')
+print(f'lqip.json: {len(lqip)} placeholders, '
+      f'{sum(len(v) for v in lqip.values()) // 1024}kB of base64')
+PYEOF
 
 echo
 printf '%-28s %s\n' FILE SIZE
