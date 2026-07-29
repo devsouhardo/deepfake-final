@@ -55,7 +55,26 @@ export default defineConfig({
       browser_specific_settings: {
         gecko: {
           id: 'odin@ledgercross.com',
-          strict_min_version: '121.0'
+          strict_min_version: '121.0',
+          // Required for new AMO listings since 2025-11-03. Each entry is a
+          // thing the code actually sends off-device — under-declaring is a
+          // policy violation, over-declaring costs installs at the consent
+          // prompt, so keep this welded to the network calls:
+          //   websiteContent  — frames and audio pulled off the page and posted
+          //                     to the agent (background/agent-client.ts).
+          //   websiteActivity — the video and page URL recorded per check
+          //                     (background/backend-client.ts).
+          //   personallyIdentifyingInfo — account email (sidepanel/AccountTab).
+          //   authenticationInfo        — password and Google OAuth token
+          //                               (lib/auth/).
+          data_collection_permissions: {
+            required: [
+              'websiteContent',
+              'websiteActivity',
+              'personallyIdentifyingInfo',
+              'authenticationInfo'
+            ]
+          }
         }
       }
     })
