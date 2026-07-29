@@ -481,21 +481,30 @@
   margin-top: 0.9rem;
   padding-inline: 0.15rem;
 }
+/* The platform is the first thing to read here — which feed am I looking at —
+   so the mark leads and the name follows it at body size. The two widths keep
+   the ratio they had: the YouTube badge is wide where the other two are square,
+   and matching them on width would leave it optically twice the size. */
 .pcard__site {
   display: inline-flex;
   align-items: center;
-  gap: 0.45rem;
-  font-size: var(--t-small);
+  gap: 0.5rem;
+  font-size: 1rem;
   font-weight: 500;
   color: var(--ink-900);
 }
 .pcard__yt {
-  width: 22px;
+  width: 32px;
   color: var(--ink-900);
   --yt-glyph: var(--paper);
 }
 .pcard__i {
-  width: 15px;
+  width: 22px;
+}
+/* Standing alone without a name beside it, and thinner-stroked than the other
+   two, so it takes the badge's height rather than the glyph's width. */
+.pcard__x {
+  width: 26px;
 }
 @media (max-width: 900px) {
   .proof__grid {

@@ -175,11 +175,12 @@ const PROOF = [
     alt: 'Odin flagging an AI-generated TikTok video as a deepfake at 95% confidence',
   },
   {
-    // no mark: the X wordmark is the letter X, so an icon beside the name
-    // stutters. The recording says which site it is anyway.
+    // The mark carries the name here: X's logo *is* the letter X, so setting
+    // the two side by side reads as a stutter. The other two keep their names
+    // because their marks are glyphs, not words.
     key: 'x',
-    site: 'X',
-    mark: null,
+    site: <span className="sr">X</span>,
+    mark: <XMark className="pcard__x" />,
     caption: 'Caught while the thread scrolls.',
     ratio: '880 / 550',
     alt: 'Odin catching a deepfake in a video posted to X',
