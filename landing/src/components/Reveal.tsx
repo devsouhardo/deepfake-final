@@ -1,31 +1,34 @@
-import { motion, type HTMLMotionProps } from 'framer-motion';
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 
-const ease = [0.16, 1, 0.3, 1] as const;
+type Tag = 'div' | 'li' | 'p' | 'section' | 'article' | 'figure' | 'header';
 
-type Tag = 'div' | 'li' | 'span' | 'p' | 'article' | 'ul' | 'ol' | 'section' | 'header' | 'figure';
-
-type Props = {
+/** Rise-and-fade on entry.
+ *
+ *  The hidden state lives behind `html.reveals-on`, which only JS adds — so if
+ *  the bundle dies, a crawler doesn't run scripts, or the reader asked for
+ *  reduced motion, the page ships complete and readable instead of blank. The
+ *  animation is an enhancement, never a gate. See `useReveals`.
+ */
+export function Reveal({
+  children,
+  as: Tag = 'div',
+  delay = 0,
+  className = '',
+  style,
+}: {
   children: ReactNode;
-  delay?: number;
-  y?: number;
   as?: Tag;
-} & Omit<HTMLMotionProps<'div'>, 'children'>;
-
-/** Scroll-into-view reveal. Subtle transform + fade, fires once. In a real
- *  browser this enhances the layout; content is never permanently hidden
- *  because we animate to full opacity the first time it enters the viewport. */
-export function Reveal({ children, delay = 0, y = 22, as = 'div', ...rest }: Props) {
-  const Comp = motion[as] as typeof motion.div;
+  /** seconds */
+  delay?: number;
+  className?: string;
+  style?: CSSProperties;
+}) {
   return (
-    <Comp
-      initial={{ opacity: 0, y }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, margin: '0px 0px -12% 0px' }}
-      transition={{ duration: 0.75, ease, delay }}
-      {...rest}
+    <Tag
+      className={`reveal ${className}`}
+      style={delay ? ({ ...style, '--rd': `${delay}s` } as CSSProperties) : style}
     >
       {children}
-    </Comp>
+    </Tag>
   );
 }

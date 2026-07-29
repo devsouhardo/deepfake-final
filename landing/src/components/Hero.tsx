@@ -1,117 +1,49 @@
-import { motion } from 'framer-motion';
-import { ScanViewport } from './ScanViewport';
-import { MagneticButton } from './MagneticButton';
-import { HeroTitle } from './HeroTitle';
-import { useReducedMotion } from '../lib/useReducedMotion';
+import { BrowserScene } from './BrowserScene';
+import { ChromeMark, YouTubeMark, TikTokMark, XMark } from './Marks';
 
-const HERO_LINES = [
-  { text: 'Real, or a deepfake?' },
-  { text: 'Know before you share.', accent: true },
-];
-
-const ease = [0.16, 1, 0.3, 1] as const;
-
-export function Hero({ revealed }: { revealed: boolean }) {
-  const reduced = useReducedMotion();
-  const on = revealed || reduced;
-
-  const rise = {
-    hidden: { opacity: 0, y: 22 },
-    show: (i: number) => ({
-      opacity: 1,
-      y: 0,
-      transition: { duration: 0.8, ease, delay: 0.1 + i * 0.08 },
-    }),
-  };
+export function Hero({ still }: { still: boolean }) {
   return (
-    <section className="hero" id="top">
-      <div className="hero__inner shell">
-        <div className="hero__copy">
-          <motion.span
-            className="kicker"
-            variants={rise}
-            custom={0}
-            initial="hidden"
-            animate={on ? 'show' : 'hidden'}
-          >
-            Deepfake detection, while you watch
-          </motion.span>
-
-          <HeroTitle lines={HERO_LINES} revealed={on} />
-
-          <motion.p
-            className="hero__sub"
-            variants={rise}
-            custom={3}
-            initial="hidden"
-            animate={on ? 'show' : 'hidden'}
-          >
-            Odin watches videos on YouTube, TikTok, and X as you do, frame by
-            frame, and tells you plainly: Real, Deepfake, or Not Sure.
-          </motion.p>
-
-          <motion.div
-            className="hero__actions"
-            variants={rise}
-            custom={4}
-            initial="hidden"
-            animate={on ? 'show' : 'hidden'}
-          >
-            <MagneticButton href="#install" variant="primary">
+    <>
+      <section className="hero" id="top">
+        <div className="hero__inner shell">
+          <h1 className="display hero__title">Trust your eyes again.</h1>
+          <p className="lead hero__lead">
+            Odin watches the video while it plays and tells you plainly: Real, Deepfake, or Not Sure.
+          </p>
+          <div className="hero__actions">
+            <a className="btn btn--on-blue" href="#install">
+              <ChromeMark className="btn__icon" />
               Add to Chrome
-            </MagneticButton>
-            <a href="#demo" className="hero__secondary" data-cursor="focus">
-              Watch it work
-              <span aria-hidden="true" className="hero__secondary-arrow">↓</span>
             </a>
-          </motion.div>
+            <a className="btn btn--ghost-on-blue" href="#how">
+              See how it works
+            </a>
+          </div>
+          <p className="small hero__terms">Start free. Long videos and unlimited checks are paid.</p>
 
-          <motion.p
-            className="hero__note mono"
-            variants={rise}
-            custom={4.6}
-            initial="hidden"
-            animate={on ? 'show' : 'hidden'}
-          >
-            Free to add · works on YouTube, TikTok, and X
-          </motion.p>
-
-          <motion.dl
-            className="hero__stats"
-            variants={rise}
-            custom={5}
-            initial="hidden"
-            animate={on ? 'show' : 'hidden'}
-          >
-            <div>
-              <dt className="mono">4 fps</dt>
-              <dd>checked live, as it plays</dd>
-            </div>
-            <div>
-              <dt className="mono">&lt; 1 s</dt>
-              <dd>verdict on known clips</dd>
-            </div>
-            <div>
-              <dt className="mono">3</dt>
-              <dd>platforms covered</dd>
-            </div>
-          </motion.dl>
+          <BrowserScene still={still} />
         </div>
+      </section>
 
-        <motion.div
-          className="hero__demo"
-          initial={{ opacity: 0, y: 36 }}
-          animate={on ? { opacity: 1, y: 0 } : { opacity: 0, y: 36 }}
-          transition={{ duration: 1.05, ease, delay: 0.32 }}
-        >
-          <ScanViewport />
-        </motion.div>
+      {/* Carries the last of the hero gradient down to the page ground. */}
+      <div className="strip-band">
+        <div className="strip shell">
+          <span className="strip__label small">Works where you already watch</span>
+          <ul className="strip__marks">
+            <li>
+              <YouTubeMark className="strip__yt" />
+              YouTube
+            </li>
+            <li>
+              <TikTokMark className="strip__i" />
+              TikTok
+            </li>
+            <li>
+              <XMark className="strip__i" />X
+            </li>
+          </ul>
+        </div>
       </div>
-
-      <div className="hero__scrollcue" aria-hidden="true">
-        <span className="mono">scroll</span>
-        <span className="hero__scrollcue-line" />
-      </div>
-    </section>
+    </>
   );
 }
