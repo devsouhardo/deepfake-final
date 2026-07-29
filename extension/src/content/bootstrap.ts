@@ -209,7 +209,7 @@ export async function bootstrap(): Promise<void> {
     }
   }, 2500);
 
-  chrome.storage.onChanged.addListener((changes, area) => {
+  browser.storage.onChanged.addListener((changes, area) => {
     if (area !== 'sync') {
       return;
     }
@@ -226,7 +226,7 @@ export async function bootstrap(): Promise<void> {
     }
   });
 
-  chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResponse) => {
+  browser.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResponse) => {
     if (message.type !== 'GET_ACTIVE_TAB_STATUS') {
       return false;
     }

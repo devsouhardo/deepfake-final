@@ -1,0 +1,27 @@
+{
+  "name": "deepfake-final",
+  "image": "mcr.microsoft.com/devcontainers/base:ubuntu-24.04",
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": { "version": "22" },
+    "ghcr.io/devcontainers/features/docker-in-docker:2": {}
+  },
+  "postCreateCommand": "bash .devcontainer/post-create.sh",
+  "postStartCommand": "bash .devcontainer/ensure-dind.sh",
+  "forwardPorts": [3000, 6379, 8002, 8003],
+  "portsAttributes": {
+    "3000": { "label": "WXT dev server" },
+    "6379": { "label": "Redis" },
+    "8002": { "label": "Agent" },
+    "8003": { "label": "Backend" }
+  },
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "charliermarsh.ruff",
+        "ms-python.python",
+        "dbaeumer.vscode-eslint",
+        "esbenp.prettier-vscode"
+      ]
+    }
+  }
+}

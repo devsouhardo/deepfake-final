@@ -1,36 +1,62 @@
-.claude/
-.dual-graph/
-.dual-graph-context/
-.cursor/
+# Dependencies
+node_modules/
+.pnpm-store/
 
-# Secrets — keep .env.example templates tracked
-**/.env
-**/.env.local
-**/.env.*.local
-!**/.env.example
-
-# Python build artifacts (monorepo-wide)
+# Python
 __pycache__/
 *.py[cod]
-*$py.class
-*.egg-info/
-.eggs/
-*.egg
-.pytest_cache/
-.mypy_cache/
-.ruff_cache/
-.coverage
-.coverage.*
-htmlcov/
 .venv/
 venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
 
-# Node / extension build outputs
-node_modules/
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Build output
 dist/
-.vite/
+build/
 *.tsbuildinfo
+
+# Logs
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# Editors
+.idea/
+*.swp
 
 # OS
 .DS_Store
 Thumbs.db
+
+# Agent / assistant tooling — local working context, not project source.
+# Project docs that humans need live in README.md, landing/DESIGN.md and
+# landing/PRODUCT.md; these are the scaffolding around them.
+AGENTS.md
+agents.md
+agent.md
+CLAUDE.md
+claude.md
+GEMINI.md
+.claude/
+.impeccable/
+.cursor/
+.cursorrules
+.windsurf/
+.windsurfrules
+.aider*
+.codex/
+.opencode/
+.roo/
+
+# Design / product scaffolding — the working notes these tools read and write.
+# Real project docs stay tracked: README.md, */README.md, BATCH_CONTRACT.md.
+landing/DESIGN.md
+landing/DESIGN-1PASSWORD.md
+landing/PRODUCT.md

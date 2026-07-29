@@ -99,7 +99,7 @@ export async function hasSupabaseSession(): Promise<boolean> {
     return false;
   }
   try {
-    const data = await chrome.storage.local.get(SUPABASE_SESSION_STORAGE_KEY);
+    const data = await browser.storage.local.get(SUPABASE_SESSION_STORAGE_KEY);
     const session = data[SUPABASE_SESSION_STORAGE_KEY] as { access_token?: string } | undefined;
     return typeof session?.access_token === 'string' && session.access_token.length > 0;
   } catch {
@@ -258,7 +258,7 @@ export function warmServiceWorker(): void {
   if (!hasChromeRuntimeApi()) {
     return;
   }
-  void chrome.runtime.sendMessage({ type: 'PING' }).catch(() => {
+  void browser.runtime.sendMessage({ type: 'PING' }).catch(() => {
     // service worker may be cold; ignore
   });
 }
@@ -510,7 +510,7 @@ export function requestAccountSetup(code: string): void {
   if (!hasChromeRuntimeApi()) {
     return;
   }
-  void chrome.runtime.sendMessage({ type: 'OPEN_ACCOUNT_SETUP', code });
+  void browser.runtime.sendMessage({ type: 'OPEN_ACCOUNT_SETUP', code });
 }
 
 
@@ -548,7 +548,7 @@ export async function requestCheckStart(
 
   const videoUuid = buildVideoUuid(platform, metadata.video_id);
   try {
-    const response = (await chrome.runtime.sendMessage({
+    const response = (await browser.runtime.sendMessage({
       type: 'CHECK_START',
       payload: {
         video_uuid: videoUuid,
@@ -605,7 +605,7 @@ export async function lookupCheckFirstFromBackend(
   }
   const videoUuid = buildVideoUuid(platform, metadata.video_id);
   try {
-    const response = (await chrome.runtime.sendMessage({
+    const response = (await browser.runtime.sendMessage({
       type: 'CHECK_FIRST_LOOKUP',
       payload: { video_uuid: videoUuid, url: metadata.url }
     })) as CheckFirstLookupResponse;
@@ -1051,7 +1051,7 @@ export async function sendVerifyMessage(message: VerifyMediaMessage): Promise<Ve
 
   try {
     const response = await Promise.race([
-      chrome.runtime.sendMessage(message),
+      browser.runtime.sendMessage(message),
       timeout
     ]);
     console.log('[ODIN] Got response from service worker:', response);
@@ -1093,7 +1093,7 @@ export async function sendRuntimeMessage(message: RuntimeMessage): Promise<unkno
   }
 
   try {
-    return await chrome.runtime.sendMessage(message);
+    return await browser.runtime.sendMessage(message);
   } catch (err) {
     console.warn('[ODIN] Failed to send runtime message:', err);
     return {

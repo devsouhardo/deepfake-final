@@ -1,12 +1,10 @@
 import { useEffect } from 'react';
 import Lenis from 'lenis';
-import { gsap } from 'gsap';
-import { ScrollTrigger } from 'gsap/ScrollTrigger';
 
-gsap.registerPlugin(ScrollTrigger);
-
-/** Lenis smooth scroll driven by GSAP's ticker so ScrollTrigger stays in sync.
- *  Disabled entirely under reduced-motion (native scroll, no inertia). */
+/** Lenis smooth scroll on a plain rAF loop. GSAP used to drive this ticker so
+ *  ScrollTrigger stayed in sync; nothing scroll-scrubs any more — the scan is a
+ *  CSS timeline — so 150kb of GSAP went with it. Off entirely under
+ *  reduced-motion: native scroll, no inertia. */
 export function useSmoothScroll(enabled: boolean) {
   useEffect(() => {
     if (!enabled) return;
@@ -18,14 +16,13 @@ export function useSmoothScroll(enabled: boolean) {
       touchMultiplier: 1.6,
     });
 
-    lenis.on('scroll', ScrollTrigger.update);
-
-    const raf = (time: number) => lenis.raf(time * 1000);
-    gsap.ticker.add(raf);
-    gsap.ticker.lagSmoothing(0);
+    let frame = requestAnimationFrame(function raf(time) {
+      lenis.raf(time);
+      frame = requestAnimationFrame(raf);
+    });
 
     return () => {
-      gsap.ticker.remove(raf);
+      cancelAnimationFrame(frame);
       lenis.destroy();
     };
   }, [enabled]);

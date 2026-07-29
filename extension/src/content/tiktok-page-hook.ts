@@ -111,3 +111,5 @@
 
   debugLog('hook installed (MAIN world)');
 })();
+
+export {};

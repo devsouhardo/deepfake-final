@@ -35,7 +35,7 @@ export async function hydrateEnabledState(): Promise<void> {
   }
 
   try {
-    const storageState = await chrome.storage.sync.get('odinEnabled');
+    const storageState = await browser.storage.sync.get('odinEnabled');
     contentStore.extensionEnabled = storageState.odinEnabled !== false;
   } catch (err) {
     console.debug('[ODIN] Failed to read enabled state from storage:', err);
@@ -207,8 +207,8 @@ export function ensureCheckButton(media: MediaElement): HTMLButtonElement {
   }
 
   const iconUrl = hasChromeRuntimeApi()
-    ? chrome.runtime.getURL('icons/odin-icon.png')
-    : '';
+    ? browser.runtime.getURL('/icons/odin-icon.png')
+    : 'data:image/gif;base64,R0lGODlhAQABAAAAACw=';
 
   const btn = document.createElement('button');
   btn.className = contentStore.CLASS_CHECK_BUTTON;

@@ -20,12 +20,12 @@ export async function setTabIconTrust(tabId: number | undefined, trust: IconTrus
   tabTrust.set(tabId, trust);
 
   try {
-    await chrome.action.setBadgeText({ tabId, text: '' });
+    await browser.action.setBadgeText({ tabId, text: '' });
     if (trust === 'unknown') {
       return;
     }
 
-    await chrome.action.setTitle({
+    await browser.action.setTitle({
       tabId,
       title:
         trust === 'green'

@@ -1,4 +1,4 @@
-# Stack: Redis + Python agent + orchestrator backend.
+# Stack: Redis + Python agent + orchestrator backend + the landing page.
 # Copy agent/.env and backend/.env from their .env.example files and set secrets (e.g. GEMINI_API_KEY, Supabase S3).
 # Compose overrides REDIS_URL and AGENT_BASE_URL for in-network hostnames.
 
@@ -54,6 +54,21 @@ services:
       # Pass through from backend/.env when using Supabase Postgres for check_first:
       # DATABASE_URL: ...
       # CHECK_FIRST_ENABLED: "true"
+
+  # Local preview of the production image. Production is a separate Dokploy app
+  # built from landing/Dockerfile — see landing/README.md — so this is bound to
+  # loopback and exists only so the built site can be checked next to the stack.
+  landing:
+    build:
+      context: ./landing
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8081:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost/"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
 
 volumes:
   redis_data:

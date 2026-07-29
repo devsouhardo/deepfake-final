@@ -98,9 +98,9 @@ export function useCheckHistory(session: Session | null) {
       }
     };
 
-    chrome.runtime.onMessage.addListener(onMessage);
+    browser.runtime.onMessage.addListener(onMessage);
     return () => {
-      chrome.runtime.onMessage.removeListener(onMessage);
+      browser.runtime.onMessage.removeListener(onMessage);
     };
   }, [upsertCheck]);
 

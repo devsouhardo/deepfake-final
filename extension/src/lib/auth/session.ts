@@ -4,10 +4,10 @@ import { sessionToPayload } from './session-mapper';
 
 export async function syncSessionToServiceWorker(session: Session | null): Promise<void> {
   if (!session) {
-    await chrome.runtime.sendMessage({ type: 'SIGN_OUT' });
+    await browser.runtime.sendMessage({ type: 'SIGN_OUT' });
     return;
   }
-  await chrome.runtime.sendMessage({
+  await browser.runtime.sendMessage({
     type: 'SUPABASE_SESSION',
     session: sessionToPayload(session)
   });
