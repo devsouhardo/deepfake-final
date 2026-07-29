@@ -12,6 +12,7 @@ the workspace and finds `~/package.json`.
 | `src/styles/tokens.css` | **every design value.** Add tokens here, don't hardcode in components |
 | `src/media/` | generated clips and posters — output, not source |
 | `scripts/encode-media.sh` | the media pipeline: crops, trims, encoder settings. Re-run it, don't hand-edit `src/media/` |
+| `scripts/make-og.sh` → `public/og.png` | the 1200×630 link-preview card. Same rule: re-run it |
 | `src/lib/media.ts` | filename → hashed build URL, plus the inlined LQIP placeholders |
 | `src/lib/videoSources.ts` | the AV1 → H.264 source ladder |
 | `public/_headers` | cache policy (see below) |
@@ -67,9 +68,13 @@ can look at the built site without deploying it.
 | Build context | `landing` |
 | Container port | `80` |
 | Domain | your hostname, HTTPS on, Let's Encrypt |
+| Build arg | `SITE_URL=https://your-hostname` |
 
-The build needs no environment variables and no secrets — everything the page
-serves is baked into the image at `pnpm build`.
+No secrets — everything the page serves is baked into the image at `pnpm build`.
+`SITE_URL` is the one build input, and only the link-preview tags read it: they
+need absolute URLs, and unset they degrade to root-relative ones that some
+scrapers (Twitter in particular) will not follow. Set it and the previews work
+everywhere; it is not needed for the page itself to render.
 
 Keep Dokploy's certificate even though Cloudflare terminates TLS at the edge.
 Cloudflare's SSL mode must be **Full (strict)**; *Flexible* would make the

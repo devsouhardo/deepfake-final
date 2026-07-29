@@ -9,6 +9,11 @@ COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 RUN pnpm install --frozen-lockfile
 
 COPY . .
+
+# Only the link-preview tags read this. Unset, they fall back to root-relative
+# URLs — see the site-url plugin in vite.config.ts.
+ARG SITE_URL=""
+ENV SITE_URL=$SITE_URL
 RUN pnpm build
 
 FROM nginx:1.27-alpine

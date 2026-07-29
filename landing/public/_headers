@@ -20,6 +20,10 @@
   Cache-Control: public, max-age=2592000
 /favicon.svg
   Cache-Control: public, max-age=2592000
+# The social card. Scrapers cache it far longer than this anyway, and its URL
+# has to stay stable or every already-shared link loses its preview.
+/og.png
+  Cache-Control: public, max-age=2592000
 
 # The entry point has to be re-fetched or a deploy never lands: it is the only
 # thing that knows the new hashed asset names.
