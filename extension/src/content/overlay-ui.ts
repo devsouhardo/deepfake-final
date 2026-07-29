@@ -1,9 +1,10 @@
 import type { VerifyResult } from '../shared/types';
 import {
   disposeAnalysisPill,
+  repositionAnalysisStatusPill,
   syncAnalysisStatusPill
 } from './analysis-status-pill';
-import { clearAllSeekbarMarkers, updateSeekbarOverlay } from './seekbar-markers';
+import { clearAllSeekbarMarkers, setSeekbarHintElement, updateSeekbarOverlay } from './seekbar-markers';
 import { getActiveAdapter } from './platforms';
 import { contentStore } from './content-state';
 import type { MediaElement } from './content-types';
@@ -13,9 +14,11 @@ import {
   hasChromeRuntimeApi,
   hasChromeStorageApi,
   isCandidate,
+  isFeedScrollPage,
   isOnScreen,
   isMediaVisible,
-  currentPageVideoId
+  isPrimaryFeedVideo,
+  resolveSeekbarVideoId
 } from './page-detection';
 import { ensureShortsBufferingForVisibleVideo, stopShortsScanSession } from './frame-capture';
 import {
@@ -31,8 +34,13 @@ export async function hydrateEnabledState(): Promise<void> {
     return;
   }
 
-  const storageState = await chrome.storage.sync.get('odinEnabled');
-  contentStore.extensionEnabled = storageState.odinEnabled !== false;
+  try {
+    const storageState = await browser.storage.sync.get('odinEnabled');
+    contentStore.extensionEnabled = storageState.odinEnabled !== false;
+  } catch (err) {
+    console.debug('[ODIN] Failed to read enabled state from storage:', err);
+    contentStore.extensionEnabled = true;
+  }
 }
 
 
@@ -49,7 +57,6 @@ export function updateUiVisibility(): void {
   // Check if contentStore.hoveredMedia is still valid (connected and on screen)
   if (contentStore.hoveredMedia && (!contentStore.hoveredMedia.isConnected || !isCandidate(contentStore.hoveredMedia) || !isOnScreen(contentStore.hoveredMedia))) {
     contentStore.hoveredMedia = null;
-    contentStore.lastPointerTarget = null;
   }
 
   pruneVerificationState();
@@ -58,11 +65,15 @@ export function updateUiVisibility(): void {
   syncCheckButtons();
 
   for (const [media, button] of contentStore.checkButtonsByMedia.entries()) {
-    if (!media.isConnected || !button.isConnected || !extractContentData(media)) {
+    if (!media.isConnected || !button.isConnected || !extractContentData(media, null)) {
       continue;
     }
 
-    if (isOnScreen(media)) {
+    const checkingIdentity = getCheckingIdentity();
+    const mediaIdentity = getMediaContentIdentity(media);
+    const isCheckingThis = checkingIdentity !== null && mediaIdentity === checkingIdentity;
+
+    if (isOnScreen(media) && (isPrimaryFeedVideo(media) || isCheckingThis)) {
       showCheckButton(media);
     } else {
       button.style.display = 'none';
@@ -118,18 +129,73 @@ export function isSelectedPlayingVideo(media: HTMLVideoElement): boolean {
 export function applyCheckButtonPlacement(media: MediaElement, button: HTMLButtonElement): void {
   if (!media.isConnected) return;
 
+  const root = overlayRoot();
+  if (button.parentElement !== root) {
+    root.appendChild(button);
+  }
+
   const rect = media.getBoundingClientRect();
-  const btnSize = 42;
+  const btnSize = 52;
   const margin = 8;
 
   const left = Math.min(rect.right - btnSize - margin, window.innerWidth - btnSize - margin);
   const top = Math.max(rect.top + margin, margin);
 
-  button.style.left = `${left}px`;
-  button.style.top = `${top}px`;
-  button.style.right = '';
-  button.style.bottom = '';
-  button.style.transform = '';
+  setFixedTranslate(button, left, top);
+}
+
+
+function setFixedTranslate(element: HTMLElement, left: number, top: number): void {
+  element.style.position = 'fixed';
+  element.style.left = '0';
+  element.style.top = '0';
+  element.style.right = '';
+  element.style.bottom = '';
+  element.style.transform = `translate3d(${Math.round(left)}px, ${Math.round(top)}px, 0)`;
+}
+
+
+export function refreshCheckButtonVisibilityOnScroll(): void {
+  if (!contentStore.extensionEnabled) {
+    return;
+  }
+
+  for (const [media, button] of contentStore.checkButtonsByMedia.entries()) {
+    if (!media.isConnected || !button.isConnected) {
+      contentStore.checkButtonsByMedia.delete(media);
+      continue;
+    }
+
+    const checkingIdentity = getCheckingIdentity();
+    const mediaIdentity = getMediaContentIdentity(media);
+    const isCheckingThis = checkingIdentity !== null && mediaIdentity === checkingIdentity;
+
+    if (isOnScreen(media) && (isPrimaryFeedVideo(media) || isCheckingThis)) {
+      if (button.style.display === 'none') {
+        showCheckButton(media);
+      } else {
+        applyCheckButtonPlacement(media, button);
+      }
+    } else {
+      button.style.display = 'none';
+    }
+  }
+}
+
+
+export function repositionVisibleCheckButtons(): void {
+  for (const [media, button] of contentStore.checkButtonsByMedia.entries()) {
+    if (!media.isConnected || !button.isConnected) {
+      contentStore.checkButtonsByMedia.delete(media);
+      continue;
+    }
+
+    if (button.style.display === 'none' || !isOnScreen(media)) {
+      continue;
+    }
+
+    applyCheckButtonPlacement(media, button);
+  }
 }
 
 
@@ -141,13 +207,24 @@ export function ensureCheckButton(media: MediaElement): HTMLButtonElement {
   }
 
   const iconUrl = hasChromeRuntimeApi()
-    ? chrome.runtime.getURL('icons/icon6.png')
+    ? browser.runtime.getURL('/icons/odin-icon.png')
     : 'data:image/gif;base64,R0lGODlhAQABAAAAACw=';
 
   const btn = document.createElement('button');
   btn.className = contentStore.CLASS_CHECK_BUTTON;
   btn.type = 'button';
-  btn.innerHTML = `<img src="${iconUrl}" alt="ODIN check" />`;
+  if (iconUrl) {
+    const shell = document.createElement('span');
+    shell.className = 'odin-check-icon-shell';
+
+    const icon = document.createElement('img');
+    icon.className = 'odin-check-icon';
+    icon.src = iconUrl;
+    icon.alt = '';
+    icon.setAttribute('aria-hidden', 'true');
+    shell.appendChild(icon);
+    btn.appendChild(shell);
+  }
   btn.title = 'Check Deepfake';
   btn.style.display = 'none';
   btn.addEventListener('click', (e) => {
@@ -208,6 +285,7 @@ export function ensureCheckButton(media: MediaElement): HTMLButtonElement {
 
 export function updateAllButtonDisabledStates(): void {
   const checkingIdentity = getCheckingIdentity();
+  const onFeedScroll = isFeedScrollPage();
 
   for (const [media, button] of contentStore.checkButtonsByMedia.entries()) {
     if (!media.isConnected || !button.isConnected) {
@@ -217,6 +295,24 @@ export function updateAllButtonDisabledStates(): void {
 
     const mediaIdentity = getMediaContentIdentity(media);
     const shouldDisable = Boolean(checkingIdentity && mediaIdentity !== checkingIdentity);
+    const isCheckingThis = Boolean(checkingIdentity && mediaIdentity === checkingIdentity);
+
+    if (onFeedScroll && !isCheckingThis && !isPrimaryFeedVideo(media)) {
+      button.disabled = true;
+      button.classList.remove('is-disabled');
+      button.classList.remove(contentStore.CLASS_CHECK_BUTTON_CHECKING_ACTIVE);
+      button.style.display = 'none';
+      continue;
+    }
+
+    if (onFeedScroll && shouldDisable) {
+      button.disabled = true;
+      button.classList.remove('is-disabled');
+      button.classList.remove(contentStore.CLASS_CHECK_BUTTON_CHECKING_ACTIVE);
+      button.style.display = 'none';
+      continue;
+    }
+
     button.disabled = shouldDisable;
     button.classList.toggle('is-disabled', shouldDisable);
     button.classList.toggle(
@@ -238,7 +334,7 @@ export function collectVerifiableMedia(): MediaElement[] {
 
     if (!isCandidate(node)) continue;
     if (!isSelectedPlayingVideo(node)) continue;
-    const contentData = extractContentData(node);
+    const contentData = extractContentData(node, null);
     if (!contentData) {
       const adapter = getActiveAdapter();
       if (adapter && (adapter.key === 'twitter' || adapter.key === 'tiktok')) {
@@ -273,7 +369,7 @@ export function syncCheckButtons(): void {
     if (
       !media.isConnected ||
       !button.isConnected ||
-      !extractContentData(media) ||
+      !extractContentData(media, null) ||
       !verifiableSet.has(media)
     ) {
       button.remove();
@@ -478,8 +574,7 @@ export function positionStatusDot(media: MediaElement, dot: HTMLButtonElement): 
   top = Math.max(Math.min(top, window.innerHeight - 40), 4);
 
   dot.style.display = 'block';
-  dot.style.left = `${left}px`;
-  dot.style.top = `${top}px`;
+  setFixedTranslate(dot, left, top);
 }
 
 
@@ -498,8 +593,7 @@ export function positionStatusTooltip(media: MediaElement, tooltip: HTMLDivEleme
   left = Math.max(Math.min(left, window.innerWidth - tooltipWidth - 4), 4);
   top = Math.max(Math.min(top, window.innerHeight - 100), 4);
 
-  tooltip.style.left = `${left}px`;
-  tooltip.style.top = `${top}px`;
+  setFixedTranslate(tooltip, left, top);
 }
 
 
@@ -536,11 +630,9 @@ export function scheduleReposition(): void {
     pruneVerificationState();
     syncActiveStateFromVisibleMedia();
 
-    syncAnalysisStatusPill({
-      enabled: contentStore.extensionEnabled,
-      checking: contentStore.isCheckingActive,
-      media: contentStore.activeMedia && isMediaVisible(contentStore.activeMedia) ? contentStore.activeMedia : null
-    });
+    repositionAnalysisStatusPill(
+      contentStore.activeMedia && isMediaVisible(contentStore.activeMedia) ? contentStore.activeMedia : null
+    );
 
     if (contentStore.activeMedia && contentStore.activeResult && contentStore.statusDotEl && contentStore.extensionEnabled && isMediaVisible(contentStore.activeMedia)) {
       renderBadge(contentStore.activeMedia, contentStore.activeResult, true, contentStore.activeMediaContentIdentity ?? undefined);
@@ -555,14 +647,21 @@ export function scheduleReposition(): void {
     }
 
     if (contentStore.extensionEnabled) {
-      updateUiVisibility();
+      refreshCheckButtonVisibilityOnScroll();
+    }
+
+    const adapter = getActiveAdapter();
+    if (adapter?.isFeedScrollPage()) {
+      setSeekbarHintElement(adapter.findVisibleFeedVideo());
     }
 
     const pageVideoId =
-      currentPageVideoId() ??
-      contentStore.activeFrameCaptureSession?.metadata.video_id ??
-      contentStore.shortsScanSession.currentVideoId ??
-      null;
+      resolveSeekbarVideoId() ??
+      (isFeedScrollPage()
+        ? null
+        : contentStore.activeFrameCaptureSession?.metadata.video_id ??
+          contentStore.shortsScanSession.currentVideoId ??
+          null);
     updateSeekbarOverlay(pageVideoId, contentStore.extensionEnabled);
   });
 }
@@ -578,50 +677,54 @@ export function injectStyles(): void {
   style.textContent = `
     .odin-check-button {
       position: fixed;
+      left: 0;
+      top: 0;
       display: none;
       pointer-events: auto;
       border: 0;
       border-radius: 50%;
-      width: 42px;
-      height: 42px;
+      width: 52px;
+      height: 52px;
       padding: 0;
       background: transparent;
       cursor: pointer;
-      box-shadow: 0 8px 18px rgba(0, 0, 0, 0.18);
+      filter: drop-shadow(0 8px 18px rgba(0, 0, 0, 0.18));
       align-items: center;
       justify-content: center;
       overflow: visible;
       z-index: 2147483647;
+      will-change: transform;
+    }
+
+    .odin-check-icon-shell {
+      position: relative;
+      display: block;
+      width: 52px;
+      height: 52px;
+      border-radius: 50%;
+      overflow: hidden;
+      background: transparent;
+      pointer-events: none;
+    }
+
+    .odin-check-icon-shell img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      pointer-events: none;
+      background: transparent;
     }
 
     .odin-check-button.is-disabled {
       opacity: 0.45;
       cursor: not-allowed;
-      filter: grayscale(0.5);
-    }
-
-    .odin-check-button img {
-      width: 44px;
-      height: 44px;
-      object-fit: contain;
-      pointer-events: none;
+      filter: grayscale(0.5) drop-shadow(0 8px 18px rgba(0, 0, 0, 0.18));
     }
 
     .odin-check-button.is-checking-active {
       cursor: progress;
-    }
-
-    .odin-check-button.is-checking-active::after {
-      content: '';
-      position: absolute;
-      inset: -2px;
-      border-radius: 50%;
-      border: 2px solid transparent;
-      background: conic-gradient(from 0deg, #a8762b 0deg, #ea8d28 180deg, #ceae7b 360deg);
-      -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 2px));
-      mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 2px));
-      animation: odin-spin 0.9s linear infinite;
-      pointer-events: none;
     }
 
     .odin-check-button.is-result-ready::after {
@@ -729,15 +832,6 @@ export function injectStyles(): void {
     .odin-tooltip-sub {
       font-size: 11px;
       opacity: 0.92;
-    }
-
-    @keyframes odin-spin {
-      from {
-        transform: rotate(0deg);
-      }
-      to {
-        transform: rotate(360deg);
-      }
     }
   `;
   document.documentElement.appendChild(style);

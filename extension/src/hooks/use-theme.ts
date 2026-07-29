@@ -45,11 +45,11 @@ export function useTheme() {
 
   useEffect(() => {
     applyTheme(theme);
-    void chrome.storage.local.set({ [STORAGE_KEY]: theme });
+    void browser.storage.local.set({ [STORAGE_KEY]: theme });
   }, [theme]);
 
   useEffect(() => {
-    void chrome.storage.local.get(STORAGE_KEY).then((data) => {
+    void browser.storage.local.get(STORAGE_KEY).then((data) => {
       const stored = data[STORAGE_KEY];
       if (stored === 'light' || stored === 'dark') {
         setThemeState(stored);

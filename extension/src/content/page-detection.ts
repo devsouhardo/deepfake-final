@@ -5,19 +5,17 @@ import type { MediaElement } from './content-types';
 
 export function hasChromeStorageApi(): boolean {
   return (
-    typeof chrome !== 'undefined' &&
-    typeof chrome.storage !== 'undefined' &&
-    typeof chrome.storage.sync !== 'undefined' &&
-    typeof chrome.storage.onChanged !== 'undefined'
+    typeof browser !== 'undefined' &&
+    typeof browser.storage !== 'undefined' &&
+    typeof browser.storage.sync?.get === 'function' &&
+    typeof browser.storage.local?.get === 'function' &&
+    typeof browser.storage.onChanged !== 'undefined'
   );
 }
 
 export function hasChromeRuntimeApi(): boolean {
-  return (
-    typeof chrome !== 'undefined' &&
-    typeof chrome.runtime !== 'undefined' &&
-    typeof chrome.runtime.id === 'string'
-  );
+  // runtime.id disappears when the extension context is invalidated (e.g. reload).
+  return typeof browser?.runtime?.id === 'string';
 }
 
 export function isMediaVisible(media: MediaElement): boolean {
@@ -85,6 +83,40 @@ export function currentPageVideoId(): string | null {
   return getActiveAdapter()?.videoIdFromUrl(window.location.href) ?? null;
 }
 
+export function isPrimaryFeedVideo(media: MediaElement): boolean {
+  const adapter = getActiveAdapter();
+  if (!adapter?.isFeedScrollPage()) {
+    return true;
+  }
+  if (!(media instanceof HTMLVideoElement)) {
+    return false;
+  }
+  return adapter.findVisibleFeedVideo() === media;
+}
+
+/** Seekbar markers follow the visible feed video, not stale capture session state. */
+export function resolveSeekbarVideoId(): string | null {
+  const adapter = getActiveAdapter();
+  if (!adapter) {
+    return null;
+  }
+
+  const pageId = currentPageVideoId();
+  if (pageId) {
+    return pageId;
+  }
+
+  if (adapter.isFeedScrollPage()) {
+    const visible = adapter.findVisibleFeedVideo();
+    if (!visible) {
+      return null;
+    }
+    return adapter.extractMetadata(visible)?.video_id ?? null;
+  }
+
+  return null;
+}
+
 export function normalizeUrl(raw: string): string {
   try {
     const u = new URL(raw, window.location.href);
@@ -96,13 +128,14 @@ export function normalizeUrl(raw: string): string {
 }
 
 export function extractContentData(
-  media: MediaElement
+  media: MediaElement,
+  pointerTarget: Element | null = contentStore.lastPointerTarget
 ): { url: string; platform: Platform } | null {
   const adapter = getActiveAdapter();
   if (!adapter) {
     return null;
   }
-  const url = adapter.extractContentUrl(media, contentStore.lastPointerTarget);
+  const url = adapter.extractContentUrl(media, pointerTarget);
   if (!url) {
     return null;
   }

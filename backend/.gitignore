@@ -39,6 +39,9 @@ htmlcov/
 .env
 .env.local
 .env.*.local
+# `env/` above is the venv *directory* rule and never matched a file; a dotless
+# `env` file sat here holding real credentials, untracked but not ignored.
+/env
 
 # OS
 .DS_Store

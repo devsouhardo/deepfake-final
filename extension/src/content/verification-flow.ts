@@ -12,6 +12,9 @@ import { SUPABASE_SESSION_STORAGE_KEY } from '../shared/storage-keys';
 import { checkFirstToVerifyResult } from '../shared/trust';
 import { isSupportedVideoPageUrl } from '../shared/platform';
 import {
+  odinPillGate,
+  odinPillQueued,
+  odinPillRemembered,
   pushAnalysisPillFact,
   resetAnalysisPillSession,
   syncAnalysisStatusPill
@@ -95,18 +98,26 @@ export async function hasSupabaseSession(): Promise<boolean> {
   if (!hasChromeStorageApi()) {
     return false;
   }
-  const data = await chrome.storage.local.get(SUPABASE_SESSION_STORAGE_KEY);
-  const session = data[SUPABASE_SESSION_STORAGE_KEY] as { access_token?: string } | undefined;
-  return typeof session?.access_token === 'string' && session.access_token.length > 0;
+  try {
+    const data = await browser.storage.local.get(SUPABASE_SESSION_STORAGE_KEY);
+    const session = data[SUPABASE_SESSION_STORAGE_KEY] as { access_token?: string } | undefined;
+    return typeof session?.access_token === 'string' && session.access_token.length > 0;
+  } catch {
+    return false;
+  }
 }
 
 export function getCachedCheckFirstLookup(videoUuid: string): CheckFirstLookupResponse | null {
-  const entry = contentStore.checkFirstByVideoUuid.get(videoUuid);
+  const cache = contentStore.checkFirstByVideoUuid;
+  if (!cache) {
+    return null;
+  }
+  const entry = cache.get(videoUuid);
   if (!entry) {
     return null;
   }
   if (Date.now() - entry.fetchedAt > contentStore.CHECK_FIRST_PREFETCH_TTL_MS) {
-    contentStore.checkFirstByVideoUuid.delete(videoUuid);
+    cache.delete(videoUuid);
     return null;
   }
   return {
@@ -119,7 +130,11 @@ export function getCachedCheckFirstLookup(videoUuid: string): CheckFirstLookupRe
 }
 
 function storeCheckFirstLookup(videoUuid: string, lookup: CheckFirstLookupResponse): void {
-  contentStore.checkFirstByVideoUuid.set(videoUuid, {
+  const cache = contentStore.checkFirstByVideoUuid;
+  if (!cache) {
+    return;
+  }
+  cache.set(videoUuid, {
     found: Boolean(lookup.found),
     record: lookup.record,
     verifyResult: lookup.verifyResult,
@@ -132,40 +147,46 @@ export async function prefetchCheckFirst(
   metadata: VideoMetadataPayload,
   platform: Platform
 ): Promise<void> {
-  if (!USE_BACKEND_ORCHESTRATOR || !contentStore.extensionEnabled) {
-    return;
-  }
-  if (!(await hasSupabaseSession())) {
-    return;
-  }
-
-  const videoUuid = buildVideoUuid(platform, metadata.video_id);
-  if (getCachedCheckFirstLookup(videoUuid)) {
-    return;
-  }
-  if (contentStore.checkFirstPrefetchInFlight.has(videoUuid)) {
-    return;
-  }
-
-  contentStore.checkFirstPrefetchInFlight.add(videoUuid);
-  markCheckFirstTiming('prefetch-start');
   try {
-    const lookup = await lookupCheckFirstFromBackend(metadata, platform);
-    if (lookup?.ok !== false) {
-      storeCheckFirstLookup(videoUuid, {
-        ok: true,
-        found: Boolean(lookup?.found),
-        record: lookup?.record,
-        verifyResult: lookup?.verifyResult ?? (lookup?.record ? checkFirstToVerifyResult(lookup.record) : undefined),
-        video_uuid: videoUuid
-      });
+    if (!USE_BACKEND_ORCHESTRATOR || !contentStore.extensionEnabled) {
+      return;
     }
-    markCheckFirstTiming('prefetch-done');
-    measureCheckFirstTiming('prefetch-start', 'prefetch-done');
+    if (!(await hasSupabaseSession())) {
+      return;
+    }
+
+    const videoUuid = buildVideoUuid(platform, metadata.video_id);
+    if (getCachedCheckFirstLookup(videoUuid)) {
+      return;
+    }
+
+    const inFlight = contentStore.checkFirstPrefetchInFlight;
+    if (!inFlight || inFlight.has(videoUuid)) {
+      return;
+    }
+
+    inFlight.add(videoUuid);
+    markCheckFirstTiming('prefetch-start');
+    try {
+      const lookup = await lookupCheckFirstFromBackend(metadata, platform);
+      if (lookup?.ok !== false) {
+        storeCheckFirstLookup(videoUuid, {
+          ok: true,
+          found: Boolean(lookup?.found),
+          record: lookup?.record,
+          verifyResult: lookup?.verifyResult ?? (lookup?.record ? checkFirstToVerifyResult(lookup.record) : undefined),
+          video_uuid: videoUuid
+        });
+      }
+      markCheckFirstTiming('prefetch-done');
+      measureCheckFirstTiming('prefetch-start', 'prefetch-done');
+    } catch (err) {
+      console.debug('[ODIN] check_first prefetch skipped:', err);
+    } finally {
+      inFlight.delete(videoUuid);
+    }
   } catch (err) {
-    console.debug('[ODIN] check_first prefetch skipped:', err);
-  } finally {
-    contentStore.checkFirstPrefetchInFlight.delete(videoUuid);
+    console.debug('[ODIN] check_first prefetch failed:', err);
   }
 }
 
@@ -237,7 +258,7 @@ export function warmServiceWorker(): void {
   if (!hasChromeRuntimeApi()) {
     return;
   }
-  void chrome.runtime.sendMessage({ type: 'PING' }).catch(() => {
+  void browser.runtime.sendMessage({ type: 'PING' }).catch(() => {
     // service worker may be cold; ignore
   });
 }
@@ -384,7 +405,7 @@ export function beginCheckingForMedia(
     lastMediaRef: media
   });
   resetAnalysisPillSession();
-  pushAnalysisPillFact('Queued for verification…');
+  pushAnalysisPillFact(odinPillQueued());
   syncActiveStateFromVisibleMedia(contentIdentity);
   renderBadge(media, pending, false, contentIdentity);
   updateAllButtonDisabledStates();
@@ -485,29 +506,11 @@ export async function verifyMedia(
   syncVerificationUi(contentIdentity);
 }
 
-export function gatePillMessage(code: string, backendMessage?: string): string {
-  if (
-    backendMessage &&
-    code !== 'unauthorized' &&
-    code !== 'card_required'
-  ) {
-    return backendMessage;
-  }
-  if (code === 'unauthorized') {
-    return 'Sign in in the ODIN side panel';
-  }
-  if (code === 'card_required') {
-    return 'Add payment method in the side panel';
-  }
-  return backendMessage ?? 'Complete setup in the ODIN side panel';
-}
-
-
 export function requestAccountSetup(code: string): void {
   if (!hasChromeRuntimeApi()) {
     return;
   }
-  void chrome.runtime.sendMessage({ type: 'OPEN_ACCOUNT_SETUP', code });
+  void browser.runtime.sendMessage({ type: 'OPEN_ACCOUNT_SETUP', code });
 }
 
 
@@ -545,7 +548,7 @@ export async function requestCheckStart(
 
   const videoUuid = buildVideoUuid(platform, metadata.video_id);
   try {
-    const response = (await chrome.runtime.sendMessage({
+    const response = (await browser.runtime.sendMessage({
       type: 'CHECK_START',
       payload: {
         video_uuid: videoUuid,
@@ -559,7 +562,7 @@ export async function requestCheckStart(
 
     if (isGateErrorResponse(response)) {
       requestAccountSetup(response.code);
-      pushAnalysisPillFact(gatePillMessage(response.code, response.message));
+      pushAnalysisPillFact(odinPillGate(response.code, response.message));
       return 'gated';
     }
 
@@ -602,7 +605,7 @@ export async function lookupCheckFirstFromBackend(
   }
   const videoUuid = buildVideoUuid(platform, metadata.video_id);
   try {
-    const response = (await chrome.runtime.sendMessage({
+    const response = (await browser.runtime.sendMessage({
       type: 'CHECK_FIRST_LOOKUP',
       payload: { video_uuid: videoUuid, url: metadata.url }
     })) as CheckFirstLookupResponse;
@@ -736,7 +739,7 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
           measureCheckFirstTiming('click', 'cache-applied');
           if (cachedLookup.verifyResult.skipFrameCapture) {
             markFrameCaptureCompleted(metadata);
-            pushAnalysisPillFact('Loaded prior verification from database.');
+            pushAnalysisPillFact(odinPillRemembered());
             requestCheckStartInBackground(media, metadata, adapter.key);
             return;
           }
@@ -768,7 +771,7 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
             applyCheckFirstCachedState(media, metadata, contentIdentity, startOutcome);
             if (startOutcome.verifyResult.skipFrameCapture) {
               markFrameCaptureCompleted(metadata);
-              pushAnalysisPillFact('Loaded prior verification from database.');
+              pushAnalysisPillFact(odinPillRemembered());
               return;
             }
           }
@@ -779,7 +782,7 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
           applyCheckFirstCachedState(media, metadata, contentIdentity, checkFirstLookup);
           if (checkFirstLookup.verifyResult.skipFrameCapture) {
             markFrameCaptureCompleted(metadata);
-            pushAnalysisPillFact('Loaded prior verification from database.');
+            pushAnalysisPillFact(odinPillRemembered());
             return;
           }
         }
@@ -883,7 +886,7 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
       lastMediaRef: media
     });
     resetAnalysisPillSession();
-    pushAnalysisPillFact('Queued for verification…');
+    pushAnalysisPillFact(odinPillQueued());
     syncActiveStateFromVisibleMedia(contentIdentity);
     renderBadge(media, pending, false, contentIdentity);
     updateAllButtonDisabledStates();
@@ -1048,7 +1051,7 @@ export async function sendVerifyMessage(message: VerifyMediaMessage): Promise<Ve
 
   try {
     const response = await Promise.race([
-      chrome.runtime.sendMessage(message),
+      browser.runtime.sendMessage(message),
       timeout
     ]);
     console.log('[ODIN] Got response from service worker:', response);
@@ -1090,7 +1093,7 @@ export async function sendRuntimeMessage(message: RuntimeMessage): Promise<unkno
   }
 
   try {
-    return await chrome.runtime.sendMessage(message);
+    return await browser.runtime.sendMessage(message);
   } catch (err) {
     console.warn('[ODIN] Failed to send runtime message:', err);
     return {

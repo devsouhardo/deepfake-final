@@ -5,6 +5,8 @@ import {
   updateUiVisibility,
   handlePointerMove,
   scheduleReposition,
+  refreshCheckButtonVisibilityOnScroll,
+  repositionVisibleCheckButtons,
   clearAllBadges,
   injectStyles,
   ensureUiElements
@@ -17,6 +19,7 @@ import {
   isMainVideoPage
 } from './page-detection';
 import { getActiveAdapter } from './platforms';
+import { initTikTokApiIntercept, TIKTOK_CACHE_UPDATED_EVENT } from './tiktok-api-intercept';
 import {
   flushCapturedFrames,
   stopFrameCaptureSession,
@@ -111,14 +114,36 @@ export async function bootstrap(): Promise<void> {
 
   injectStyles();
   ensureUiElements();
+  if (getActiveAdapter()?.key === 'tiktok') {
+    initTikTokApiIntercept();
+    window.addEventListener(TIKTOK_CACHE_UPDATED_EVENT, () => {
+      if (!contentStore.extensionEnabled) return;
+      updateUiVisibility();
+      repositionVisibleCheckButtons();
+      scheduleReposition();
+      void reconcileShortsScanSession();
+    });
+  }
   warmServiceWorker();
   await hydrateEnabledState();
   console.log('[ODIN] Extension enabled state:', contentStore.extensionEnabled);
   updateUiVisibility();
 
+  let domReactionRafId: number | null = null;
+  const scheduleDomReaction = (): void => {
+    if (domReactionRafId !== null) {
+      return;
+    }
+    domReactionRafId = window.requestAnimationFrame(() => {
+      domReactionRafId = null;
+      updateUiVisibility();
+      repositionVisibleCheckButtons();
+      scheduleReposition();
+    });
+  };
+
   const observer = new MutationObserver(() => {
-    updateUiVisibility();
-    scheduleReposition();
+    scheduleDomReaction();
   });
 
   observer.observe(document.documentElement, {
@@ -146,8 +171,7 @@ export async function bootstrap(): Promise<void> {
         });
       }
       contentStore.lastScrollY = currentScrollY;
-
-      updateUiVisibility();
+      refreshCheckButtonVisibilityOnScroll();
       scheduleReposition();
     },
     true
@@ -156,6 +180,7 @@ export async function bootstrap(): Promise<void> {
     contentStore.hoveredMedia = null;
     contentStore.lastPointerTarget = null;
     updateUiVisibility();
+    repositionVisibleCheckButtons();
     scheduleReposition();
   });
   window.addEventListener('mousemove', handlePointerMove, { passive: true });
@@ -177,14 +202,14 @@ export async function bootstrap(): Promise<void> {
   setInterval(() => {
     if (contentStore.extensionEnabled) {
       reconcileShortsScanSession();
-      void ensureShortsBufferingForVisibleVideo();
-      void reconcileRegularVideoScan();
+      void ensureShortsBufferingForVisibleVideo().catch(() => {});
+      void reconcileRegularVideoScan().catch(() => {});
       updateUiVisibility();
       scheduleReposition();
     }
   }, 2500);
 
-  chrome.storage.onChanged.addListener((changes, area) => {
+  browser.storage.onChanged.addListener((changes, area) => {
     if (area !== 'sync') {
       return;
     }
@@ -201,7 +226,7 @@ export async function bootstrap(): Promise<void> {
     }
   });
 
-  chrome.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResponse) => {
+  browser.runtime.onMessage.addListener((message: RuntimeMessage, _sender, sendResponse) => {
     if (message.type !== 'GET_ACTIVE_TAB_STATUS') {
       return false;
     }

@@ -1,44 +1,41 @@
 import { useEffect, useState } from 'react';
 import { Logo } from './Logo';
-import { SoundToggle } from './SoundToggle';
-import { MagneticButton } from './MagneticButton';
+import { ChromeMark } from './Marks';
 
 const LINKS = [
   { href: '#how', label: 'How it works' },
-  { href: '#demo', label: 'Try it' },
-  { href: '#features', label: 'Features' },
   { href: '#verdicts', label: 'Verdicts' },
+  { href: '#proof', label: 'Proof' },
+  { href: '#pricing', label: 'Pricing' },
 ];
 
 export function Nav() {
-  const [scrolled, setScrolled] = useState(false);
+  const [stuck, setStuck] = useState(false);
 
   useEffect(() => {
-    const onScroll = () => setScrolled(window.scrollY > 24);
+    const onScroll = () => setStuck(window.scrollY > 12);
     onScroll();
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
   return (
-    <header className={`nav ${scrolled ? 'is-scrolled' : ''}`}>
+    <header className={`nav ${stuck ? 'nav--stuck' : ''}`}>
       <div className="nav__inner shell">
-        <a href="#top" className="nav__logo" aria-label="Odin home">
+        <a className="nav__brand" href="#top" aria-label="Odin home">
           <Logo />
         </a>
-        <nav className="nav__links" aria-label="Primary">
+        <nav className="nav__links" aria-label="Sections">
           {LINKS.map((l) => (
-            <a key={l.href} href={l.href} className="nav__link">
+            <a className="navlink" key={l.href} href={l.href}>
               {l.label}
             </a>
           ))}
         </nav>
-        <div className="nav__actions">
-          <SoundToggle />
-          <MagneticButton href="#install" variant="primary" className="nav__cta">
-            Add to Chrome
-          </MagneticButton>
-        </div>
+        <a className="btn btn--primary nav__cta" href="#install">
+          <ChromeMark className="btn__icon" />
+          Add to Chrome
+        </a>
       </div>
     </header>
   );

@@ -20,15 +20,12 @@ export async function setTabIconTrust(tabId: number | undefined, trust: IconTrus
   tabTrust.set(tabId, trust);
 
   try {
+    await browser.action.setBadgeText({ tabId, text: '' });
     if (trust === 'unknown') {
-      await chrome.action.setBadgeText({ tabId, text: '' });
       return;
     }
 
-    await chrome.action.setBadgeText({ tabId, text: '●' });
-    await chrome.action.setBadgeBackgroundColor({ tabId, color: badgeColor(trust) });
-    await chrome.action.setBadgeTextColor({ tabId, color: '#ffffff' });
-    await chrome.action.setTitle({
+    await browser.action.setTitle({
       tabId,
       title:
         trust === 'green'
@@ -59,11 +56,4 @@ function mergeTrust(prev: IconTrust, next: IconTrust): IconTrust {
   };
 
   return score(next) >= score(prev) ? next : prev;
-}
-
-function badgeColor(trust: Exclude<IconTrust, 'unknown'>): string {
-  if (trust === 'green') return '#10b981';
-  if (trust === 'yellow') return '#f59e0b';
-  if (trust === 'gray') return '#64748b';
-  return '#ef4444';
 }

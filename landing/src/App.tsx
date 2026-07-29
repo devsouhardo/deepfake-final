@@ -1,59 +1,42 @@
-import { lazy, Suspense, useState } from 'react';
-import { Cursor } from './components/Cursor';
-import { Preloader } from './components/Preloader';
 import { Nav } from './components/Nav';
 import { Hero } from './components/Hero';
-import { Stakes } from './components/Stakes';
-import { HowItWorks } from './components/HowItWorks';
-import { Demo } from './components/Demo';
-import { Features } from './components/Features';
-import { Verdicts } from './components/Verdicts';
-import { Platforms } from './components/Platforms';
-import { Evidence } from './components/Evidence';
-import { CallToAction } from './components/CallToAction';
-import { Footer } from './components/Footer';
-import { SoundProvider } from './lib/sound';
+import {
+  Problem,
+  HowItWorks,
+  Verdicts,
+  Proof,
+  Provenance,
+  Pricing,
+  CallToAction,
+  Footer,
+} from './components/Sections';
 import { useReducedMotion } from './lib/useReducedMotion';
+import { useReveals } from './lib/useReveals';
 import { useSmoothScroll } from './lib/useSmoothScroll';
-
-// Three.js powers only the decorative background; load it after first paint so
-// it never blocks the hero. The CSS gradient fallback shows immediately.
-const OpticalField = lazy(() =>
-  import('./three/OpticalField').then((m) => ({ default: m.OpticalField })),
-);
 
 export function App() {
   const reduced = useReducedMotion();
   useSmoothScroll(!reduced);
-  const [revealed, setRevealed] = useState(reduced);
+  useReveals(!reduced);
 
   return (
-    <SoundProvider>
-      <Suspense
-        fallback={
-          <div className="optical-bg" aria-hidden="true">
-            <div className="optical-bg__fallback" />
-          </div>
-        }
-      >
-        <OpticalField />
-      </Suspense>
+    <>
+      <a className="skip" href="#main">
+        Skip to content
+      </a>
       <div className="grain" aria-hidden="true" />
-      <Cursor />
-      {!reduced && <Preloader onDone={() => setRevealed(true)} />}
       <Nav />
-      <main>
-        <Hero revealed={revealed} />
-        <Stakes />
+      <main id="main">
+        <Hero still={reduced} />
+        <Problem />
         <HowItWorks />
-        <Demo />
-        <Features />
         <Verdicts />
-        <Platforms />
-        <Evidence />
-        <CallToAction />
+        <Proof still={reduced} />
+        <Provenance />
+        <Pricing />
+        <CallToAction still={reduced} />
       </main>
       <Footer />
-    </SoundProvider>
+    </>
   );
 }

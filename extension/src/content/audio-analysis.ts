@@ -1,5 +1,12 @@
 import type { AudioAnalysisRequestMessage, Platform, VerifyResult } from '../shared/types';
-import { pushAnalysisPillFact } from './analysis-status-pill';
+import {
+  odinPillAudioClean,
+  odinPillAudioDeepfake,
+  odinPillAudioFailed,
+  odinPillAudioSending,
+  odinPillAudioSkipped,
+  pushAnalysisPillFact
+} from './analysis-status-pill';
 import { mergeSeekbarMarkers, updateSeekbarOverlay } from './seekbar-markers';
 import { buildVideoUuid } from './platforms';
 import {
@@ -141,7 +148,7 @@ export function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
       }
 
       if (blob.size === 0) {
-        pushAnalysisPillFact('Audio check skipped.');
+        pushAnalysisPillFact(odinPillAudioSkipped());
         const contentIdentity = frameSession.contentIdentity;
         const current = contentStore.verificationByIdentity.get(contentIdentity);
         upsertIdentityState(contentIdentity, {
@@ -169,7 +176,7 @@ export function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
       }
       const base64 = btoa(binary);
 
-      pushAnalysisPillFact('Sending audio for analysis…');
+      pushAnalysisPillFact(odinPillAudioSending());
       console.log('[ODIN] Sending audio for analysis:', {
         video_id: audioSession.videoId,
         scan_id: audioSession.scanId,
@@ -180,7 +187,7 @@ export function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
       let response: { ok?: boolean; verdict?: string; confidence?: number | null; error?: string } | null = null;
       try {
         const audioUuid = buildVideoUuid(audioSession.platform, audioSession.videoId);
-        response = await chrome.runtime.sendMessage({
+        response = await browser.runtime.sendMessage({
           type: 'AUDIO_ANALYSIS_REQUEST',
           payload: {
             scan_id: audioSession.scanId,
@@ -195,7 +202,7 @@ export function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
         } satisfies AudioAnalysisRequestMessage);
       } catch (err) {
         console.warn('[ODIN] Audio analysis request failed:', err instanceof Error ? err.message : String(err));
-        pushAnalysisPillFact('Audio analysis failed.');
+        pushAnalysisPillFact(odinPillAudioFailed());
         const contentIdentity = frameSession.contentIdentity;
         const current = contentStore.verificationByIdentity.get(contentIdentity);
         upsertIdentityState(contentIdentity, {
@@ -225,7 +232,7 @@ export function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
       });
 
       if (!response?.ok) {
-        pushAnalysisPillFact(response?.error ?? 'Audio analysis failed.');
+        pushAnalysisPillFact(odinPillAudioFailed(response?.error));
         const contentIdentity = frameSession.contentIdentity;
         const current = contentStore.verificationByIdentity.get(contentIdentity);
         upsertIdentityState(contentIdentity, {
@@ -262,7 +269,7 @@ export function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
           requestId: current?.requestId ?? contentStore.nextVerificationRequestId++,
           lastMediaRef: frameSession.media
         });
-        pushAnalysisPillFact('Audio analysis complete. No deepfake found.');
+        pushAnalysisPillFact(odinPillAudioClean());
         syncVerificationUi(contentIdentity);
         return;
       }
@@ -290,7 +297,7 @@ export function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
         frameSession.metadata.duration_seconds
       );
       updateSeekbarOverlay(audioSession.videoId, contentStore.extensionEnabled);
-      pushAnalysisPillFact('Audio deepfake detected.');
+      pushAnalysisPillFact(odinPillAudioDeepfake());
       syncVerificationUi(contentIdentity);
     } catch (err) {
       console.warn('[ODIN] Audio analysis failed:', err instanceof Error ? err.message : String(err));

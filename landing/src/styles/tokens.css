@@ -1,118 +1,94 @@
 /*
-  Odin landing — Forensic Lens tokens.
-  Obsidian instrument base (never #000). Aqua (#3DF7FF) is the brand's coherent
-  optical light; the spectral ramp (aqua -> mint -> peri -> violet -> magenta)
-  appears only as refracted/chromatic dispersion in the "unresolved" instant,
-  never as a wallpaper wash. Verdict semantics carried from the extension.
+  Odin landing — matte blue tokens.
+
+  Source of truth for every design value. Add here, never hardcode in a
+  component. Written against `landing/DESIGN-1PASSWORD.md` (measured) and the
+  `blue-reshape` brief, with one departure the brief did not specify: the ground
+  is warm matte paper rather than pure white. Warm paper + cool ink + one blue is
+  what keeps a light institutional page from reading sterile.
+
+  Two rules carry the whole system:
+    1. One blue, two tunings — never force one blue onto both light and dark.
+    2. Saturated colour outside the blue means a verdict. Nothing decorative.
 */
 :root {
-  /* ---- Aqua: the brand light ---- */
-  --aqua: oklch(0.86 0.15 195); /* #3DF7FF anchor */
-  --aqua-bright: oklch(0.92 0.13 195);
-  --aqua-deep: oklch(0.7 0.14 200);
+  /* ---- Brand blue: one colour, two tunings ---- */
+  --blue: oklch(0.52 0.22 263); /* #145fe4 — primary on light */
+  --blue-on-dark: oklch(0.79 0.11 258); /* #85beff — same blue, dark surfaces */
+  --blue-deep: oklch(0.29 0.1 265); /* pressed, deep fills */
+  --blue-wash: oklch(0.962 0.018 258); /* faintest blue tint */
+  --hero-foot: oklch(0.86 0.075 258); /* the pale blue the hero card lands on */
 
-  /* ---- Spectral ramp (dispersion only) ---- */
-  --mint: oklch(0.88 0.13 168);
-  --peri: oklch(0.74 0.15 255);
-  --violet: oklch(0.68 0.19 295);
-  --magenta: oklch(0.72 0.2 340);
+  /* ---- Surfaces: matte, three steps ---- */
+  --paper: oklch(0.976 0.005 85); /* the ground. Warm, matte, never #fff */
+  --matte: oklch(0.943 0.008 85); /* matte panel — cards, wells */
+  --white: oklch(1 0 0); /* inner insets only, where it reads as "screen" */
+  --slab-dark: oklch(0.215 0.013 268); /* dark slab */
+  --slab-darker: oklch(0.178 0.012 268); /* footer */
+  --slab-blue: oklch(0.52 0.22 263); /* the one drenched moment */
 
-  /* ---- Obsidian base (cool ink, liquid-glass instrument) ---- */
-  --ink-950: oklch(0.13 0.02 264);
-  --ink-900: oklch(0.16 0.022 264);
-  --ink-850: oklch(0.19 0.024 264);
-  --ink-800: oklch(0.22 0.026 264);
-  --ink-700: oklch(0.29 0.028 264);
-  --ink-glass: oklch(0.21 0.03 264 / 0.55);
-  --ink-glass-strong: oklch(0.17 0.03 264 / 0.78);
-
-  /* ---- Luminous pearl (legible light surface) ---- */
-  --pearl-50: oklch(0.985 0.006 220);
-  --pearl-100: oklch(0.965 0.008 220);
-  --pearl-200: oklch(0.93 0.01 224);
-  --pearl-300: oklch(0.88 0.012 228);
-
-  /* ---- Ink on light ---- */
-  --on-light: oklch(0.24 0.03 264);
-  --on-light-muted: oklch(0.42 0.03 262);
-  --on-light-subtle: oklch(0.47 0.028 262); /* AA on pearl for small text */
+  /* ---- Ink: cool neutral against the warm ground ---- */
+  --ink-950: oklch(0.18 0.012 268);
+  --ink-900: oklch(0.235 0.012 268); /* headings + body */
+  --ink-800: oklch(0.3 0.012 268);
+  --ink-700: oklch(0.44 0.012 268); /* muted body — ~7:1 on paper */
+  --ink-600: oklch(0.55 0.012 268); /* meta — ~4.8:1 on paper */
+  --ink-400: oklch(0.72 0.01 268);
+  --ink-200: oklch(0.885 0.008 268); /* hairline */
+  --ink-100: oklch(0.93 0.006 268);
 
   /* ---- Ink on dark ---- */
-  --on-dark: oklch(0.96 0.01 220);
-  --on-dark-muted: oklch(0.79 0.02 230);
-  --on-dark-subtle: oklch(0.64 0.025 240);
+  --on-dark: oklch(0.97 0.004 268);
+  --on-dark-muted: oklch(0.78 0.008 268);
+  --on-dark-subtle: oklch(0.63 0.01 268);
+  --hair-dark: oklch(1 0 0 / 0.11);
+  --hair-dark-strong: oklch(1 0 0 / 0.2);
 
-  /* ---- Verdict semantics ---- */
-  --verdict-real: oklch(0.78 0.19 155);
-  --verdict-fake: oklch(0.72 0.24 15);
-  --verdict-unsure: oklch(0.82 0.17 85);
-  --verdict-real-soft: oklch(0.78 0.19 155 / 0.16);
-  --verdict-fake-soft: oklch(0.72 0.24 15 / 0.16);
-  --verdict-unsure-soft: oklch(0.82 0.17 85 / 0.16);
-  --verdict-real-edge: oklch(0.78 0.19 155 / 0.5);
-  --verdict-fake-edge: oklch(0.72 0.24 15 / 0.5);
-  --verdict-unsure-edge: oklch(0.82 0.17 85 / 0.5);
+  /* ---- Verdict semantics: two tunings, same as the blue ---- */
+  --real: oklch(0.52 0.14 150);
+  --fake: oklch(0.52 0.2 27);
+  --unsure: oklch(0.55 0.13 78);
+  --real-on-dark: oklch(0.8 0.19 155);
+  --fake-on-dark: oklch(0.72 0.22 20);
+  --unsure-on-dark: oklch(0.84 0.16 88);
+  --real-fill: oklch(0.52 0.14 150 / 0.12);
+  --fake-fill: oklch(0.52 0.2 27 / 0.12);
+  --unsure-fill: oklch(0.55 0.13 78 / 0.12);
+  --real-edge: oklch(0.52 0.14 150 / 0.42);
+  --fake-edge: oklch(0.52 0.2 27 / 0.42);
+  --unsure-edge: oklch(0.55 0.13 78 / 0.42);
 
-  /* ---- Accent (interactive aqua) ---- */
-  --accent: var(--aqua);
-  --accent-on-light: oklch(0.58 0.13 210); /* AA aqua text/edges on pearl */
-  --accent-ink: oklch(0.16 0.04 230); /* text on aqua fill */
+  /* ---- Type: Satoshi variable, one family, weight does the work ---- */
+  --font: 'Satoshi', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --t-display: clamp(2.75rem, 6.4vw, 5rem);
+  --t-h2: clamp(2rem, 3.8vw, 2.75rem);
+  --t-h3: clamp(1.3125rem, 1.9vw, 1.6875rem);
+  --t-lead: clamp(1.0625rem, 1.35vw, 1.25rem);
+  --t-body: 1rem;
+  --t-small: 0.875rem;
+  --t-tiny: 0.75rem;
+  --track: -0.02em; /* uniform, body included — holds the light weights */
 
-  /* ---- Glows / blooms (optical, not neon) ---- */
-  --glow-aqua: 0 0 28px oklch(0.86 0.15 195 / 0.4);
-  --glow-aqua-soft: 0 0 18px oklch(0.86 0.15 195 / 0.22);
-  --glow-aqua-tight: 0 0 10px oklch(0.86 0.15 195 / 0.55);
+  /* ---- Shape: one silhouette ---- */
+  --r-slab: 25px; /* the signature. Deliberately off-scale. */
+  --r-hero: 48px; /* the hero card's cut corners — 1Password's large radius */
+  --r-frame: 20px;
+  --r-media: 16px;
+  --r-chip: 8px;
+  --r-full: 9999px;
 
-  /* ---- Borders / hairlines ---- */
-  --hair-dark: oklch(0.99 0.01 220 / 0.1);
-  --hair-dark-strong: oklch(0.99 0.01 220 / 0.2);
-  --hair-aqua: oklch(0.86 0.15 195 / 0.32);
-  --hair-light: oklch(0.2 0.02 260 / 0.1);
-  --hair-light-strong: oklch(0.2 0.02 260 / 0.16);
+  /* ---- Space ---- */
+  --gutter: clamp(1.25rem, 4vw, 2.5rem);
+  --shell: 1240px;
+  --sec-y: clamp(3.25rem, 4.6vw, 4.75rem);
 
-  /* ---- Depth ---- */
-  --shadow-card: 0 1px 0 var(--hair-dark) inset, 0 24px 60px -30px oklch(0.05 0.02 264 / 0.9);
-  --shadow-float: 0 40px 90px -40px oklch(0.04 0.02 264 / 0.95);
+  /* ---- Motion: 1Password-calm everywhere except the resolve ---- */
+  --ease: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --scene: 12s; /* the hero scan→verdict cycle. Every overlay shares it. */
 
-  /* ---- Type ---- */
-  --font-display: 'Clash Display', ui-sans-serif, system-ui, sans-serif;
-  --font-body: 'General Sans', ui-sans-serif, system-ui, sans-serif;
-  --font-mono: 'Geist Mono', ui-monospace, 'SF Mono', monospace;
+  /* ---- Elevation: none, by design. The one exception is written inline on
+     `.browser`, which genuinely floats off the hero gradient. ---- */
 
-  /* ---- Fluid scale (1.28 ratio, display max ~5.5rem ceiling honored) ---- */
-  --step--1: clamp(0.8rem, 0.76rem + 0.2vw, 0.9rem);
-  --step-0: clamp(1rem, 0.95rem + 0.25vw, 1.15rem);
-  --step-1: clamp(1.28rem, 1.18rem + 0.5vw, 1.6rem);
-  --step-2: clamp(1.62rem, 1.45rem + 0.85vw, 2.25rem);
-  --step-3: clamp(2.05rem, 1.75rem + 1.5vw, 3.15rem);
-  --step-4: clamp(2.6rem, 2.05rem + 2.7vw, 4.4rem);
-  --step-5: clamp(3rem, 2.1rem + 4.5vw, 5.4rem);
-
-  /* ---- Spacing rhythm ---- */
-  --gutter: clamp(1.25rem, 0.9rem + 1.7vw, 2.5rem);
-  --section-y: clamp(5rem, 3.5rem + 7vw, 9rem);
-  --maxw: 1240px;
-  --maxw-text: 68ch;
-
-  /* ---- Radii ---- */
-  --r-sm: 10px;
-  --r-md: 16px;
-  --r-lg: 24px;
-  --r-xl: 34px;
-  --r-full: 999px;
-
-  /* ---- Motion ---- */
-  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
-  --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
-  --ease-out-back: cubic-bezier(0.34, 1.4, 0.64, 1);
-
-  /* ---- z-scale (semantic) ---- */
-  --z-bg: 0;
-  --z-base: 1;
-  --z-raised: 10;
   --z-nav: 60;
-  --z-overlay: 80;
-  --z-cursor: 90;
-  --z-toast: 95;
-  --z-preloader: 100;
 }

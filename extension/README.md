@@ -1,6 +1,24 @@
 # ODIN Browser Extension
 
-Manifest V3 Chrome extension — TypeScript + Vite + @crxjs. The extension is the sole user-facing product surface: auth, billing, and video scanning all live in the side panel.
+Manifest V3 browser extension (Chrome + Firefox) — TypeScript + [WXT](https://wxt.dev). The extension is the sole user-facing product surface: auth, billing, and video scanning all live in the side panel (Chrome) / sidebar (Firefox).
+
+All extension APIs go through WXT's unified `browser` global (Chrome's `chrome` / Firefox's `browser`), so the same code runs on both. Chrome-only APIs (`browser.sidePanel`) are feature-guarded.
+
+## Browser support
+
+| Browser | Target | Notes |
+|---------|--------|-------|
+| Chrome | `chrome-mv3` (default) | Side panel |
+| Edge | `edge-mv3` (`pnpm build:edge`) | Same build as Chrome; separate zip for the Edge Add-ons store |
+| Brave / Opera / Vivaldi / Arc | use the Chrome zip | Chromium — no separate build needed |
+| Firefox | `firefox-mv3` (`pnpm build:firefox`) | Sidebar instead of side panel; MV3 needs Firefox 121+ |
+| Safari | not supported | Requires macOS/Xcode app wrapper and has no side panel API — the UI would need a popup/tab redesign |
+
+## Layout
+
+- `wxt.config.ts` — manifest (permissions, hosts, icons) + WXT config
+- `src/entrypoints/` — WXT entrypoints: `background.ts`, `content.ts`, `sidepanel/`
+- `src/background/`, `src/content/`, `src/lib/`, `src/hooks/`, `src/shared/` — implementation modules
 
 ## Features
 
@@ -16,15 +34,20 @@ Manifest V3 Chrome extension — TypeScript + Vite + @crxjs. The extension is th
 ```bash
 pnpm install
 cp .env.example .env
-pnpm dev    # Vite HMR build into dist/
+pnpm dev            # Chrome — builds into .output/chrome-mv3/ with HMR and auto-reload
+pnpm dev:firefox    # Firefox — builds into .output/firefox-mv3/
 ```
 
-Load unpacked: Chrome → `chrome://extensions` → Developer Mode → Load unpacked → select `dist/`.
+`pnpm dev` opens a browser window with the extension pre-loaded. To load manually instead: Chrome → `chrome://extensions` → Developer Mode → Load unpacked → select `.output/chrome-mv3/` (Firefox: `about:debugging` → Load Temporary Add-on → any file in `.output/firefox-mv3/`).
 
 ## Build (production)
 
 ```bash
-pnpm build
+pnpm build            # typecheck + build into .output/chrome-mv3/
+pnpm build:firefox    # typecheck + build into .output/firefox-mv3/
+pnpm zip              # store-ready zip into .output/
+pnpm zip:firefox      # AMO zip + sources zip into .output/
+pnpm compile          # typecheck only
 ```
 
 ## Environment
