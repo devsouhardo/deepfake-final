@@ -8,7 +8,7 @@ Browser extension that detects synthetic media on YouTube, TikTok, and X, backed
 | `backend/` | FastAPI orchestrator (`:8003`) — accounts, Stripe billing, S3 + Redis job queue, check-first cache. |
 | `agent/` | Python Gemini analysis service (`:8002`) — scores frame batches. |
 | `common/` | Shared Python package (S3 client/config) used by backend and agent. |
-| `landing/` | Marketing site (Vite + React). |
+| `landing/` | Marketing site (Vite + React). Built and served by nginx in compose on `:8081`. |
 | `nginx/` | Agent load-balancer config for horizontal scaling. |
 | `scripts/` | Local dev orchestration (`start.sh`, `stop.sh`, `docker-*.sh`). |
 

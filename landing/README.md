@@ -15,6 +15,7 @@ the workspace and finds `~/package.json`.
 | `src/lib/media.ts` | filename → hashed build URL, plus the inlined LQIP placeholders |
 | `src/lib/videoSources.ts` | the AV1 → H.264 source ladder |
 | `public/_headers` | cache policy (see below) |
+| `Dockerfile` · `nginx.conf` | build + serve. `docker compose up landing` from the repo root puts it on `:8081` |
 
 ## Media
 
@@ -52,28 +53,10 @@ welded to the frames that earned it.
 
 ## Caching and the CDN
 
-`public/_headers` is the policy. Cloudflare Pages and Netlify read it directly;
-if the build is served from nginx behind Cloudflare, this is the equivalent:
-
-```nginx
-# Content-hashed by Vite — filename changes whenever the bytes do.
-location /assets/ {
-    add_header Cache-Control "public, max-age=31536000, immutable";
-}
-
-# Copied verbatim out of public/, so same name every build: finite TTL.
-location ~* ^/(fonts/|favicon\.svg) {
-    add_header Cache-Control "public, max-age=2592000";
-}
-
-# The only file that knows the new hashed names. Never cache it.
-location = /index.html {
-    add_header Cache-Control "no-cache";
-}
-location / {
-    try_files $uri $uri/ /index.html;
-}
-```
+`public/_headers` is the policy, and it is the source of truth for the values.
+Cloudflare Pages and Netlify read it directly. `nginx.conf` is the same policy
+written for nginx — it is what `Dockerfile` ships, so the two have to stay in
+agreement.
 
 Two Cloudflare settings matter:
 
