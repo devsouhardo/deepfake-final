@@ -55,12 +55,15 @@ services:
       # DATABASE_URL: ...
       # CHECK_FIRST_ENABLED: "true"
 
+  # Local preview of the production image. Production is a separate Dokploy app
+  # built from landing/Dockerfile — see landing/README.md — so this is bound to
+  # loopback and exists only so the built site can be checked next to the stack.
   landing:
     build:
       context: ./landing
     restart: unless-stopped
     ports:
-      - "8081:80"
+      - "127.0.0.1:8081:80"
     healthcheck:
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://localhost/"]
       interval: 30s
