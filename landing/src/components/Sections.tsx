@@ -420,7 +420,7 @@ export function Footer() {
     <footer className="footer on-dark">
       <div className="shell footer__inner">
         <div className="footer__brand">
-          <Logo tone="dark" />
+          <Logo />
           <p className="meta footer__line">Know what’s real before you share it.</p>
         </div>
         <nav className="footer__links" aria-label="Footer">

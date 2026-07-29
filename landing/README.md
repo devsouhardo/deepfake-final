@@ -13,6 +13,7 @@ the workspace and finds `~/package.json`.
 | `src/media/` | generated clips and posters — output, not source |
 | `scripts/encode-media.sh` | the media pipeline: crops, trims, encoder settings. Re-run it, don't hand-edit `src/media/` |
 | `scripts/make-og.sh` → `public/og.png` | the 1200×630 link-preview card. Same rule: re-run it |
+| `scripts/simplify-mark.py` → `components/Logo.tsx` | shrinks the traced mascot mark for nav size. The path data in `Logo.tsx` is its output |
 | `src/lib/media.ts` | filename → hashed build URL, plus the inlined LQIP placeholders |
 | `src/lib/videoSources.ts` | the AV1 → H.264 source ladder |
 | `public/_headers` | cache policy (see below) |
