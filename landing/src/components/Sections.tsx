@@ -241,6 +241,10 @@ export function Provenance() {
           <p className="body">
             Nothing about your account, your history, or the page you were on goes into that record.
           </p>
+          <p className="body">
+            None of it is training data either. What you check is never used to train a model, and
+            never sold or passed on to anyone else.
+          </p>
         </Reveal>
         <Reveal className="slab slab--matte prov__card" delay={0.1}>
           <div className="record">
@@ -459,6 +463,14 @@ export function Footer() {
         <span>© 2026 Odin</span>
         <span>Privacy</span>
         <span>Terms</span>
+        <a
+          className="footer__by"
+          href="https://www.ledgercross.com/"
+          target="_blank"
+          rel="noreferrer"
+        >
+          A product of LedgerCross
+        </a>
       </div>
     </footer>
   );

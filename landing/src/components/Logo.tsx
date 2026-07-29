@@ -13,8 +13,6 @@ export function Logo() {
     <span className="logo" aria-label="Odin">
       <svg
         className="logo__mark"
-        width="23"
-        height="29"
         viewBox="0 0 1122 1402"
         fillRule="evenodd"
         clipRule="evenodd"
