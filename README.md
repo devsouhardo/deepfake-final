@@ -67,4 +67,6 @@ Manual extension verification: `pnpm dev` opens youtube.com with the extension l
 - **Tests**: add pytest coverage beside the package you touch; extension changes must pass `pnpm compile` and `pnpm build`.
 - **Secrets**: never commit `.env` — only `.env.example` templates are tracked.
 
-See `AGENTS.md` for the condensed agent/contributor reference and `extension/README.md` for extension-specific docs (browser support matrix, store packaging, OAuth setup).
+See `extension/README.md` for extension-specific docs (browser support matrix, store packaging, OAuth setup) and `BATCH_CONTRACT.md` for the backend ↔ agent batch contract.
+
+Working notes are gitignored, not missing: assistant context (`CLAUDE.md`, `AGENTS.md`, `.claude/`, `.impeccable/`) and the design/product scaffolding (`landing/DESIGN.md`, `landing/DESIGN-1PASSWORD.md`, `landing/PRODUCT.md`) live locally. The landing page's design values are all in `landing/src/styles/tokens.css`, and its media pipeline is `landing/scripts/encode-media.sh` — both tracked, both self-documenting.
