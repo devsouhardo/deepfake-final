@@ -1,0 +1,195 @@
+#!/usr/bin/env bash
+# Build/push/deploy the ODIN services to Cloud Run. See GCP_DEPLOY.md Steps 5-6.
+#
+# Usage: scripts/gcp-deploy.sh <service> <verb> [tag]
+#   service: agent | backend | landing | all
+#   verb:    build (docker build + push) | deploy (gcloud run deploy) | all
+#   tag:     optional image tag override (defaults to $TAG env var, then git short SHA)
+#
+# Example: scripts/gcp-deploy.sh backend all
+set -euo pipefail
+
+# --- config -------------------------------------------------------------
+readonly PROJECT="odin-deepfake"
+readonly REGION="us-central1"
+readonly REPO="us-central1-docker.pkg.dev/${PROJECT}/odin"
+readonly ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+usage() {
+  sed -n '2,9p' "${BASH_SOURCE[0]}"
+}
+
+err() {
+  echo "error: $*" >&2
+  exit 1
+}
+
+require_cmd() {
+  command -v "$1" >/dev/null 2>&1 || err "$1 is required but not on PATH"
+}
+
+preflight() {
+  require_cmd gcloud
+  require_cmd docker
+  gcloud projects describe "$PROJECT" >/dev/null 2>&1 \
+    || err "cannot access project '$PROJECT' — check 'gcloud auth login' and IAM permissions"
+}
+
+image_uri() {
+  echo "${REPO}/$1:${TAG}"
+}
+
+# --- build & push ---------------------------------------------------------
+
+build_and_push() {
+  local service="$1" uri
+  uri="$(image_uri "$service")"
+
+  case "$service" in
+    agent|backend)
+      # Both Python images COPY common/ into /app, so the build context must
+      # be the repo root, not the service dir (GCP_DEPLOY.md Step 5).
+      docker build --platform linux/amd64 -f "${ROOT}/${service}/Dockerfile" -t "$uri" "$ROOT"
+      ;;
+    landing)
+      docker build --platform linux/amd64 -t "$uri" \
+        --build-arg "SITE_URL=${SITE_URL:-}" "${ROOT}/landing"
+      ;;
+    *)
+      err "unknown service '$service'"
+      ;;
+  esac
+
+  docker push "$uri"
+}
+
+# --- deploy ---------------------------------------------------------------
+
+lookup_redis_host() {
+  gcloud redis instances describe odin-redis --project="$PROJECT" --region="$REGION" \
+    --format='value(host)' 2>/dev/null \
+    || err "could not look up Memorystore instance 'odin-redis' — has it been created (GCP_DEPLOY.md Step 3)?"
+}
+
+lookup_agent_url() {
+  gcloud run services describe odin-agent --project="$PROJECT" --region="$REGION" \
+    --format='value(status.url)' 2>/dev/null \
+    || err "could not look up the 'odin-agent' Cloud Run URL — deploy the agent before the backend"
+}
+
+deploy_agent() {
+  local flags=(
+    --project="$PROJECT"
+    --region="$REGION"
+    --image="$(image_uri agent)"
+    --service-account="odin-agent@${PROJECT}.iam.gserviceaccount.com"
+    # Publicly routable but IAM-gated: only the backend's service account can
+    # call it (see the invoker binding below). private ingress can't be
+    # reached over Direct VPC egress with private-ranges-only.
+    --ingress=all
+    --no-allow-unauthenticated
+    --port=8002
+    --cpu=1
+    # server.py reads the whole request body into memory with no cap.
+    --memory=2Gi
+    # matches the agent's internal ThreadPoolExecutor(MAX_CONCURRENT_REQUESTS=8).
+    --concurrency=8
+    --timeout=300
+    --min-instances=0
+    --max-instances=20
+    --set-env-vars="GEMINI_USE_VERTEX=true,GOOGLE_CLOUD_PROJECT=${PROJECT},GOOGLE_CLOUD_LOCATION=${GOOGLE_CLOUD_LOCATION:-global}"
+  )
+  gcloud run deploy odin-agent "${flags[@]}"
+
+  gcloud run services add-iam-policy-binding odin-agent \
+    --project="$PROJECT" --region="$REGION" \
+    --member="serviceAccount:odin-backend@${PROJECT}.iam.gserviceaccount.com" \
+    --role=roles/run.invoker
+}
+
+deploy_backend() {
+  local redis_host agent_url
+  redis_host="${REDIS_HOST:-$(lookup_redis_host)}"
+  agent_url="${AGENT_BASE_URL:-$(lookup_agent_url)}"
+
+  local flags=(
+    --project="$PROJECT"
+    --region="$REGION"
+    --image="$(image_uri backend)"
+    --service-account="odin-backend@${PROJECT}.iam.gserviceaccount.com"
+    --allow-unauthenticated
+    --port=8003
+    --cpu=2
+    --memory=2Gi
+    --concurrency=80
+    --network=default
+    --subnet=default
+    --vpc-egress=private-ranges-only
+    # main.py's lifespan starts WORKER_CONCURRENCY=8 in-process asyncio tasks
+    # polling Redis every 50ms. Cloud Run throttles CPU to ~0 between
+    # requests by default, which would freeze those pollers.
+    --no-cpu-throttling
+    # At zero instances there is no worker at all — jobs enqueued by a
+    # request would sit in Redis until the next request happened to wake one.
+    --min-instances=1
+    --max-instances=10
+    # GET /v1/me/checks/events is an unbounded SSE pub/sub stream; Cloud
+    # Run's 300s default would cut it every 5 minutes.
+    --timeout=3600
+    --set-env-vars="REDIS_URL=redis://${redis_host}:6379/0,AGENT_BASE_URL=${agent_url}${EXTRA_ENV_VARS:+,${EXTRA_ENV_VARS}}"
+    # Secret values live in Secret Manager (GCP_DEPLOY.md Step 4) — never
+    # hardcoded here, only the secret names.
+    --set-secrets="SUPABASE_JWT_SECRET=SUPABASE_JWT_SECRET:latest,DATABASE_URL=DATABASE_URL:latest,STRIPE_SECRET_KEY=STRIPE_SECRET_KEY:latest,STRIPE_WEBHOOK_SECRET=STRIPE_WEBHOOK_SECRET:latest,STRIPE_PRICE_ID=STRIPE_PRICE_ID:latest,SUPABASE_S3_ACCESS_KEY_ID=SUPABASE_S3_ACCESS_KEY_ID:latest,SUPABASE_S3_SECRET_ACCESS_KEY=SUPABASE_S3_SECRET_ACCESS_KEY:latest"
+  )
+  gcloud run deploy odin-backend "${flags[@]}"
+}
+
+deploy_landing() {
+  local flags=(
+    --project="$PROJECT"
+    --region="$REGION"
+    --image="$(image_uri landing)"
+    --allow-unauthenticated
+    --port=80
+    --min-instances=0
+    --memory=512Mi
+  )
+  gcloud run deploy odin-landing "${flags[@]}"
+}
+
+# --- main -------------------------------------------------------------
+
+main() {
+  local service="${1:-}" verb="${2:-}"
+  TAG="${3:-${TAG:-$(git -C "$ROOT" rev-parse --short HEAD)}}"
+  readonly TAG
+
+  case "$service" in
+    agent|backend|landing|all) ;;
+    -h|--help|"") usage; exit 0 ;;
+    *) err "unknown service '$service' (want agent|backend|landing|all)" ;;
+  esac
+  case "$verb" in
+    build|deploy|all) ;;
+    *) err "unknown verb '$verb' (want build|deploy|all)" ;;
+  esac
+
+  preflight
+
+  local services=("$service")
+  [[ "$service" == "all" ]] && services=(agent backend landing)
+
+  if [[ "$verb" == "build" || "$verb" == "all" ]]; then
+    for svc in "${services[@]}"; do
+      build_and_push "$svc"
+    done
+  fi
+  if [[ "$verb" == "deploy" || "$verb" == "all" ]]; then
+    # agent must exist before backend (backend deploy looks up its URL).
+    for svc in "${services[@]}"; do
+      "deploy_${svc}"
+    done
+  fi
+}
+
+main "$@"
