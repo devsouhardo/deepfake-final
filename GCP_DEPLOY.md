@@ -1,5 +1,48 @@
 # ODIN → GCP (Cloud Run + Gemini Enterprise Agent Platform)
 
+## Amendments (read first)
+
+This plan was written before implementation. Four things below turned out to be wrong or were
+deliberately changed. The body is kept as the original decision record; where it conflicts with
+this section, **this section wins**.
+
+1. **Model IDs do not carry over.** `gemini-3.1-flash-lite-preview` returns 404 NOT_FOUND on Agent
+   Platform (#24). The primary default is now **`gemini-2.5-flash-lite`**, verified live against
+   `odin-deepfake`. `gemini-3-flash-preview` works and stays as the fallback. Step 1's claim that
+   "Agent Platform uses the same names" is wrong.
+   ⚠️ Detection accuracy on the new model family is **unvalidated** — re-check the grid prompt
+   against known samples before trusting it in production.
+
+2. **No HMAC keys, no S3 API.** The org enforces `constraints/iam.disableServiceAccountKeyCreation`,
+   so HMAC keys cannot be created (#26). We did **not** override the policy. Step 2's
+   "zero code change" swap is void: `common/s3_client.py` now uses the native
+   **google-cloud-storage** client with ADC (#32). Config is `GCS_BUCKET` /
+   `GCS_THUMBNAILS_BUCKET` / `GCS_IO_CONCURRENCY`; the `SUPABASE_S3_*` names and the
+   `odin-storage` SA are gone. There are no storage secrets.
+
+3. **RPM/TPM quota counters removed** (#35). `try_acquire_gemini_quota` requeued rather than
+   rejected, so it paced work and never capped spend. It existed only to stay under AI Studio's
+   fixed limits, which Dynamic Shared Quota does not have. Only the daily `rpd` circuit breaker
+   remains; `GEMINI_RPM_LIMIT` / `GEMINI_TPM_LIMIT` / `GEMINI_ESTIMATED_TOKENS_PER_JOB` are gone.
+
+4. **The cost estimate was wrong, and the architecture changed because of it.** Known risk #4 said
+   `min-instances=1` + `--no-cpu-throttling` would cost ~$35-45/mo and the baseline ~$75-90/mo.
+   The real figures, from the billing SKUs:
+
+   | | /mo |
+   |---|---:|
+   | Backend 2 vCPU x $0.000018/vCPU-s (instance-based billing) | $94.61 |
+   | Backend 2 GiB memory | $10.14 |
+   | Memorystore Basic 1 GiB | $35.77 |
+   | **Actual idle floor** | **$140.52** |
+
+   `--no-cpu-throttling` switches Cloud Run to instance-based billing at 7.2x the idle rate — that
+   one flag is $78/mo. In response the queue is moving to **Pub/Sub push** (#35), which deletes the
+   poll loop and lets the backend run at `min-instances=0`, taking the floor to **$35.77/mo**.
+   Steps 6's `--min-instances=1` and `--no-cpu-throttling` no longer apply to the backend.
+
+---
+
 ## Context
 
 ODIN is currently a docker-compose stack (`agent` :8002, `backend` :8003, `redis`, `landing`)
