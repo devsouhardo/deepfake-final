@@ -3,7 +3,7 @@ from __future__ import annotations
 from functools import lru_cache
 
 from dotenv import load_dotenv
-from pydantic import Field, field_validator
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 load_dotenv()
@@ -30,15 +30,15 @@ class Settings(BaseSettings):
     history_cache_ttl_seconds: int = Field(default=300, alias="HISTORY_CACHE_TTL_SECONDS")
     history_cache_max_rows: int = Field(default=500, alias="HISTORY_CACHE_MAX_ROWS")
 
-    supabase_s3_endpoint: str = Field(default="", alias="SUPABASE_S3_ENDPOINT")
-    supabase_s3_region: str = Field(default="us-east-1", alias="SUPABASE_S3_REGION")
-    supabase_s3_bucket: str = Field(default="frames", alias="SUPABASE_S3_BUCKET")
-    supabase_s3_thumbnails_bucket: str = Field(default="thumbnails", alias="SUPABASE_S3_THUMBNAILS_BUCKET")
+    gcs_bucket: str = Field(default="frames", alias="GCS_BUCKET")
+    gcs_thumbnails_bucket: str = Field(default="thumbnails", alias="GCS_THUMBNAILS_BUCKET")
     thumbnail_cdn_base: str = Field(default="", alias="THUMBNAIL_CDN_BASE")
-    supabase_s3_access_key_id: str = Field(default="", alias="SUPABASE_S3_ACCESS_KEY_ID")
-    supabase_s3_secret_access_key: str = Field(default="", alias="SUPABASE_S3_SECRET_ACCESS_KEY")
-    supabase_s3_addressing_style: str = Field(default="auto", alias="SUPABASE_S3_ADDRESSING_STYLE")
-    s3_io_concurrency: int = Field(default=8, ge=1, le=20, alias="S3_IO_CONCURRENCY")
+    gcs_io_concurrency: int = Field(
+        default=8,
+        ge=1,
+        le=20,
+        validation_alias=AliasChoices("GCS_IO_CONCURRENCY", "S3_IO_CONCURRENCY"),
+    )
 
     agent_base_url: str = Field(default="http://127.0.0.1:8002", alias="AGENT_BASE_URL")
 

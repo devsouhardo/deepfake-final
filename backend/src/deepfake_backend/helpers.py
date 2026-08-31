@@ -96,8 +96,8 @@ async def maybe_save_scan_thumbnail(
 
     if body.batch_start_frame != 1 or not body.frames:
         return
-    if not settings.supabase_s3_thumbnails_bucket.strip():
-        logger.warning("SUPABASE_S3_THUMBNAILS_BUCKET not configured; skipping thumbnail upload")
+    if not settings.gcs_thumbnails_bucket.strip():
+        logger.warning("GCS_THUMBNAILS_BUCKET not configured; skipping thumbnail upload")
         return
     if not settings.supabase_url.strip():
         return

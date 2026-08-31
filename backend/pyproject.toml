@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "deepfake-backend"
 version = "0.1.0"
-description = "Orchestrator: Supabase S3 frame storage, Redis scheduling, Gemini quota limits"
+description = "Orchestrator: GCS frame storage, Redis scheduling, Gemini quota limits"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 dependencies = [
@@ -13,7 +13,7 @@ dependencies = [
   "fastapi>=0.115,<1",
   "uvicorn[standard]>=0.32,<1",
   "redis>=5.2,<6",
-  "boto3>=1.35,<2",
+  "google-cloud-storage>=2.18,<4",
   "httpx>=0.28,<1",
   "pydantic>=2.10,<3",
   "pydantic-settings>=2.6,<3",
