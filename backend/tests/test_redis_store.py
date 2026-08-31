@@ -57,10 +57,7 @@ def settings() -> Settings:
         agent_base_url="http://127.0.0.1:8002",
         worker_concurrency=2,
         worker_poll_interval_ms=50,
-        gemini_rpm_limit=100,
-        gemini_tpm_limit=1_000_000,
         gemini_rpd_limit=10_000,
-        gemini_estimated_tokens_per_job=100,
     )
 
 
@@ -99,9 +96,9 @@ async def test_fair_dequeue_round_robin(settings: Settings) -> None:
 
 
 @pytest.mark.asyncio
-async def test_try_acquire_rpm_limit(settings: Settings) -> None:
+async def test_try_acquire_daily_limit(settings: Settings) -> None:
     r = FakeAsyncRedis(decode_responses=True)
-    tight = settings.model_copy(update={"gemini_rpm_limit": 2, "gemini_estimated_tokens_per_job": 1})
+    tight = settings.model_copy(update={"gemini_rpd_limit": 2})
     store = JobStore(r, tight)
     assert await store.try_acquire_gemini_quota() is True
     assert await store.try_acquire_gemini_quota() is True

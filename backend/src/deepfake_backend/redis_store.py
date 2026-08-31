@@ -23,8 +23,6 @@ logger = logging.getLogger(__name__)
 
 KEY_USERS_ACTIVE = "df:users:active"
 KEY_SCHEDULER_CURSOR = "df:scheduler:user_cursor"
-KEY_RPM_EVENTS = "df:quota:gemini:rpm_events"
-KEY_TPM_MINUTE = "df:quota:gemini:tpm:{minute}"
 KEY_RPD_DAY = "df:quota:gemini:rpd:{day}"
 
 
@@ -464,45 +462,27 @@ class JobStore:
             )
 
     async def try_acquire_gemini_quota(self) -> bool:
-        """Return True if quota reserved, False if should wait."""
-        now = datetime.now(tz=UTC).timestamp()
-        minute = int(now // 60)
+        """Return True if quota reserved, False if the daily budget is exhausted.
+
+        RPM/TPM pacing was removed: Gemini Enterprise Agent Platform uses Dynamic
+        Shared Quota with no fixed per-project RPM/TPM, so there is nothing to pace
+        against. The daily counter stays as a cheap global circuit breaker — do not
+        restore the RPM/TPM logic.
+        """
         day = datetime.now(tz=UTC).strftime("%Y-%m-%d")
-        rpm_limit = self._settings.gemini_rpm_limit
-        tpm_limit = self._settings.gemini_tpm_limit
         rpd_limit = self._settings.gemini_rpd_limit
-        est_tokens = self._settings.gemini_estimated_tokens_per_job
-
-        pipe = self._r.pipeline()
-        pipe.zremrangebyscore(KEY_RPM_EVENTS, 0, now - 60)
-        pipe.zcard(KEY_RPM_EVENTS)
-        results = await pipe.execute()
-        rpm_count = int(results[-1])
-        if rpm_count >= rpm_limit:
-            return False
-
-        tpm_key = KEY_TPM_MINUTE.format(minute=minute)
         rpd_key = KEY_RPD_DAY.format(day=day)
 
         pipe = self._r.pipeline()
-        pipe.incrby(tpm_key, est_tokens)
-        pipe.expire(tpm_key, 120)
         pipe.incr(rpd_key)
         pipe.expire(rpd_key, 90000)
-        tpm_result, _, rpd_result, _ = await pipe.execute()
-        tpm_val = int(tpm_result)
+        rpd_result, _ = await pipe.execute()
         rpd_val = int(rpd_result)
 
-        if tpm_val > tpm_limit:
-            await self._r.incrby(tpm_key, -est_tokens)
-            return False
         if rpd_val > rpd_limit:
-            await self._r.incrby(tpm_key, -est_tokens)
             await self._r.decr(rpd_key)
             return False
 
-        await self._r.zadd(KEY_RPM_EVENTS, {str(uuid.uuid4()): now})
-        await self._r.expire(KEY_RPM_EVENTS, 120)
         return True
 
 
