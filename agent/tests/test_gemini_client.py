@@ -5,7 +5,7 @@ from pathlib import Path
 from PIL import Image
 
 from deepfake_grid_analyzer.config import Settings
-from deepfake_grid_analyzer.gemini_client import analyze_audio_with_gemini, analyze_grids_with_gemini
+from deepfake_grid_analyzer.gemini_client import analyze_audio_with_gemini, analyze_grids_with_gemini, create_gemini_client
 from deepfake_grid_analyzer.grids import GridImage
 
 
@@ -110,3 +110,52 @@ def test_analyze_audio_with_gemini_falls_back_to_configured_model(monkeypatch) -
         "gemini-3.1-flash-lite-preview",
         "gemini-3-flash-preview",
     ]
+
+
+def test_create_gemini_client_uses_vertex_branch_when_enabled(monkeypatch) -> None:
+    captured = {}
+
+    def fake_client(**kwargs):
+        captured.update(kwargs)
+        return "vertex-client"
+
+    monkeypatch.setattr("deepfake_grid_analyzer.gemini_client.genai.Client", fake_client)
+
+    settings = Settings(
+        gemini_api_key="",
+        gemini_model="gemini-3.1-flash-lite-preview",
+        request_timeout_seconds=90,
+        gemini_use_vertex=True,
+        gcp_project="odin-deepfake",
+        gcp_location="global",
+    )
+
+    result = create_gemini_client(settings)
+
+    assert result == "vertex-client"
+    assert captured["vertexai"] is True
+    assert captured["project"] == "odin-deepfake"
+    assert captured["location"] == "global"
+    assert "api_key" not in captured
+
+
+def test_create_gemini_client_uses_api_key_branch_by_default(monkeypatch) -> None:
+    captured = {}
+
+    def fake_client(**kwargs):
+        captured.update(kwargs)
+        return "api-key-client"
+
+    monkeypatch.setattr("deepfake_grid_analyzer.gemini_client.genai.Client", fake_client)
+
+    settings = Settings(
+        gemini_api_key="test-key",
+        gemini_model="gemini-3.1-flash-lite-preview",
+        request_timeout_seconds=90,
+    )
+
+    result = create_gemini_client(settings)
+
+    assert result == "api-key-client"
+    assert captured["api_key"] == "test-key"
+    assert "vertexai" not in captured
