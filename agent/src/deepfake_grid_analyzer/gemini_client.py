@@ -26,6 +26,8 @@ AUDIO_VERDICT_PATTERN = re.compile(r"^(Yes|No) - Confidence: (100|[0-9]{1,2})%$"
 def create_gemini_client(settings: Settings) -> genai.Client:
     http_options = types.HttpOptions(timeout=settings.request_timeout_seconds * 1000)
     if settings.gemini_use_vertex:
+        if not settings.gcp_project:
+            raise GeminiAnalysisError("GEMINI_USE_VERTEX is set but GOOGLE_CLOUD_PROJECT is empty")
         # Credentials come from ADC (the Cloud Run service account) — no API key.
         return genai.Client(
             vertexai=True,
