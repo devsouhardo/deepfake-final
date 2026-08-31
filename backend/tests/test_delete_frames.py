@@ -172,6 +172,11 @@ async def test_worker_attaches_id_token_when_agent_auth_enabled(monkeypatch: pyt
 
     monkeypatch.setattr(rs, "agent_auth_headers", fake_agent_auth_headers)
 
+    # The worker deletes frames after a successful job; without this the delete
+    # escapes to real GCS on a thread that outlives the test (errors are only
+    # logged, so the suite would still pass). Same patch as the sibling test.
+    monkeypatch.setattr(rs, "delete_objects_by_keys", lambda *_a, **_k: None)
+
     class Resp200:
         status_code = 200
         text = json.dumps({"status": "ok", "batch_verdict": "authentic"})
