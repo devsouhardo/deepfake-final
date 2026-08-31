@@ -15,6 +15,7 @@ from deepfake_backend.main import create_app, get_settings
 from deepfake_backend.redis_store import JobStore
 
 PUSH_AUDIENCE = "https://backend.example.test/v1/jobs/push"
+DEAD_LETTER_AUDIENCE = "https://backend.example.test/v1/jobs/push/dead-letter"
 PUSH_SERVICE_ACCOUNT = "pubsub-invoker@odin-deepfake.iam.gserviceaccount.com"
 
 
@@ -26,6 +27,7 @@ def push_settings() -> Settings:
         agent_base_url="http://127.0.0.1:8002",
         pubsub_project_id="odin-deepfake",
         pubsub_push_audience=PUSH_AUDIENCE,
+        pubsub_push_dead_letter_audience=DEAD_LETTER_AUDIENCE,
         pubsub_push_service_account=PUSH_SERVICE_ACCOUNT,
     )
 
@@ -43,6 +45,14 @@ def _client(push_settings: Settings, store: JobStore) -> TestClient:
 
 def _fake_verify_ok(_token: str, _request: object, audience: str) -> dict:
     assert audience == PUSH_AUDIENCE
+    return {"email": PUSH_SERVICE_ACCOUNT, "email_verified": True}
+
+
+def _fake_verify_matching_audience(token: str, _request: object, audience: str) -> dict:
+    """Mirrors real verify_oauth2_token: a token minted for one audience fails
+    against any other. `token` is `f"token-for:{minted_audience}"`."""
+    if token != f"token-for:{audience}":
+        raise ValueError("Token has wrong audience")
     return {"email": PUSH_SERVICE_ACCOUNT, "email_verified": True}
 
 
@@ -207,13 +217,13 @@ async def test_concurrent_delivery_only_claims_once(push_settings: Settings) -> 
 async def test_dead_letter_route_marks_job_failed(
     monkeypatch: pytest.MonkeyPatch, push_settings: Settings
 ) -> None:
-    monkeypatch.setattr(pubsub_client.google_id_token, "verify_oauth2_token", _fake_verify_ok)
+    monkeypatch.setattr(pubsub_client.google_id_token, "verify_oauth2_token", _fake_verify_matching_audience)
     store = await _queued_store(push_settings)
     client = _client(push_settings, store)
 
     response = client.post(
         "/v1/jobs/push/dead-letter",
-        headers={"Authorization": "Bearer valid-token"},
+        headers={"Authorization": f"Bearer token-for:{DEAD_LETTER_AUDIENCE}"},
         json=_envelope("job-1"),
     )
 
@@ -221,3 +231,61 @@ async def test_dead_letter_route_marks_job_failed(
     data = await store.get_job("job-1")
     assert data["status"] == "failed"
     assert "dead-lettered" in data["error"]
+
+
+@pytest.mark.asyncio
+async def test_push_route_accepts_only_push_audience(
+    monkeypatch: pytest.MonkeyPatch, push_settings: Settings
+) -> None:
+    monkeypatch.setattr(pubsub_client.google_id_token, "verify_oauth2_token", _fake_verify_matching_audience)
+    monkeypatch.setattr("deepfake_backend.redis_store.delete_objects_by_keys", lambda *_a, **_k: None)
+
+    agent_body = {"batch_verdict": "authentic", "confidence": 10, "status": "ok"}
+
+    async def fake_post(self, path: str, **kwargs: object) -> MagicMock:
+        resp = MagicMock()
+        resp.status_code = 200
+        resp.text = json.dumps(agent_body)
+        return resp
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+
+    store = await _queued_store(push_settings)
+    client = _client(push_settings, store)
+
+    ok = client.post(
+        "/v1/jobs/push",
+        headers={"Authorization": f"Bearer token-for:{PUSH_AUDIENCE}"},
+        json=_envelope("job-1"),
+    )
+    rejected = client.post(
+        "/v1/jobs/push",
+        headers={"Authorization": f"Bearer token-for:{DEAD_LETTER_AUDIENCE}"},
+        json=_envelope("job-1"),
+    )
+
+    assert ok.status_code == 204
+    assert rejected.status_code == 401
+
+
+@pytest.mark.asyncio
+async def test_dead_letter_route_accepts_only_dead_letter_audience(
+    monkeypatch: pytest.MonkeyPatch, push_settings: Settings
+) -> None:
+    monkeypatch.setattr(pubsub_client.google_id_token, "verify_oauth2_token", _fake_verify_matching_audience)
+    store = await _queued_store(push_settings)
+    client = _client(push_settings, store)
+
+    rejected = client.post(
+        "/v1/jobs/push/dead-letter",
+        headers={"Authorization": f"Bearer token-for:{PUSH_AUDIENCE}"},
+        json=_envelope("job-1"),
+    )
+    ok = client.post(
+        "/v1/jobs/push/dead-letter",
+        headers={"Authorization": f"Bearer token-for:{DEAD_LETTER_AUDIENCE}"},
+        json=_envelope("job-1"),
+    )
+
+    assert rejected.status_code == 401
+    assert ok.status_code == 204

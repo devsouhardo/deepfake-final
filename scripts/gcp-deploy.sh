@@ -117,7 +117,7 @@ deploy_agent() {
 }
 
 deploy_backend() {
-  local redis_host agent_url project_number push_audience
+  local redis_host agent_url project_number push_audience push_dead_letter_audience
   redis_host="${REDIS_HOST:-$(lookup_redis_host)}"
   agent_url="${AGENT_BASE_URL:-$(lookup_agent_url)}"
   # Cloud Run's default URL is deterministic (https://SERVICE-PROJECT_NUMBER.REGION.run.app),
@@ -125,7 +125,17 @@ deploy_backend() {
   # with looking up its own service URL. See docs/gcp-infra.md for the subscription config
   # that has to match this exactly.
   project_number="${PROJECT_NUMBER:-$(lookup_project_number)}"
-  push_audience="https://odin-backend-${project_number}.${REGION}.run.app/v1/jobs/push"
+  local backend_url="https://odin-backend-${project_number}.${REGION}.run.app"
+  push_audience="${backend_url}/v1/jobs/push"
+  # df-jobs-dlq-push signs its OIDC token with its own URL as the audience, not the
+  # main push subscription's — the two routes need different expected audiences.
+  push_dead_letter_audience="${backend_url}/v1/jobs/push/dead-letter"
+
+  # No deterministic default exists for this one (unlike backend_url/agent_url
+  # above) — Supabase project URLs are opaque. Fail loud rather than silently
+  # shipping ES256 JWT verification (auth.py:_jwks_url) disabled for every
+  # real user session, the same way preflight fails fast on gcloud access.
+  local supabase_url="${SUPABASE_URL:?SUPABASE_URL is required (Project Settings -> API -> URL) to verify Supabase ES256 session tokens}"
 
   local flags=(
     --project="$PROJECT"
@@ -155,7 +165,11 @@ deploy_backend() {
     # AGENT_AUTH_ENABLED defaults to false so local dev works against a plain HTTP
     # agent; on Cloud Run the agent is --no-allow-unauthenticated, so without this
     # every backend->agent call 403s.
-    --set-env-vars="^;^REDIS_URL=redis://${redis_host}:6379/0;AGENT_BASE_URL=${agent_url};AGENT_AUTH_ENABLED=true;GCS_BUCKET=${GCS_BUCKET};GCS_THUMBNAILS_BUCKET=${GCS_THUMBNAILS_BUCKET};THUMBNAIL_CDN_BASE=${THUMBNAIL_CDN_BASE};PUBSUB_PROJECT_ID=${PROJECT};PUBSUB_TOPIC=df-jobs;PUBSUB_PUSH_AUDIENCE=${push_audience};PUBSUB_PUSH_SERVICE_ACCOUNT=odin-backend@${PROJECT}.iam.gserviceaccount.com${EXTRA_ENV_VARS:+;${EXTRA_ENV_VARS}}"
+    # CHECK_FIRST_ENABLED/USER_DB_ENABLED default to false in Settings (local dev has
+    # no Postgres) — without setting them true here, prod silently ships with
+    # accounts, billing and check-first all disabled (issue #40). CORS_ALLOW_ORIGINS
+    # reuses SITE_URL, the same landing-domain input build_and_push already takes.
+    --set-env-vars="^;^REDIS_URL=redis://${redis_host}:6379/0;AGENT_BASE_URL=${agent_url};AGENT_AUTH_ENABLED=true;GCS_BUCKET=${GCS_BUCKET};GCS_THUMBNAILS_BUCKET=${GCS_THUMBNAILS_BUCKET};THUMBNAIL_CDN_BASE=${THUMBNAIL_CDN_BASE};PUBSUB_PROJECT_ID=${PROJECT};PUBSUB_TOPIC=df-jobs;PUBSUB_PUSH_AUDIENCE=${push_audience};PUBSUB_PUSH_DEAD_LETTER_AUDIENCE=${push_dead_letter_audience};PUBSUB_PUSH_SERVICE_ACCOUNT=odin-backend@${PROJECT}.iam.gserviceaccount.com;CHECK_FIRST_ENABLED=true;USER_DB_ENABLED=true;SUPABASE_URL=${supabase_url};CORS_ALLOW_ORIGINS=${CORS_ALLOW_ORIGINS:-${SITE_URL:-}};STRIPE_CHECKOUT_SUCCESS_URL=${STRIPE_CHECKOUT_SUCCESS_URL:-${backend_url}/billing/return/success};STRIPE_CHECKOUT_CANCEL_URL=${STRIPE_CHECKOUT_CANCEL_URL:-${backend_url}/billing/return/cancel};STRIPE_PORTAL_RETURN_URL=${STRIPE_PORTAL_RETURN_URL:-${backend_url}/billing/return/portal}${EXTRA_ENV_VARS:+;${EXTRA_ENV_VARS}}"
     # Secret values live in Secret Manager (GCP_DEPLOY.md Step 4) — never
     # hardcoded here, only the secret names.
     --set-secrets="SUPABASE_JWT_SECRET=SUPABASE_JWT_SECRET:latest,DATABASE_URL=DATABASE_URL:latest,STRIPE_SECRET_KEY=STRIPE_SECRET_KEY:latest,STRIPE_WEBHOOK_SECRET=STRIPE_WEBHOOK_SECRET:latest,STRIPE_PRICE_ID=STRIPE_PRICE_ID:latest"

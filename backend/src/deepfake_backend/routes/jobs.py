@@ -45,7 +45,9 @@ async def push_job(
     Returning 2xx acks the message; anything else tells Pub/Sub to redeliver
     with backoff (quota exhausted, or the agent call itself failed).
     """
-    verify_pubsub_push_request(request.headers.get("authorization"), settings=settings)
+    verify_pubsub_push_request(
+        request.headers.get("authorization"), audience=settings.pubsub_push_audience, settings=settings
+    )
     body = await request.json()
     job_id = _job_id_from_push_envelope(body)
     handled = await process_job(job_store, job_id, agent_base_url=settings.agent_base_url, settings=settings)
@@ -61,7 +63,9 @@ async def push_job_dead_letter(
     settings: Settings = Depends(get_settings),
 ) -> Response:
     """Terminal disposition for a job whose message exhausted the main subscription's retries."""
-    verify_pubsub_push_request(request.headers.get("authorization"), settings=settings)
+    verify_pubsub_push_request(
+        request.headers.get("authorization"), audience=settings.pubsub_push_dead_letter_audience, settings=settings
+    )
     body = await request.json()
     job_id = _job_id_from_push_envelope(body)
     await mark_dead_lettered(job_store, job_id)

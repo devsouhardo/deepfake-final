@@ -50,6 +50,10 @@ class Settings(BaseSettings):
     # Audience + expected signer for the OIDC token Pub/Sub attaches to push requests.
     # Both required for /v1/jobs/push to accept anything (see pubsub_client.verify_pubsub_push_request).
     pubsub_push_audience: str = Field(default="", alias="PUBSUB_PUSH_AUDIENCE")
+    # Separate audience for /v1/jobs/push/dead-letter — Pub/Sub signs each push
+    # subscription's OIDC token with that subscription's own push-auth-token-audience,
+    # which is the dead-letter route's own URL, not the main route's (see docs/gcp-infra.md).
+    pubsub_push_dead_letter_audience: str = Field(default="", alias="PUBSUB_PUSH_DEAD_LETTER_AUDIENCE")
     pubsub_push_service_account: str = Field(default="", alias="PUBSUB_PUSH_SERVICE_ACCOUNT")
     # Local dev has no public URL for Pub/Sub to push to. When true, the backend instead
     # streams a pull subscription in-process and runs messages through the same

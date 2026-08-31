@@ -45,23 +45,25 @@ async def publish_job(job_id: str, settings: Settings) -> None:
     await asyncio.get_event_loop().run_in_executor(None, future.result)
 
 
-def verify_pubsub_push_request(authorization: str | None, *, settings: Settings) -> None:
+def verify_pubsub_push_request(authorization: str | None, *, audience: str, settings: Settings) -> None:
     """Raise 401/503 unless `authorization` is a valid OIDC token minted for our push subscription.
+
+    `audience` is the expected token audience for the specific push subscription making this
+    call — each push subscription signs its OIDC token with its own `push-auth-token-audience`
+    (its own URL), so the main route and the dead-letter route pass different values here.
 
     Checks both the token signature/audience (via Google's public certs) and that the
     token's principal is the exact service account our subscription is configured to sign
     with — an audience match alone would accept a token minted for the same URL by any
     other Google-authenticated caller.
     """
-    if not settings.pubsub_push_audience or not settings.pubsub_push_service_account:
+    if not audience or not settings.pubsub_push_service_account:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Pub/Sub push is not configured")
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "missing bearer token")
     token = authorization.removeprefix("Bearer ").strip()
     try:
-        claims = google_id_token.verify_oauth2_token(
-            token, _google_auth_request, audience=settings.pubsub_push_audience
-        )
+        claims = google_id_token.verify_oauth2_token(token, _google_auth_request, audience=audience)
     except Exception as exc:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "invalid Pub/Sub push token") from exc
     if claims.get("email") != settings.pubsub_push_service_account or not claims.get("email_verified"):

@@ -67,9 +67,12 @@ ack-deadline              = 60s
 ```
 
 Both push subscriptions reuse the existing `odin-backend` service account as the OIDC signer —
-no new service account. The push URL uses Cloud Run's deterministic default domain
+no new service account. Each push URL uses Cloud Run's deterministic default domain
 (`https://SERVICE-PROJECT_NUMBER.REGION.run.app`), so it's known before the backend's first
-deploy; `scripts/gcp-deploy.sh` computes the same URL and sets it as `PUBSUB_PUSH_AUDIENCE`.
+deploy; `scripts/gcp-deploy.sh` computes the same two URLs and sets them as `PUBSUB_PUSH_AUDIENCE`
+(main route) and `PUBSUB_PUSH_DEAD_LETTER_AUDIENCE` (dead-letter route) — each push subscription
+signs its OIDC token with its own URL as the audience, so the backend must check each route's
+token against that route's own audience, not the other route's.
 
 IAM bindings needed for push + dead-lettering (all granted):
 
@@ -185,7 +188,8 @@ Push target: `us-central1-docker.pkg.dev/odin-deepfake/odin/<image>:<tag>`.
 - T8: the `df-jobs-push` / `df-jobs-dlq-push` push endpoints assume the backend's first deploy
   lands on Cloud Run's default `https://odin-backend-484538001043.us-central1.run.app` domain.
   If that's ever wrong (custom domain, region change), update both subscriptions'
-  `push-endpoint` / `push-auth-token-audience` and the backend's `PUBSUB_PUSH_AUDIENCE` together —
+  `push-endpoint` / `push-auth-token-audience` and the backend's `PUBSUB_PUSH_AUDIENCE` /
+  `PUBSUB_PUSH_DEAD_LETTER_AUDIENCE` together —
   `gcloud pubsub subscriptions update df-jobs-push --push-endpoint=... --push-auth-token-audience=...`.
 - T8: `df-jobs-dlq` has no consumer beyond `df-jobs-dlq-push` marking the job `failed` in Redis —
   nothing currently alerts on a dead-lettered job. Wire up monitoring/alerting on that

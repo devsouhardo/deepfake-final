@@ -100,11 +100,17 @@ class FakeUploadJobStore:
 
 
 class FakeAccountsStore:
-    def __init__(self, *, stripe_customer_id: str | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        stripe_customer_id: str | None = None,
+        account_overrides: dict | None = None,
+    ) -> None:
         self.stripe_customer_id = stripe_customer_id
+        self.account_overrides = account_overrides or {}
 
     async def sync_phone_from_auth(self, auth_user: object) -> dict:
-        return {
+        account = {
             "user_id": getattr(auth_user, "user_id", "user"),
             "email": "user@example.com",
             "phone_number": "+15550001111",
@@ -116,6 +122,8 @@ class FakeAccountsStore:
             "usage_date": datetime.now(tz=UTC).date().isoformat(),
             "trial_ends_at": None,
         }
+        account.update(self.account_overrides)
+        return account
 
     async def advance_past_phone_if_disabled(self, user_id: str, settings: Settings) -> dict:
         return await self.sync_phone_from_auth(type("U", (), {"user_id": user_id})())

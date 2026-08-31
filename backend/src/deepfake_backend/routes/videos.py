@@ -5,6 +5,7 @@ from typing import Any
 import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Path, UploadFile, status
 
+from ..account_gates import assert_account_gates
 from ..agent_auth import agent_auth_headers
 from ..auth import AuthUser, get_optional_auth_user, resolve_user_id
 from ..check_first_logic import video_uuid_from_job
@@ -15,9 +16,35 @@ from ..redis_store import JobStore
 from ..storage import DecodedFrameUpload, decode_image_base64, upload_frames_parallel
 from ..user_accounts_store import UserAccountsStore
 from ..deps import get_check_first_store, get_job_store, get_user_accounts_store
-from ..helpers import maybe_save_scan_thumbnail, sync_phone_if_needed
+from ..helpers import maybe_save_scan_thumbnail, resolve_account_for_user, sync_phone_if_needed
 
 router = APIRouter()
+
+
+async def _enforce_account_gates(
+    auth_user: AuthUser | None,
+    accounts: UserAccountsStore | None,
+    settings: Settings,
+) -> None:
+    """Server-side account gate check for spend endpoints (frames/audio uploads).
+
+    Only enforced when USER_DB_ENABLED, matching resolve_user_id's existing
+    auth requirement so anonymous/local-dev mode is unaffected.
+    """
+    if not settings.user_db_enabled:
+        return
+    if auth_user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authorization Bearer token required",
+        )
+    if accounts is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="user database is not enabled",
+        )
+    account = await resolve_account_for_user(auth_user, accounts, settings)
+    assert_account_gates(account, settings)
 
 
 @router.post("/v1/videos/{video_id}/frames")
@@ -33,6 +60,7 @@ async def upload_frames(
     if auth_user is not None:
         await sync_phone_if_needed(auth_user, accounts)
     auth_user_id = await resolve_user_id(body.user_id, auth_user, settings=settings)
+    await _enforce_account_gates(auth_user, accounts, settings)
     decoded_frames: list[DecodedFrameUpload] = []
     first_frame_bytes: bytes | None = None
     first_frame_mime: str | None = None
@@ -163,7 +191,9 @@ async def analyze_audio(
     auth_user: AuthUser | None = Depends(get_optional_auth_user),
     settings: Settings = Depends(get_settings),
     cf_store: CheckFirstStore | None = Depends(get_check_first_store),
+    accounts: UserAccountsStore | None = Depends(get_user_accounts_store),
 ) -> dict[str, Any]:
+    await _enforce_account_gates(auth_user, accounts, settings)
     audio_bytes = await _read_capped(audio, settings.max_audio_upload_bytes)
     video_uuid = video_uuid_from_job(video_id=video_id, uid=uid)
     async with httpx.AsyncClient(

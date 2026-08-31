@@ -11,12 +11,30 @@ const PLATFORM_MATCHES = [
   'https://m.tiktok.com/*'
 ];
 
+const DEV_HOST_PERMISSIONS = [
+  'http://localhost:8000/*',
+  'http://localhost:8002/*',
+  'http://localhost:8003/*',
+  'http://127.0.0.1:8002/*',
+  'http://127.0.0.1:8003/*'
+];
+
+/** Derive origin match patterns from the same VITE_* env the code reads, so the manifest can't drift from config.ts. */
+function backendHostPermissions(mode: string): string[] {
+  if (mode !== 'production') return DEV_HOST_PERMISSIONS;
+
+  return [process.env.VITE_BACKEND_BASE, process.env.VITE_AGENT_BASE, process.env.VITE_SUPABASE_URL]
+    .map((url) => (url ?? '').trim())
+    .filter(Boolean)
+    .map((url) => `${new URL(url).origin}/*`);
+}
+
 export default defineConfig({
   srcDir: 'src',
   modules: ['@wxt-dev/module-react'],
   // MV3 everywhere (incl. Firefox 109+) so the code has a single `browser.action` path.
   manifestVersion: 3,
-  manifest: ({ browser }) => ({
+  manifest: ({ browser, mode }) => ({
     name: 'ODIN Trust Indicator',
     description:
       'Detect synthetic media and display trust badges backed by AI + blockchain evidence.',
@@ -37,14 +55,7 @@ export default defineConfig({
     },
     // `sidePanel` permission is added automatically by WXT on Chrome (sidepanel entrypoint).
     permissions: ['storage', 'activeTab', 'scripting', 'identity'],
-    host_permissions: [
-      'http://localhost:8000/*',
-      'http://localhost:8002/*',
-      'http://localhost:8003/*',
-      'http://127.0.0.1:8002/*',
-      'http://127.0.0.1:8003/*',
-      ...PLATFORM_MATCHES
-    ],
+    host_permissions: [...backendHostPermissions(mode), ...PLATFORM_MATCHES],
     web_accessible_resources: [
       {
         resources: ['icons/icon6.png', 'icons/odin-icon.png', 'icons/odin-ghost.webm'],
