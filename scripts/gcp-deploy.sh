@@ -13,6 +13,10 @@ set -euo pipefail
 readonly PROJECT="odin-deepfake"
 readonly REGION="us-central1"
 readonly REPO="us-central1-docker.pkg.dev/${PROJECT}/odin"
+# GCS is reached with ADC via the workload service accounts — no keys, no endpoint.
+readonly GCS_BUCKET="${GCS_BUCKET:-odin-frames}"
+readonly GCS_THUMBNAILS_BUCKET="${GCS_THUMBNAILS_BUCKET:-odin-thumbnails}"
+readonly THUMBNAIL_CDN_BASE="${THUMBNAIL_CDN_BASE:-https://storage.googleapis.com/odin-thumbnails}"
 readonly ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 usage() {
@@ -97,7 +101,7 @@ deploy_agent() {
     --timeout=300
     --min-instances=0
     --max-instances=20
-    --set-env-vars="GEMINI_USE_VERTEX=true,GOOGLE_CLOUD_PROJECT=${PROJECT},GOOGLE_CLOUD_LOCATION=${GOOGLE_CLOUD_LOCATION:-global}"
+    --set-env-vars="GEMINI_USE_VERTEX=true,GOOGLE_CLOUD_PROJECT=${PROJECT},GOOGLE_CLOUD_LOCATION=${GOOGLE_CLOUD_LOCATION:-global},GCS_BUCKET=${GCS_BUCKET}"
   )
   gcloud run deploy odin-agent "${flags[@]}"
 
@@ -136,10 +140,15 @@ deploy_backend() {
     # GET /v1/me/checks/events is an unbounded SSE pub/sub stream; Cloud
     # Run's 300s default would cut it every 5 minutes.
     --timeout=3600
-    --set-env-vars="REDIS_URL=redis://${redis_host}:6379/0,AGENT_BASE_URL=${agent_url}${EXTRA_ENV_VARS:+,${EXTRA_ENV_VARS}}"
+    # One --set-env-vars only: gcloud keeps the last flag and silently drops earlier
+    # ones. ^;^ switches the delimiter to ';' so URLs containing commas stay intact.
+    # AGENT_AUTH_ENABLED defaults to false so local dev works against a plain HTTP
+    # agent; on Cloud Run the agent is --no-allow-unauthenticated, so without this
+    # every backend->agent call 403s.
+    --set-env-vars="^;^REDIS_URL=redis://${redis_host}:6379/0;AGENT_BASE_URL=${agent_url};AGENT_AUTH_ENABLED=true;GCS_BUCKET=${GCS_BUCKET};GCS_THUMBNAILS_BUCKET=${GCS_THUMBNAILS_BUCKET};THUMBNAIL_CDN_BASE=${THUMBNAIL_CDN_BASE}${EXTRA_ENV_VARS:+;${EXTRA_ENV_VARS}}"
     # Secret values live in Secret Manager (GCP_DEPLOY.md Step 4) — never
     # hardcoded here, only the secret names.
-    --set-secrets="SUPABASE_JWT_SECRET=SUPABASE_JWT_SECRET:latest,DATABASE_URL=DATABASE_URL:latest,STRIPE_SECRET_KEY=STRIPE_SECRET_KEY:latest,STRIPE_WEBHOOK_SECRET=STRIPE_WEBHOOK_SECRET:latest,STRIPE_PRICE_ID=STRIPE_PRICE_ID:latest,SUPABASE_S3_ACCESS_KEY_ID=SUPABASE_S3_ACCESS_KEY_ID:latest,SUPABASE_S3_SECRET_ACCESS_KEY=SUPABASE_S3_SECRET_ACCESS_KEY:latest"
+    --set-secrets="SUPABASE_JWT_SECRET=SUPABASE_JWT_SECRET:latest,DATABASE_URL=DATABASE_URL:latest,STRIPE_SECRET_KEY=STRIPE_SECRET_KEY:latest,STRIPE_WEBHOOK_SECRET=STRIPE_WEBHOOK_SECRET:latest,STRIPE_PRICE_ID=STRIPE_PRICE_ID:latest"
   )
   gcloud run deploy odin-backend "${flags[@]}"
 }
