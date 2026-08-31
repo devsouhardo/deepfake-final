@@ -78,7 +78,7 @@ class FramesUploadBody(BaseModel):
 
 class JobStatusResponse(BaseModel):
     job_id: str
-    status: Literal["queued", "running", "completed", "failed", "rate_limited"]
+    status: Literal["queued", "running", "completed", "failed"]
     user_id: str | None = None
     video_id: str | None = None
     scan_id: str | None = None

@@ -15,7 +15,81 @@ secretmanager.googleapis.com
 vpcaccess.googleapis.com
 cloudbuild.googleapis.com
 compute.googleapis.com
+pubsub.googleapis.com
 ```
+
+## Pub/Sub job queue (T8)
+
+Replaces the Redis poll loop (`WORKER_CONCURRENCY` asyncio tasks polling every 50 ms), which is
+what forced `min-instances=1` + `--no-cpu-throttling` on the backend — **$104.75/mo at zero
+traffic**. Jobs now run when Pub/Sub pushes them to the backend; Cloud Run wakes an instance on
+demand and scales back to zero, so `min-instances=0` and normal CPU throttling both work. Redis
+is untouched otherwise — job state (`df:job:*`), scan progress, the daily quota counter, the
+check-history cache, and the SSE channel all stay exactly where T1–T7 left them.
+
+**Fairness note**: the old Redis Lua script (`_FAIR_DEQUEUE_LUA`, now deleted) did per-user
+round-robin dequeue so one heavy user's backlog couldn't starve another's. Plain Pub/Sub has no
+equivalent for a topic with no ordering keys, and this migration drops that fairness
+deliberately rather than reimplementing it: push delivery already spreads work across
+independently-scaled Cloud Run instances instead of one shared consumer loop, so one user's jobs
+no longer monopolize the only worker the old poller had. Revisit with per-user ordering keys +
+subscriber flow control if starvation becomes a real complaint — not attempted here.
+
+| Resource | Name | Notes |
+|---|---|---|
+| Topic | `df-jobs` | Backend publishes one job id per batch here (`pubsub_client.publish_job`). |
+| Topic | `df-jobs-dlq` | Dead-letter target for `df-jobs-push`. |
+| Subscription (push) | `df-jobs-push` | `topic=df-jobs`. Fans out to the backend. |
+| Subscription (push) | `df-jobs-dlq-push` | `topic=df-jobs-dlq`. Marks a poison job permanently failed. |
+| Subscription (pull) | `df-jobs-local-pull` | `topic=df-jobs`. Local-dev only — see below. |
+
+`df-jobs-push` config (all free-tier, no cost):
+
+```
+push-endpoint          = https://odin-backend-484538001043.us-central1.run.app/v1/jobs/push
+push-auth-service-account = odin-backend@odin-deepfake.iam.gserviceaccount.com
+push-auth-token-audience  = https://odin-backend-484538001043.us-central1.run.app/v1/jobs/push
+ack-deadline            = 600s   # Pub/Sub max; agent call can take up to 130s (httpx timeout),
+                                  # so this needs real headroom — a too-short deadline causes
+                                  # silent duplicate work via redelivery mid-request.
+dead-letter-topic       = df-jobs-dlq
+max-delivery-attempts   = 5
+min/max-retry-delay     = 10s / 600s
+```
+
+`df-jobs-dlq-push` config:
+
+```
+push-endpoint             = https://odin-backend-484538001043.us-central1.run.app/v1/jobs/push/dead-letter
+push-auth-service-account = odin-backend@odin-deepfake.iam.gserviceaccount.com
+push-auth-token-audience  = https://odin-backend-484538001043.us-central1.run.app/v1/jobs/push/dead-letter
+ack-deadline              = 60s
+```
+
+Both push subscriptions reuse the existing `odin-backend` service account as the OIDC signer —
+no new service account. The push URL uses Cloud Run's deterministic default domain
+(`https://SERVICE-PROJECT_NUMBER.REGION.run.app`), so it's known before the backend's first
+deploy; `scripts/gcp-deploy.sh` computes the same URL and sets it as `PUBSUB_PUSH_AUDIENCE`.
+
+IAM bindings needed for push + dead-lettering (all granted):
+
+- `service-484538001043@gcp-sa-pubsub.iam.gserviceaccount.com` (the Pub/Sub service agent) has
+  `roles/iam.serviceAccountTokenCreator` on `odin-backend` — lets Pub/Sub mint OIDC tokens as
+  that identity for both push subscriptions.
+- Same service agent has `roles/pubsub.publisher` on `df-jobs-dlq` and `roles/pubsub.subscriber`
+  on `df-jobs-push` — both required for the dead-letter forward to work at all.
+
+The backend verifies these pushes itself (`pubsub_client.verify_pubsub_push_request`): it checks
+the OIDC token's signature/audience via Google's public certs *and* that the token's principal is
+exactly `odin-backend@...` — Cloud Run's own ingress stays `--allow-unauthenticated` (same as
+every other backend route; app-level auth is the actual gate, consistent with how Supabase JWTs
+are checked on user-facing routes).
+
+**Local dev**: Pub/Sub push needs a public URL, which a laptop doesn't have. `df-jobs-local-pull`
+is a plain pull subscription on the same `df-jobs` topic for that case — set
+`PUBSUB_LOCAL_PULL=true` and `PUBSUB_EMULATOR_HOST` to run the backend against the
+[Pub/Sub emulator](https://cloud.google.com/pubsub/docs/emulator) instead (see `backend/README.md`).
+It runs every message through the exact same `job_runner.process_job` the push route uses.
 
 ## GCS buckets
 
@@ -108,3 +182,11 @@ Push target: `us-central1-docker.pkg.dev/odin-deepfake/odin/<image>:<tag>`.
 - Step 6: grant `odin-backend` → `roles/run.invoker` on the `odin-agent` Cloud Run service once it exists.
 - Step 6: Direct VPC egress config (`--network=default --subnet=default --vpc-egress=private-ranges-only`) for the backend to reach Memorystore.
 - T6 (code): swap `common/src/deepfake_common/s3_client.py` from static HMAC credentials to ADC-based GCS auth — tracked in issue #26.
+- T8: the `df-jobs-push` / `df-jobs-dlq-push` push endpoints assume the backend's first deploy
+  lands on Cloud Run's default `https://odin-backend-484538001043.us-central1.run.app` domain.
+  If that's ever wrong (custom domain, region change), update both subscriptions'
+  `push-endpoint` / `push-auth-token-audience` and the backend's `PUBSUB_PUSH_AUDIENCE` together —
+  `gcloud pubsub subscriptions update df-jobs-push --push-endpoint=... --push-auth-token-audience=...`.
+- T8: `df-jobs-dlq` has no consumer beyond `df-jobs-dlq-push` marking the job `failed` in Redis —
+  nothing currently alerts on a dead-lettered job. Wire up monitoring/alerting on that
+  subscription's backlog if poison jobs turn out to be common in practice.

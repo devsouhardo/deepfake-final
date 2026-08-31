@@ -1,16 +1,15 @@
 from __future__ import annotations
 
-import asyncio
 import json
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from deepfake_backend.config import Settings
+from deepfake_backend.job_runner import process_job
 from deepfake_backend.redis_store import (
     agent_payload_frame_object_keys,
     complete_agent_job_and_maybe_delete_frames,
-    run_worker_loop,
 )
 
 
@@ -72,42 +71,29 @@ async def test_complete_agent_job_skips_delete_when_disabled(monkeypatch: pytest
     assert called == []
 
 
-@pytest.mark.asyncio
-async def test_worker_does_not_delete_on_429(monkeypatch: pytest.MonkeyPatch) -> None:
-    import deepfake_backend.redis_store as rs
-
-    delete_calls: list[bool] = []
-
-    def no_delete(*_a, **_k):
-        delete_calls.append(True)
-
-    monkeypatch.setattr(rs, "delete_objects_by_keys", no_delete)
-    monkeypatch.setattr(rs.asyncio, "sleep", AsyncMock(return_value=None))
-
-    settings = Settings(
-        delete_frames_after_success=True,
-        worker_poll_interval_ms=1,
-    )
+def _queued_job_store(agent_payload: dict) -> MagicMock:
     store = MagicMock()
-    store._settings = settings
-
-    dq_n = {"n": 0}
-
-    async def fair_dequeue():
-        dq_n["n"] += 1
-        return "j1" if dq_n["n"] == 1 else None
-
-    store.fair_dequeue_job_id = fair_dequeue
     store.get_job = AsyncMock(
-        return_value={
-            "status": "queued",
-            "agent_payload": json.dumps({"frames": [{"object_key": "k1"}]}),
-        }
+        return_value={"status": "queued", "agent_payload": json.dumps(agent_payload)}
     )
     store.try_acquire_gemini_quota = AsyncMock(return_value=True)
-    store.mark_job_running = AsyncMock()
-    store.mark_job_failed = AsyncMock()
-    store.requeue_job_front = AsyncMock()
+    store.claim_job = AsyncMock(return_value=True)
+    store.revert_job_to_queued = AsyncMock()
+    return store
+
+
+@pytest.mark.asyncio
+async def test_process_job_retries_on_429_without_deleting_frames(monkeypatch: pytest.MonkeyPatch) -> None:
+    import deepfake_backend.job_runner as job_runner
+
+    delete_calls: list[bool] = []
+    monkeypatch.setattr(
+        "deepfake_backend.redis_store.delete_objects_by_keys",
+        lambda *_a, **_k: delete_calls.append(True),
+    )
+
+    settings = Settings(delete_frames_after_success=True)
+    store = _queued_job_store({"frames": [{"object_key": "k1"}]})
 
     class Resp429:
         status_code = 429
@@ -115,13 +101,10 @@ async def test_worker_does_not_delete_on_429(monkeypatch: pytest.MonkeyPatch) ->
 
     mock_cm = MagicMock()
 
-    stop = asyncio.Event()
-
     async def aenter(*_a, **_k):
         m = MagicMock()
 
         async def post(*a, **k):
-            stop.set()
             return Resp429()
 
         m.post = post
@@ -129,77 +112,82 @@ async def test_worker_does_not_delete_on_429(monkeypatch: pytest.MonkeyPatch) ->
 
     mock_cm.__aenter__ = aenter
     mock_cm.__aexit__ = AsyncMock(return_value=None)
-    monkeypatch.setattr(rs.httpx, "AsyncClient", lambda *a, **k: mock_cm)
+    monkeypatch.setattr(job_runner.httpx, "AsyncClient", lambda *a, **k: mock_cm)
 
-    await run_worker_loop(store, agent_base_url="http://127.0.0.1:9", stop_event=stop)
+    handled = await process_job(store, "j1", agent_base_url="http://127.0.0.1:9", settings=settings)
+
+    assert handled is False
     assert delete_calls == []
-    store.mark_job_failed.assert_awaited()
-    store.requeue_job_front.assert_awaited()
+    store.revert_job_to_queued.assert_awaited_once_with("j1")
 
 
 @pytest.mark.asyncio
-async def test_worker_attaches_id_token_when_agent_auth_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
-    import deepfake_backend.redis_store as rs
+async def test_process_job_retries_on_quota_exhausted_without_claiming() -> None:
+    settings = Settings()
+    store = _queued_job_store({"frames": []})
+    store.try_acquire_gemini_quota = AsyncMock(return_value=False)
 
-    monkeypatch.setattr(rs.asyncio, "sleep", AsyncMock(return_value=None))
+    handled = await process_job(store, "j1", agent_base_url="http://127.0.0.1:9", settings=settings)
 
-    settings = Settings(
-        agent_auth_enabled=True,
-        worker_poll_interval_ms=1,
-    )
+    assert handled is False
+    store.claim_job.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_process_job_skips_when_not_queued() -> None:
+    """Idempotency: a job no longer "queued" (already running/completed/failed
+    elsewhere) is a silent no-op — this is what makes a Pub/Sub redelivery safe."""
+    settings = Settings()
     store = MagicMock()
-    store._settings = settings
+    store.get_job = AsyncMock(return_value={"status": "completed"})
+    store.try_acquire_gemini_quota = AsyncMock()
 
-    dq_n = {"n": 0}
+    handled = await process_job(store, "j1", agent_base_url="http://127.0.0.1:9", settings=settings)
 
-    async def fair_dequeue():
-        dq_n["n"] += 1
-        return "j1" if dq_n["n"] == 1 else None
+    assert handled is True
+    store.try_acquire_gemini_quota.assert_not_awaited()
 
-    store.fair_dequeue_job_id = fair_dequeue
-    store.get_job = AsyncMock(
-        return_value={
-            "status": "queued",
-            "agent_payload": json.dumps({"frames": [{"object_key": "k1"}]}),
-        }
-    )
-    store.try_acquire_gemini_quota = AsyncMock(return_value=True)
-    store.mark_job_running = AsyncMock()
+
+@pytest.mark.asyncio
+async def test_process_job_attaches_id_token_when_agent_auth_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    import deepfake_backend.job_runner as job_runner
+
+    settings = Settings(agent_auth_enabled=True)
+    store = _queued_job_store({"frames": [{"object_key": "k1"}]})
     store.mark_job_completed = AsyncMock()
 
     async def fake_agent_auth_headers(_settings):
         return {"Authorization": "Bearer fake-token"}
 
-    monkeypatch.setattr(rs, "agent_auth_headers", fake_agent_auth_headers)
-
-    # The worker deletes frames after a successful job; without this the delete
-    # escapes to real GCS on a thread that outlives the test (errors are only
-    # logged, so the suite would still pass). Same patch as the sibling test.
-    monkeypatch.setattr(rs, "delete_objects_by_keys", lambda *_a, **_k: None)
+    monkeypatch.setattr(job_runner, "agent_auth_headers", fake_agent_auth_headers)
+    # The pipeline deletes frames after a successful job; without this the delete
+    # escapes to real GCS. Same patch as the sibling test.
+    monkeypatch.setattr("deepfake_backend.redis_store.delete_objects_by_keys", lambda *_a, **_k: None)
 
     class Resp200:
         status_code = 200
         text = json.dumps({"status": "ok", "batch_verdict": "authentic"})
 
-    stop = asyncio.Event()
     post_kwargs_seen: list[dict] = []
+    mock_cm = MagicMock()
 
     async def aenter(*_a, **_k):
         m = MagicMock()
 
         async def post(path, **kwargs):
             post_kwargs_seen.append(kwargs)
-            stop.set()
             return Resp200()
 
         m.post = post
         return m
 
-    mock_cm = MagicMock()
     mock_cm.__aenter__ = aenter
     mock_cm.__aexit__ = AsyncMock(return_value=None)
-    monkeypatch.setattr(rs.httpx, "AsyncClient", lambda *a, **k: mock_cm)
+    monkeypatch.setattr(job_runner.httpx, "AsyncClient", lambda *a, **k: mock_cm)
 
-    await run_worker_loop(store, agent_base_url="http://127.0.0.1:9", stop_event=stop)
+    handled = await process_job(store, "j1", agent_base_url="http://127.0.0.1:9", settings=settings)
 
-    assert post_kwargs_seen == [{"json": {"frames": [{"object_key": "k1"}]}, "headers": {"Authorization": "Bearer fake-token"}}]
+    assert handled is True
+    assert post_kwargs_seen == [
+        {"json": {"frames": [{"object_key": "k1"}]}, "headers": {"Authorization": "Bearer fake-token"}}
+    ]
