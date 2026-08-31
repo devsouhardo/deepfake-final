@@ -5,6 +5,7 @@ from typing import Any
 import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Path, UploadFile, status
 
+from ..agent_auth import agent_auth_headers
 from ..auth import AuthUser, get_optional_auth_user, resolve_user_id
 from ..check_first_logic import video_uuid_from_job
 from ..check_first_store import CheckFirstStore
@@ -130,6 +131,27 @@ async def upload_frames(
     }
 
 
+async def _read_capped(upload: UploadFile, max_bytes: int) -> bytes:
+    """Read `upload` in chunks, aborting with a 413 before buffering past `max_bytes`."""
+    chunks: list[bytes] = []
+    total = 0
+    while True:
+        chunk = await upload.read(1024 * 1024)
+        if not chunk:
+            break
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail=(
+                    f"Audio upload exceeds the {max_bytes // (1024 * 1024)} MB limit. "
+                    "Please record a shorter clip."
+                ),
+            )
+        chunks.append(chunk)
+    return b"".join(chunks)
+
+
 @router.post("/v1/videos/{video_id}/audio")
 async def analyze_audio(
     video_id: str = Path(..., min_length=1, max_length=256),
@@ -142,7 +164,7 @@ async def analyze_audio(
     settings: Settings = Depends(get_settings),
     cf_store: CheckFirstStore | None = Depends(get_check_first_store),
 ) -> dict[str, Any]:
-    audio_bytes = await audio.read()
+    audio_bytes = await _read_capped(audio, settings.max_audio_upload_bytes)
     video_uuid = video_uuid_from_job(video_id=video_id, uid=uid)
     async with httpx.AsyncClient(
         base_url=settings.agent_base_url.rstrip("/"), timeout=130.0
@@ -155,7 +177,11 @@ async def analyze_audio(
         }
         if duration_seconds is not None:
             data["duration_seconds"] = str(duration_seconds)
-        resp = await client.post("/v1/analyze/audio", files=files, data=data)
+        headers = await agent_auth_headers(settings)
+        post_kwargs: dict[str, Any] = {"files": files, "data": data}
+        if headers:
+            post_kwargs["headers"] = headers
+        resp = await client.post("/v1/analyze/audio", **post_kwargs)
     if not resp.is_success:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,

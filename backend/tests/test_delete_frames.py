@@ -135,3 +135,66 @@ async def test_worker_does_not_delete_on_429(monkeypatch: pytest.MonkeyPatch) ->
     assert delete_calls == []
     store.mark_job_failed.assert_awaited()
     store.requeue_job_front.assert_awaited()
+
+
+@pytest.mark.asyncio
+async def test_worker_attaches_id_token_when_agent_auth_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    import deepfake_backend.redis_store as rs
+
+    monkeypatch.setattr(rs.asyncio, "sleep", AsyncMock(return_value=None))
+
+    settings = Settings(
+        agent_auth_enabled=True,
+        worker_poll_interval_ms=1,
+    )
+    store = MagicMock()
+    store._settings = settings
+
+    dq_n = {"n": 0}
+
+    async def fair_dequeue():
+        dq_n["n"] += 1
+        return "j1" if dq_n["n"] == 1 else None
+
+    store.fair_dequeue_job_id = fair_dequeue
+    store.get_job = AsyncMock(
+        return_value={
+            "status": "queued",
+            "agent_payload": json.dumps({"frames": [{"object_key": "k1"}]}),
+        }
+    )
+    store.try_acquire_gemini_quota = AsyncMock(return_value=True)
+    store.mark_job_running = AsyncMock()
+    store.mark_job_completed = AsyncMock()
+
+    async def fake_agent_auth_headers(_settings):
+        return {"Authorization": "Bearer fake-token"}
+
+    monkeypatch.setattr(rs, "agent_auth_headers", fake_agent_auth_headers)
+
+    class Resp200:
+        status_code = 200
+        text = json.dumps({"status": "ok", "batch_verdict": "authentic"})
+
+    stop = asyncio.Event()
+    post_kwargs_seen: list[dict] = []
+
+    async def aenter(*_a, **_k):
+        m = MagicMock()
+
+        async def post(path, **kwargs):
+            post_kwargs_seen.append(kwargs)
+            stop.set()
+            return Resp200()
+
+        m.post = post
+        return m
+
+    mock_cm = MagicMock()
+    mock_cm.__aenter__ = aenter
+    mock_cm.__aexit__ = AsyncMock(return_value=None)
+    monkeypatch.setattr(rs.httpx, "AsyncClient", lambda *a, **k: mock_cm)
+
+    await run_worker_loop(store, agent_base_url="http://127.0.0.1:9", stop_event=stop)
+
+    assert post_kwargs_seen == [{"json": {"frames": [{"object_key": "k1"}]}, "headers": {"Authorization": "Bearer fake-token"}}]

@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     s3_io_concurrency: int = Field(default=8, ge=1, le=20, alias="S3_IO_CONCURRENCY")
 
     agent_base_url: str = Field(default="http://127.0.0.1:8002", alias="AGENT_BASE_URL")
+    agent_auth_enabled: bool = Field(default=False, alias="AGENT_AUTH_ENABLED")
+    max_audio_upload_bytes: int = Field(default=24 * 1024 * 1024, ge=1, alias="MAX_AUDIO_UPLOAD_BYTES")
 
     worker_concurrency: int = Field(default=8, ge=1, alias="WORKER_CONCURRENCY")
     worker_poll_interval_ms: int = Field(default=50, ge=1, alias="WORKER_POLL_INTERVAL_MS")
@@ -94,6 +96,7 @@ class Settings(BaseSettings):
         "user_db_enabled",
         "database_use_transaction_pooler",
         "phone_verification_required",
+        "agent_auth_enabled",
         mode="before",
     )
     @classmethod
