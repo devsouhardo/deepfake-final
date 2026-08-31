@@ -2,10 +2,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 from PIL import Image
 
 from deepfake_grid_analyzer.config import Settings
-from deepfake_grid_analyzer.gemini_client import analyze_audio_with_gemini, analyze_grids_with_gemini, create_gemini_client
+from deepfake_grid_analyzer.gemini_client import (
+    GeminiAnalysisError,
+    analyze_audio_with_gemini,
+    analyze_grids_with_gemini,
+    create_gemini_client,
+)
 from deepfake_grid_analyzer.grids import GridImage
 
 
@@ -159,3 +165,15 @@ def test_create_gemini_client_uses_api_key_branch_by_default(monkeypatch) -> Non
     assert result == "api-key-client"
     assert captured["api_key"] == "test-key"
     assert "vertexai" not in captured
+
+
+def test_create_gemini_client_rejects_vertex_without_project() -> None:
+    settings = Settings(
+        gemini_api_key="",
+        gemini_model="gemini-2.5-flash-lite",
+        request_timeout_seconds=90,
+        gemini_use_vertex=True,
+    )
+
+    with pytest.raises(GeminiAnalysisError):
+        create_gemini_client(settings)
