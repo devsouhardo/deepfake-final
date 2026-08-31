@@ -67,10 +67,7 @@ def test_http_server_accepts_s3_batch_json(monkeypatch) -> None:
         gemini_api_key="test-key",
         gemini_model="gemini-3.1-flash-lite-preview",
         request_timeout_seconds=90,
-        supabase_s3_endpoint="http://localhost:9000",
-        supabase_s3_bucket="test-bucket",
-        supabase_s3_access_key_id="x",
-        supabase_s3_secret_access_key="y",
+        gcs_bucket="test-bucket",
     )
     server = DeepfakeAgentHTTPServer(
         ("127.0.0.1", 0),

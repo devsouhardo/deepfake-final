@@ -14,7 +14,7 @@ dependencies = [
   "google-genai>=1.30,<2",
   "python-dotenv>=1.0,<2",
   "tenacity>=9.0,<10",
-  "boto3>=1.35,<2",
+  "google-cloud-storage>=2.18,<4",
 ]
 
 [project.optional-dependencies]

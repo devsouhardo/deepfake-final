@@ -38,7 +38,7 @@ def checks_client() -> TestClient:
     settings = Settings(
         supabase_jwt_secret=secret,
         supabase_url="https://example.supabase.co",
-        supabase_s3_thumbnails_bucket="thumbnails",
+        gcs_thumbnails_bucket="thumbnails",
         user_db_enabled=True,
         check_first_enabled=False,
         database_url="",

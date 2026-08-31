@@ -15,18 +15,17 @@ class S3DownloadError(Exception):
 
 def download_object_bytes(object_key: str, settings: Settings) -> bytes:
     config = s3_config_from_settings(settings)
-    if not config.endpoint_url or not config.bucket:
-        raise S3DownloadError("S3 is not configured (SUPABASE_S3_ENDPOINT / SUPABASE_S3_BUCKET)")
+    if not config.bucket:
+        raise S3DownloadError("GCS is not configured (GCS_BUCKET)")
     if not object_key or not object_key.strip():
         raise S3DownloadError("object_key is empty")
     client = client_for_config(config)
     try:
-        response = client.get_object(Bucket=config.bucket, Key=object_key.strip())
-    except Exception as exc:  # pragma: no cover - boto errors vary
-        raise S3DownloadError(f"Failed to download s3://{config.bucket}/{object_key}: {exc}") from exc
-    body = response["Body"].read()
+        body = client.bucket(config.bucket).blob(object_key.strip()).download_as_bytes()
+    except Exception as exc:  # pragma: no cover - GCS errors vary
+        raise S3DownloadError(f"Failed to download gs://{config.bucket}/{object_key}: {exc}") from exc
     if not isinstance(body, (bytes, bytearray)):
-        raise S3DownloadError("S3 response body was not bytes")
+        raise S3DownloadError("GCS response body was not bytes")
     return bytes(body)
 
 
@@ -46,7 +45,7 @@ def download_frames_parallel(frames_raw: list[dict[str, Any]], settings: Setting
     if not frames_raw:
         return []
 
-    max_workers = io_worker_count(len(frames_raw), settings.s3_io_concurrency)
+    max_workers = io_worker_count(len(frames_raw), settings.gcs_io_concurrency)
     if max_workers <= 1:
         return [frame_to_image_base64_part(frame, settings) for frame in frames_raw]
 
