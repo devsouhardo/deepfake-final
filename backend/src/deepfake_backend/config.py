@@ -44,8 +44,18 @@ class Settings(BaseSettings):
     agent_auth_enabled: bool = Field(default=False, alias="AGENT_AUTH_ENABLED")
     max_audio_upload_bytes: int = Field(default=24 * 1024 * 1024, ge=1, alias="MAX_AUDIO_UPLOAD_BYTES")
 
-    worker_concurrency: int = Field(default=8, ge=1, alias="WORKER_CONCURRENCY")
-    worker_poll_interval_ms: int = Field(default=50, ge=1, alias="WORKER_POLL_INTERVAL_MS")
+    # Pub/Sub job queue (replaces the old Redis poll loop — see docs/gcp-infra.md)
+    pubsub_project_id: str = Field(default="", alias="PUBSUB_PROJECT_ID")
+    pubsub_topic: str = Field(default="df-jobs", alias="PUBSUB_TOPIC")
+    # Audience + expected signer for the OIDC token Pub/Sub attaches to push requests.
+    # Both required for /v1/jobs/push to accept anything (see pubsub_client.verify_pubsub_push_request).
+    pubsub_push_audience: str = Field(default="", alias="PUBSUB_PUSH_AUDIENCE")
+    pubsub_push_service_account: str = Field(default="", alias="PUBSUB_PUSH_SERVICE_ACCOUNT")
+    # Local dev has no public URL for Pub/Sub to push to. When true, the backend instead
+    # streams a pull subscription in-process and runs messages through the same
+    # process_job() the push route uses. Needs PUBSUB_EMULATOR_HOST for a real local loop.
+    pubsub_local_pull: bool = Field(default=False, alias="PUBSUB_LOCAL_PULL")
+    pubsub_local_subscription: str = Field(default="df-jobs-local-pull", alias="PUBSUB_LOCAL_SUBSCRIPTION")
 
     gemini_rpd_limit: int = Field(default=150_000, ge=1, alias="GEMINI_RPD_LIMIT")
 
@@ -94,6 +104,7 @@ class Settings(BaseSettings):
         "database_use_transaction_pooler",
         "phone_verification_required",
         "agent_auth_enabled",
+        "pubsub_local_pull",
         mode="before",
     )
     @classmethod

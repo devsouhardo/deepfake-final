@@ -5,7 +5,7 @@ Browser extension that detects synthetic media on YouTube, TikTok, and X, backed
 | Directory | What it is |
 |-----------|------------|
 | `extension/` | MV3 browser extension (Chrome/Edge/Firefox) — WXT + React. The user-facing product. |
-| `backend/` | FastAPI orchestrator (`:8003`) — accounts, Stripe billing, S3 + Redis job queue, check-first cache. |
+| `backend/` | FastAPI orchestrator (`:8003`) — accounts, Stripe billing, GCS storage, Pub/Sub job queue, check-first cache. |
 | `agent/` | Python Gemini analysis service (`:8002`) — scores frame batches. |
 | `common/` | Shared Python package (S3 client/config) used by backend and agent. |
 | `landing/` | Marketing site (Vite + React). Built and served by nginx in compose on `:8081`. |

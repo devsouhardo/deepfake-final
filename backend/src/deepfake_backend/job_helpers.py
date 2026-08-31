@@ -18,7 +18,7 @@ def uid_from_job_data(data: dict[str, Any]) -> str | None:
 
 def job_status_from_redis_hash(data: dict[str, Any]) -> JobStatusResponse:
     st = data.get("status", "queued")
-    if st not in ("queued", "running", "completed", "failed", "rate_limited"):
+    if st not in ("queued", "running", "completed", "failed"):
         st = "failed"
     agent_response = None
     raw_ar = data.get("agent_response")

@@ -12,22 +12,15 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 import redis.asyncio as redis
-import httpx
 
-from .agent_auth import agent_auth_headers
 from .check_first_store import sync_check_first_after_job
 from .config import Settings, get_settings
+from .pubsub_client import publish_job
 from .storage import delete_objects_by_keys
 
 logger = logging.getLogger(__name__)
 
-KEY_USERS_ACTIVE = "df:users:active"
-KEY_SCHEDULER_CURSOR = "df:scheduler:user_cursor"
 KEY_RPD_DAY = "df:quota:gemini:rpd:{day}"
-
-
-def _user_jobs_key(user_id: str) -> str:
-    return f"df:user:{user_id}:jobs"
 
 
 def _job_key(job_id: str) -> str:
@@ -63,40 +56,6 @@ def _check_history_events_channel(user_id: str) -> str:
 
 
 _LOCK_DICT_MAX_SIZE = 5_000
-
-# Lua script: atomic round-robin dequeue across active users.
-# Eliminates N+1 Redis round-trips of the Python-side approach.
-_FAIR_DEQUEUE_LUA = """
-local KEY_ACTIVE = KEYS[1]
-local KEY_CURSOR = KEYS[2]
-local jobs_prefix = ARGV[1]
-local jobs_suffix = ARGV[2]
-
-local users = redis.call('SMEMBERS', KEY_ACTIVE)
-if #users == 0 then return false end
-table.sort(users)
-
-local cursor_raw = redis.call('GET', KEY_CURSOR)
-local cursor = cursor_raw and tonumber(cursor_raw) or 0
-local n = #users
-
-for i = 1, n do
-    local idx = ((cursor + i - 1) % n) + 1
-    local uid = users[idx]
-    local jobs_key = jobs_prefix .. uid .. jobs_suffix
-    local job_id = redis.call('LPOP', jobs_key)
-    if job_id then
-        redis.call('SET', KEY_CURSOR, tostring(idx % n))
-        if redis.call('LLEN', jobs_key) == 0 then
-            redis.call('SREM', KEY_ACTIVE, uid)
-        end
-        return job_id
-    end
-end
-
-redis.call('DEL', KEY_CURSOR)
-return false
-"""
 
 
 class JobStore:
@@ -262,8 +221,6 @@ class JobStore:
         pipe = self._r.pipeline()
         pipe.hset(_job_key(job_id), mapping=job_hash)
         pipe.expire(_job_key(job_id), ttl)
-        pipe.rpush(_user_jobs_key(user_id), job_id)
-        pipe.sadd(KEY_USERS_ACTIVE, user_id)
         pipe.rpush(_scan_job_ids_key(video_id, scan_id), job_id)
         pipe.expire(_scan_job_ids_key(video_id, scan_id), ttl)
         pipe.set(ref_key, job_id, ex=ttl)
@@ -275,6 +232,7 @@ class JobStore:
         pipe.hincrby(pkey, "total_jobs", 1)
         pipe.expire(pkey, ttl)
         await pipe.execute()
+        await publish_job(job_id, self._settings)
         return job_id, True
 
     def _build_agent_s3_payload(
@@ -314,20 +272,37 @@ class JobStore:
         data = await self._r.hgetall(_job_key(job_id))
         return data if data else None
 
-    async def fair_dequeue_job_id(self) -> str | None:
-        """Round-robin across users with pending jobs (atomic Lua, single round-trip)."""
-        result = await self._r.eval(
-            _FAIR_DEQUEUE_LUA,
-            2,
-            KEY_USERS_ACTIVE,
-            KEY_SCHEDULER_CURSOR,
-            "df:user:",
-            ":jobs",
-        )
-        return result if result else None
-
     async def mark_job_running(self, job_id: str) -> None:
         await self._r.hset(_job_key(job_id), "status", "running")
+
+    async def claim_job(self, job_id: str) -> bool:
+        """Atomically flip a queued job to running; False if it's no longer queued.
+
+        Pub/Sub delivers at-least-once, so more than one push can race to handle
+        the same job id. This is the compare-and-set that makes only one of them
+        actually call the agent — the rest are a no-op. Uses WATCH/MULTI rather
+        than a Lua script because fakeredis (used across this test suite) doesn't
+        implement EVAL.
+        """
+        key = _job_key(job_id)
+        async with self._r.pipeline() as pipe:
+            while True:
+                await pipe.watch(key)
+                current = await pipe.hget(key, "status")
+                if current != "queued":
+                    await pipe.unwatch()
+                    return False
+                pipe.multi()
+                pipe.hset(key, "status", "running")
+                try:
+                    await pipe.execute()
+                    return True
+                except redis.WatchError:
+                    continue
+
+    async def revert_job_to_queued(self, job_id: str) -> None:
+        """Put a claimed job back to "queued" so a later Pub/Sub redelivery retries it."""
+        await self._r.hset(_job_key(job_id), "status", "queued")
 
     async def mark_job_completed(self, job_id: str, response: dict[str, Any]) -> None:
         data = await self._r.hgetall(_job_key(job_id))
@@ -359,53 +334,34 @@ class JobStore:
                 exc_info=True,
             )
 
-    async def mark_job_failed(
-        self,
-        job_id: str,
-        error: str,
-        *,
-        rate_limited: bool = False,
-        skip_scan_progress: bool = False,
-    ) -> None:
+    async def mark_job_failed(self, job_id: str, error: str) -> None:
         data = await self._r.hgetall(_job_key(job_id))
-        status = "rate_limited" if rate_limited else "failed"
         await self._r.hset(
             _job_key(job_id),
-            mapping={"status": status, "error": error[:4000]},
+            mapping={"status": "failed", "error": error[:4000]},
         )
-        if data and not skip_scan_progress:
+        if data:
             await self._increment_scan_progress(data["video_id"], data["scan_id"], success=False, response=None)
-            if not rate_limited:
-                try:
-                    history_item = await sync_check_first_after_job(
-                        self,
-                        job_id,
-                        failed=True,
-                        error_message=error,
+            try:
+                history_item = await sync_check_first_after_job(
+                    self,
+                    job_id,
+                    failed=True,
+                    error_message=error,
+                )
+                if history_item:
+                    await self._r.hset(
+                        _job_key(job_id),
+                        "history_item",
+                        json.dumps(history_item, default=str),
                     )
-                    if history_item:
-                        await self._r.hset(
-                            _job_key(job_id),
-                            "history_item",
-                            json.dumps(history_item, default=str),
-                        )
-                except Exception as exc:
-                    logger.warning(
-                        "check_first sync failed after job failure job_id=%s: %s",
-                        job_id,
-                        exc,
-                        exc_info=True,
-                    )
-
-    async def requeue_job_front(self, job_id: str) -> None:
-        """Put job back at tail of user's queue after rate limit wait."""
-        data = await self._r.hgetall(_job_key(job_id))
-        if not data:
-            return
-        user_id = data["user_id"]
-        await self._r.hset(_job_key(job_id), "status", "queued")
-        await self._r.rpush(_user_jobs_key(user_id), job_id)
-        await self._r.sadd(KEY_USERS_ACTIVE, user_id)
+            except Exception as exc:
+                logger.warning(
+                    "check_first sync failed after job failure job_id=%s: %s",
+                    job_id,
+                    exc,
+                    exc_info=True,
+                )
 
     async def _increment_scan_progress(
         self,
@@ -505,55 +461,3 @@ async def complete_agent_job_and_maybe_delete_frames(
     if settings.delete_frames_after_success:
         keys = agent_payload_frame_object_keys(payload)
         await asyncio.to_thread(delete_objects_by_keys, keys, settings=settings)
-
-
-async def run_worker_loop(
-    job_store: JobStore,
-    *,
-    agent_base_url: str,
-    stop_event: asyncio.Event,
-) -> None:
-    settings = job_store._settings
-    async with httpx.AsyncClient(base_url=agent_base_url.rstrip("/"), timeout=130.0) as client:
-        while not stop_event.is_set():
-            job_id = await job_store.fair_dequeue_job_id()
-            if not job_id:
-                await asyncio.sleep(settings.worker_poll_interval_ms / 1000.0)
-                continue
-
-            data = await job_store.get_job(job_id)
-            if not data or data.get("status") not in {"queued", "rate_limited"}:
-                continue
-
-            reserved = await job_store.try_acquire_gemini_quota()
-            if not reserved:
-                await job_store.requeue_job_front(job_id)
-                await asyncio.sleep(0.05)
-                continue
-
-            await job_store.mark_job_running(job_id)
-            payload = json.loads(data["agent_payload"])
-            try:
-                headers = await agent_auth_headers(settings)
-                post_kwargs: dict[str, Any] = {"json": payload}
-                if headers:
-                    post_kwargs["headers"] = headers
-                resp = await client.post("/v1/analyze/batch/s3", **post_kwargs)
-                text = resp.text
-                if resp.status_code == 429:
-                    await job_store.mark_job_failed(
-                        job_id,
-                        "agent or upstream rate limit",
-                        rate_limited=True,
-                        skip_scan_progress=True,
-                    )
-                    await job_store.requeue_job_front(job_id)
-                    await asyncio.sleep(1.0)
-                    continue
-                if resp.status_code != 200:
-                    await job_store.mark_job_failed(job_id, f"HTTP {resp.status_code}: {text[:2000]}")
-                    continue
-                body = json.loads(text)
-                await complete_agent_job_and_maybe_delete_frames(job_store, job_id, payload, body, settings)
-            except Exception as exc:  # pragma: no cover - network
-                await job_store.mark_job_failed(job_id, str(exc))

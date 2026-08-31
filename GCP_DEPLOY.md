@@ -272,28 +272,26 @@ gcloud run deploy odin-agent --image=$REPO/agent:$TAG --region=us-central1 \
 letting Cloud Run queue more than the pool can serve just adds latency. `--memory=2Gi` because
 `agent/server.py` reads the whole request body into memory with no cap.
 
-**backend** — the one service that cannot scale to zero.
+**backend** — scales to zero like everything else now (see `docs/gcp-infra.md` for the T8 Pub/Sub
+migration that made this possible — jobs run on Pub/Sub push instead of an in-process poll loop).
 
 ```bash
 gcloud run deploy odin-backend --image=$REPO/backend:$TAG --region=us-central1 \
   --service-account=odin-backend@$PROJECT.iam.gserviceaccount.com \
   --allow-unauthenticated --port=8003 --cpu=2 --memory=2Gi \
-  --min-instances=1 --max-instances=10 --no-cpu-throttling \
+  --min-instances=0 --max-instances=10 \
   --concurrency=80 --timeout=3600 \
   --network=default --subnet=default --vpc-egress=private-ranges-only \
-  --set-env-vars=REDIS_URL=redis://<memorystore-ip>:6379/0,AGENT_BASE_URL=https://odin-agent-xxx.run.app,... \
+  --set-env-vars=REDIS_URL=redis://<memorystore-ip>:6379/0,AGENT_BASE_URL=https://odin-agent-xxx.run.app,PUBSUB_PUSH_AUDIENCE=https://odin-backend-xxx.run.app/v1/jobs/push,PUBSUB_PUSH_SERVICE_ACCOUNT=odin-backend@$PROJECT.iam.gserviceaccount.com,... \
   --set-secrets=SUPABASE_JWT_SECRET=SUPABASE_JWT_SECRET:latest,DATABASE_URL=DATABASE_URL:latest,...
 ```
 
-Three flags here are non-negotiable and worth understanding:
-
-- **`--no-cpu-throttling`** — `backend/main.py`'s `lifespan` starts `WORKER_CONCURRENCY=8`
-  in-process asyncio tasks polling Redis every 50 ms. Cloud Run's default throttles CPU to ~0
-  between requests, which would freeze those pollers and stall the queue.
-- **`--min-instances=1`** — same reason: at zero instances there is no worker at all, and jobs
-  enqueued by a request would sit in Redis until the next request happened to wake something.
+- **`--min-instances=0`** — there is no worker to keep warm any more; a Pub/Sub push wakes an
+  instance on demand the same way an HTTP request does. (Previously this was pinned to `1` with
+  `--no-cpu-throttling` because `lifespan` ran `WORKER_CONCURRENCY=8` in-process tasks polling
+  Redis every 50 ms, which needed to never be CPU-throttled or paused — that loop is gone.)
 - **`--timeout=3600`** — `GET /v1/me/checks/events` is an unbounded SSE pub/sub stream. Cloud
-  Run's 300 s default would cut it every 5 minutes.
+  Run's 300 s default would cut it every 5 minutes. Keep this even though the queue no longer needs it.
 
 Note the backend→agent hop uses `httpx` with a 130 s timeout and the extension matches it
 (`AGENT_BATCH_TIMEOUT_MS = 130_000`), so the agent's 300 s Cloud Run timeout has ample headroom.
@@ -347,10 +345,10 @@ Wrap all of the above in **`scripts/gcp-deploy.sh`** taking a service name argum
    fail with an opaque 413. Add an explicit size check + clear error in the route.
 3. **Redis is a stateful singleton** — quota counters and SSE pub/sub both require every backend
    instance to share one instance. Rules out multi-region until that's decoupled.
-4. **`min-instances=1` + `--no-cpu-throttling` costs ~$35–45/mo** on 2 vCPU / 2 GiB even at zero
-   traffic, on top of ~$35/mo Memorystore Basic 1 GB. Baseline ≈ **$75–90/mo** before any usage.
-   The way to cut it later is splitting the worker loop out of the API process so the API can
-   scale to zero — deliberately not doing that now.
+4. ~~`min-instances=1` + `--no-cpu-throttling` costs ~$35–45/mo on 2 vCPU / 2 GiB even at zero
+   traffic~~ — resolved by the T8 Pub/Sub migration (see `docs/gcp-infra.md`): the backend now
+   runs at `min-instances=0` with normal CPU throttling, since jobs arrive via Pub/Sub push
+   instead of an always-on poll loop.
 
 ---
 
@@ -364,6 +362,6 @@ Wrap all of the above in **`scripts/gcp-deploy.sh`** taking a service name argum
 5. **End-to-end:** load the rebuilt extension, play a YouTube video, watch the side panel produce a
    verdict. Then confirm in Cloud Logging that the agent logged an Agent Platform call, and in
    `gcloud redis` / Cloud Monitoring that the queue drained.
-6. Confirm the worker survives idle: leave it 10 minutes with no traffic, enqueue a job, verify it
-   is picked up within a second (this is the `--no-cpu-throttling` check).
+6. Confirm the queue survives idle: leave the backend 10 minutes with no traffic (it should scale to
+   zero), then upload a frame batch and confirm Pub/Sub's push wakes an instance and the job completes.
 7. SSE: open `/v1/me/checks/events` with curl and confirm it stays open past 5 minutes.

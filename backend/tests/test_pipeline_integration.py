@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import json
 from contextlib import asynccontextmanager
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -11,11 +10,11 @@ from fakeredis import FakeAsyncRedis
 from fastapi.testclient import TestClient
 
 from deepfake_backend.config import Settings
+from deepfake_backend.job_runner import process_job
 from deepfake_backend.main import create_app, get_settings
-from deepfake_backend.redis_store import JobStore, run_worker_loop
+from deepfake_backend.redis_store import JobStore
 from fakes import bearer
 from test_app import _frames_payload
-from test_redis_store import _make_lua_eval_stub
 
 
 @pytest.fixture
@@ -29,9 +28,8 @@ def pipeline_settings() -> Settings:
         job_result_ttl_seconds=3600,
         gcs_bucket="frames",
         agent_base_url="http://127.0.0.1:8002",
-        worker_concurrency=1,
-        worker_poll_interval_ms=20,
         gemini_rpd_limit=10_000,
+        pubsub_project_id="test-project",
     )
 
 
@@ -39,12 +37,11 @@ def _test_lifespan(store: JobStore):
     @asynccontextmanager
     async def _lifespan(app):
         app.state.job_store = store
-        app.state.worker_stop = asyncio.Event()
-        app.state.worker_tasks = []
         app.state.check_first_store = None
         app.state.user_accounts_store = None
         app.state.user_video_checks_store = None
         app.state.stripe_service = None
+        app.state.pubsub_local_pull_future = None
         yield
         await store.close()
 
@@ -84,6 +81,8 @@ async def test_frames_upload_worker_syncs_check_first(
         "deepfake_backend.user_sync.sync_user_tables_after_job",
         AsyncMock(),
     )
+    monkeypatch.setattr("deepfake_backend.redis_store.publish_job", AsyncMock())
+    monkeypatch.setattr("deepfake_backend.redis_store.delete_objects_by_keys", lambda *_a, **_k: None)
 
     agent_body = {"batch_verdict": "real", "confidence": 88, "status": "ok"}
 
@@ -100,11 +99,7 @@ async def test_frames_upload_worker_syncs_check_first(
     app.router.lifespan_context = _test_lifespan(store)
     app.dependency_overrides[get_settings] = lambda: pipeline_settings
 
-    with patch.object(r, "eval", _make_lua_eval_stub(r)), patch.object(
-        httpx.AsyncClient,
-        "post",
-        fake_post,
-    ):
+    with patch.object(httpx.AsyncClient, "post", fake_post):
         with TestClient(app) as client:
             response = client.post(
                 "/v1/videos/video-1/frames",
@@ -114,23 +109,15 @@ async def test_frames_upload_worker_syncs_check_first(
             assert response.status_code == 200
             job_id = response.json()["job_id"]
 
-            stop = asyncio.Event()
-            worker = asyncio.create_task(
-                run_worker_loop(
-                    store,
-                    agent_base_url=pipeline_settings.agent_base_url,
-                    stop_event=stop,
-                )
+            handled = await process_job(
+                store,
+                job_id,
+                agent_base_url=pipeline_settings.agent_base_url,
+                settings=pipeline_settings,
             )
-            for _ in range(100):
-                data = await store.get_job(job_id)
-                if data and data.get("status") == "completed":
-                    break
-                await asyncio.sleep(0.05)
-            stop.set()
-            worker.cancel()
-            with pytest.raises(asyncio.CancelledError):
-                await worker
+            assert handled is True
+            data = await store.get_job(job_id)
+            assert data["status"] == "completed"
 
     assert upsert_calls, "expected upsert_from_batch after agent success"
     call = upsert_calls[0]

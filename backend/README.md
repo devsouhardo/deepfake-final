@@ -1,6 +1,6 @@
 # Deepfake orchestrator backend
 
-Receives frame batches from clients, stores images in **Supabase Storage (S3-compatible)**, enqueues analysis jobs in **Redis**, and runs workers that call the Python **agent** `/v1/analyze/batch/s3` under global Gemini-style quotas (RPM / TPM / RPD).
+Receives frame batches from clients, stores images in **GCS**, and publishes one job per batch to **Pub/Sub**. Job state (`df:job:*`), scan progress, the daily Gemini quota counter, the check-history cache, and the SSE event channel all still live in **Redis** — only the queue itself moved off Redis.
 
 ## Run
 
@@ -12,7 +12,9 @@ cp .env.example .env
 uv run deepfake-backend
 ```
 
-Workers start in-process with the API (configurable via `WORKER_CONCURRENCY`).
+There is no in-process poll loop anymore. A job runs when Pub/Sub pushes it to `POST /v1/jobs/push` (`routes/jobs.py`), which is what `scripts/gcp-deploy.sh` wires up on Cloud Run — that needs a public URL, so it doesn't work on a laptop.
+
+**Local dev**: set `PUBSUB_LOCAL_PULL=true` and point `PUBSUB_EMULATOR_HOST` at a running [Pub/Sub emulator](https://cloud.google.com/pubsub/docs/emulator) (`gcloud beta emulators pubsub start --project=$PUBSUB_PROJECT_ID`). The backend then stream-pulls from `PUBSUB_LOCAL_SUBSCRIPTION` instead of expecting a push, running every message through the exact same `job_runner.process_job` the push route uses — see `.env.example` for the full var list and `docs/gcp-infra.md` for the exact topic/subscription names to create against the emulator.
 
 ## Environment
 
@@ -25,7 +27,9 @@ See [.env.example](.env.example).
 - `POST /v1/videos/{video_id}/frames` — upload a batch of frames (base64 or raw bytes + JSON metadata); jobs enqueue inline when `enqueue=true`
 - `POST /v1/videos/{video_id}/audio` — upload audio clip; forwards synchronously to agent `/v1/analyze/audio` and updates `check_first` audio fields
 - `GET /v1/jobs/{job_id}` — job status and agent result when complete
-- `GET /v1/jobs/{job_id}/stream` — SSE stream of job status until terminal state (`completed`, `failed`, or `rate_limited`)
+- `GET /v1/jobs/{job_id}/stream` — SSE stream of job status until terminal state (`completed` or `failed`)
+- `POST /v1/jobs/push` — Pub/Sub push delivery target (OIDC-authenticated; not for client use)
+- `POST /v1/jobs/push/dead-letter` — Pub/Sub dead-letter delivery target (OIDC-authenticated; not for client use)
 - `GET /v1/check-first/{video_uuid}` — global verification state (e.g. `youtube:VIDEO_ID`)
 - `GET /v1/check-first?url=...` — same lookup by canonical video URL
 - `GET /billing/return/success` — Stripe checkout success page (close tab, return to extension)
@@ -52,7 +56,7 @@ CHECK_FIRST_ENABLED=true
 
 If you use the **Transaction pooler** (port `6543`), also set `DATABASE_USE_TRANSACTION_POOLER=true`.
 
-Workers update `check_first` after each batch job completes or fails. The Chrome extension reads via `GET /v1/check-first/...` when `VITE_BACKEND_BASE` is set.
+`check_first` is updated after each batch job completes or fails, from the push handler. The Chrome extension reads via `GET /v1/check-first/...` when `VITE_BACKEND_BASE` is set.
 
 ### History thumbnails
 

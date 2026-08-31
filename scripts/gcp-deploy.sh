@@ -81,6 +81,11 @@ lookup_agent_url() {
     || err "could not look up the 'odin-agent' Cloud Run URL — deploy the agent before the backend"
 }
 
+lookup_project_number() {
+  gcloud projects describe "$PROJECT" --format='value(projectNumber)' 2>/dev/null \
+    || err "could not look up the project number for '$PROJECT'"
+}
+
 deploy_agent() {
   local flags=(
     --project="$PROJECT"
@@ -112,9 +117,15 @@ deploy_agent() {
 }
 
 deploy_backend() {
-  local redis_host agent_url
+  local redis_host agent_url project_number push_audience
   redis_host="${REDIS_HOST:-$(lookup_redis_host)}"
   agent_url="${AGENT_BASE_URL:-$(lookup_agent_url)}"
+  # Cloud Run's default URL is deterministic (https://SERVICE-PROJECT_NUMBER.REGION.run.app),
+  # so the push audience is known before the backend's first deploy — no chicken-and-egg
+  # with looking up its own service URL. See docs/gcp-infra.md for the subscription config
+  # that has to match this exactly.
+  project_number="${PROJECT_NUMBER:-$(lookup_project_number)}"
+  push_audience="https://odin-backend-${project_number}.${REGION}.run.app/v1/jobs/push"
 
   local flags=(
     --project="$PROJECT"
@@ -129,23 +140,22 @@ deploy_backend() {
     --network=default
     --subnet=default
     --vpc-egress=private-ranges-only
-    # main.py's lifespan starts WORKER_CONCURRENCY=8 in-process asyncio tasks
-    # polling Redis every 50ms. Cloud Run throttles CPU to ~0 between
-    # requests by default, which would freeze those pollers.
-    --no-cpu-throttling
-    # At zero instances there is no worker at all — jobs enqueued by a
-    # request would sit in Redis until the next request happened to wake one.
-    --min-instances=1
+    # T8: jobs run via Pub/Sub push (routes/jobs.py:push_job) instead of an
+    # in-process poll loop, so the backend scales to zero like everything
+    # else — no --no-cpu-throttling, no --min-instances=1. That pairing was
+    # the entire $104.75/mo idle cost; do not put it back.
+    --min-instances=0
     --max-instances=10
     # GET /v1/me/checks/events is an unbounded SSE pub/sub stream; Cloud
-    # Run's 300s default would cut it every 5 minutes.
+    # Run's 300s default would cut it every 5 minutes. Unrelated to the job
+    # queue — keep this even though the queue no longer needs a long timeout.
     --timeout=3600
     # One --set-env-vars only: gcloud keeps the last flag and silently drops earlier
     # ones. ^;^ switches the delimiter to ';' so URLs containing commas stay intact.
     # AGENT_AUTH_ENABLED defaults to false so local dev works against a plain HTTP
     # agent; on Cloud Run the agent is --no-allow-unauthenticated, so without this
     # every backend->agent call 403s.
-    --set-env-vars="^;^REDIS_URL=redis://${redis_host}:6379/0;AGENT_BASE_URL=${agent_url};AGENT_AUTH_ENABLED=true;GCS_BUCKET=${GCS_BUCKET};GCS_THUMBNAILS_BUCKET=${GCS_THUMBNAILS_BUCKET};THUMBNAIL_CDN_BASE=${THUMBNAIL_CDN_BASE}${EXTRA_ENV_VARS:+;${EXTRA_ENV_VARS}}"
+    --set-env-vars="^;^REDIS_URL=redis://${redis_host}:6379/0;AGENT_BASE_URL=${agent_url};AGENT_AUTH_ENABLED=true;GCS_BUCKET=${GCS_BUCKET};GCS_THUMBNAILS_BUCKET=${GCS_THUMBNAILS_BUCKET};THUMBNAIL_CDN_BASE=${THUMBNAIL_CDN_BASE};PUBSUB_PROJECT_ID=${PROJECT};PUBSUB_TOPIC=df-jobs;PUBSUB_PUSH_AUDIENCE=${push_audience};PUBSUB_PUSH_SERVICE_ACCOUNT=odin-backend@${PROJECT}.iam.gserviceaccount.com${EXTRA_ENV_VARS:+;${EXTRA_ENV_VARS}}"
     # Secret values live in Secret Manager (GCP_DEPLOY.md Step 4) — never
     # hardcoded here, only the secret names.
     --set-secrets="SUPABASE_JWT_SECRET=SUPABASE_JWT_SECRET:latest,DATABASE_URL=DATABASE_URL:latest,STRIPE_SECRET_KEY=STRIPE_SECRET_KEY:latest,STRIPE_WEBHOOK_SECRET=STRIPE_WEBHOOK_SECRET:latest,STRIPE_PRICE_ID=STRIPE_PRICE_ID:latest"

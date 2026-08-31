@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import asyncio
-import contextlib
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -13,7 +11,8 @@ from .billing.stripe_service import StripeService
 from .check_first_store import CheckFirstStore
 from .config import Settings, get_settings
 from .db import close_pool, init_pool
-from .redis_store import JobStore, run_worker_loop
+from .job_runner import start_local_pull, stop_local_pull
+from .redis_store import JobStore
 from .routes import account, billing, check, health, jobs, videos
 from .user_accounts_store import UserAccountsStore
 from .user_video_checks_store import UserVideoChecksStore
@@ -24,12 +23,11 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     settings: Settings = app.state.settings
-    app.state.worker_stop = asyncio.Event()
-    app.state.worker_tasks = []
     app.state.check_first_store = None
     app.state.user_accounts_store = None
     app.state.user_video_checks_store = None
     app.state.stripe_service = None
+    app.state.pubsub_local_pull_future = None
     if settings.check_first_enabled or settings.user_db_enabled:
         await init_pool(settings)
     if settings.check_first_enabled:
@@ -41,23 +39,15 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         if accounts is not None:
             app.state.stripe_service = StripeService.from_settings(settings, accounts)
     app.state.job_store = await JobStore.connect(settings)
-    app.state.worker_stop.clear()
-    for _ in range(settings.worker_concurrency):
-        t = asyncio.create_task(
-            run_worker_loop(
-                app.state.job_store,
-                agent_base_url=settings.agent_base_url,
-                stop_event=app.state.worker_stop,
-            )
-        )
-        app.state.worker_tasks.append(t)
-    logger.info("Backend started with %s workers", settings.worker_concurrency)
+    # Jobs run on Pub/Sub push (routes/jobs.py:push_job) — there is no in-process
+    # worker loop. PUBSUB_LOCAL_PULL is the local-dev-only exception: no public URL
+    # to push to, so pull from the emulator instead (see job_runner.start_local_pull).
+    if settings.pubsub_local_pull:
+        app.state.pubsub_local_pull_future = start_local_pull(app.state.job_store, settings)
+    logger.info("Backend started; jobs run via Pub/Sub push")
     yield
-    app.state.worker_stop.set()
-    for t in app.state.worker_tasks:
-        t.cancel()
-        with contextlib.suppress(asyncio.CancelledError):
-            await t
+    if app.state.pubsub_local_pull_future is not None:
+        stop_local_pull(app.state.pubsub_local_pull_future)
     await app.state.job_store.close()
     await close_pool()
 
