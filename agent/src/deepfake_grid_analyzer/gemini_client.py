@@ -24,10 +24,16 @@ AUDIO_VERDICT_PATTERN = re.compile(r"^(Yes|No) - Confidence: (100|[0-9]{1,2})%$"
 
 
 def create_gemini_client(settings: Settings) -> genai.Client:
-    return genai.Client(
-        api_key=settings.gemini_api_key,
-        http_options=types.HttpOptions(timeout=settings.request_timeout_seconds * 1000),
-    )
+    http_options = types.HttpOptions(timeout=settings.request_timeout_seconds * 1000)
+    if settings.gemini_use_vertex:
+        # Credentials come from ADC (the Cloud Run service account) — no API key.
+        return genai.Client(
+            vertexai=True,
+            project=settings.gcp_project,
+            location=settings.gcp_location,
+            http_options=http_options,
+        )
+    return genai.Client(api_key=settings.gemini_api_key, http_options=http_options)
 
 
 def _build_bounds_hint(total_frames: int | None = None, frame_bounds: tuple[int, int] | None = None) -> str:
@@ -163,7 +169,7 @@ def analyze_grids_with_gemini(
     total_frames: int | None = None,
     frame_bounds: tuple[int, int] | None = None,
 ) -> AnalysisResult:
-    if not settings.gemini_api_key:
+    if not settings.gemini_use_vertex and not settings.gemini_api_key:
         raise GeminiAnalysisError("GEMINI_API_KEY is empty")
     if not grid_images:
         raise GeminiAnalysisError("No grids to analyze")
@@ -220,7 +226,7 @@ def analyze_audio_with_gemini(
     *,
     client: genai.Client | None = None,
 ) -> dict[str, object]:
-    if not settings.gemini_api_key:
+    if not settings.gemini_use_vertex and not settings.gemini_api_key:
         raise GeminiAnalysisError("GEMINI_API_KEY is empty")
 
     client = client or create_gemini_client(settings)

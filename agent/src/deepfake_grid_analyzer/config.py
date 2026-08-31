@@ -16,6 +16,9 @@ class Settings:
     gemini_model: str
     request_timeout_seconds: int
     gemini_fallback_model: str = "gemini-3-flash-preview"
+    gemini_use_vertex: bool = False
+    gcp_project: str = ""
+    gcp_location: str = "global"
     supabase_s3_endpoint: str = ""
     supabase_s3_region: str = "us-east-1"
     supabase_s3_bucket: str = ""
@@ -43,6 +46,9 @@ def _get_settings_impl() -> Settings:
         gemini_model=os.getenv("GEMINI_MODEL", "gemini-3.1-flash-lite-preview").strip(),
         request_timeout_seconds=request_timeout_seconds,
         gemini_fallback_model=os.getenv("GEMINI_FALLBACK_MODEL", "gemini-3-flash-preview").strip(),
+        gemini_use_vertex=os.getenv("GEMINI_USE_VERTEX", "").strip().lower() in {"1", "true", "yes"},
+        gcp_project=os.getenv("GOOGLE_CLOUD_PROJECT", "").strip(),
+        gcp_location=os.getenv("GOOGLE_CLOUD_LOCATION", "global").strip(),
         supabase_s3_endpoint=os.getenv("SUPABASE_S3_ENDPOINT", "").strip(),
         supabase_s3_region=os.getenv("SUPABASE_S3_REGION", "us-east-1").strip(),
         supabase_s3_bucket=os.getenv("SUPABASE_S3_BUCKET", "").strip(),
