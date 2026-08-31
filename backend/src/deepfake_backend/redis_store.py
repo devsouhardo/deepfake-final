@@ -14,6 +14,7 @@ from typing import Any, Literal
 import redis.asyncio as redis
 import httpx
 
+from .agent_auth import agent_auth_headers
 from .check_first_store import sync_check_first_after_job
 from .config import Settings, get_settings
 from .storage import delete_objects_by_keys
@@ -553,7 +554,11 @@ async def run_worker_loop(
             await job_store.mark_job_running(job_id)
             payload = json.loads(data["agent_payload"])
             try:
-                resp = await client.post("/v1/analyze/batch/s3", json=payload)
+                headers = await agent_auth_headers(settings)
+                post_kwargs: dict[str, Any] = {"json": payload}
+                if headers:
+                    post_kwargs["headers"] = headers
+                resp = await client.post("/v1/analyze/batch/s3", **post_kwargs)
                 text = resp.text
                 if resp.status_code == 429:
                     await job_store.mark_job_failed(

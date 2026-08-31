@@ -22,6 +22,7 @@ dependencies = [
   "stripe>=11.0,<13",
   "PyJWT[crypto]>=2.9,<3",
   "python-multipart>=0.0.9,<1",
+  "google-auth>=2.35,<3",
 ]
 
 [project.optional-dependencies]

@@ -4,14 +4,14 @@ WORKDIR /app/agent
 
 ENV PYTHONUNBUFFERED=1
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    gcc \
-    && rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir uv
 
 COPY common /app/common
-COPY agent/pyproject.toml agent/README.md ./
+COPY agent/pyproject.toml agent/uv.lock agent/README.md ./
 COPY agent/src ./src/
 
-RUN pip install --no-cache-dir -e ../common -e .
+RUN uv sync --frozen --no-dev
+
+ENV PATH="/app/agent/.venv/bin:${PATH}"
 
 CMD ["deepfake-agent", "serve", "--host", "0.0.0.0", "--port", "8002"]
