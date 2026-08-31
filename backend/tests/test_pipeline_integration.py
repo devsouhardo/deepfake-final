@@ -31,10 +31,7 @@ def pipeline_settings() -> Settings:
         agent_base_url="http://127.0.0.1:8002",
         worker_concurrency=1,
         worker_poll_interval_ms=20,
-        gemini_rpm_limit=100,
-        gemini_tpm_limit=1_000_000,
         gemini_rpd_limit=10_000,
-        gemini_estimated_tokens_per_job=100,
     )
 
 

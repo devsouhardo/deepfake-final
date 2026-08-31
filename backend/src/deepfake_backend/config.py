@@ -47,10 +47,7 @@ class Settings(BaseSettings):
     worker_concurrency: int = Field(default=8, ge=1, alias="WORKER_CONCURRENCY")
     worker_poll_interval_ms: int = Field(default=50, ge=1, alias="WORKER_POLL_INTERVAL_MS")
 
-    gemini_rpm_limit: int = Field(default=4000, ge=1, alias="GEMINI_RPM_LIMIT")
-    gemini_tpm_limit: int = Field(default=4_000_000, ge=1, alias="GEMINI_TPM_LIMIT")
     gemini_rpd_limit: int = Field(default=150_000, ge=1, alias="GEMINI_RPD_LIMIT")
-    gemini_estimated_tokens_per_job: int = Field(default=8000, ge=1, alias="GEMINI_ESTIMATED_TOKENS_PER_JOB")
 
     delete_frames_after_success: bool = Field(default=True, alias="DELETE_FRAMES_AFTER_SUCCESS")
 
