@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from io import BytesIO
 
+import pytest
 from PIL import Image
 
 from deepfake_grid_analyzer.grids import GridFrame, build_contact_sheets, write_debug_grids
@@ -37,6 +38,20 @@ def test_grid_overlay_draws_actual_frame_number_and_outputs_png(tmp_path) -> Non
         pixels = list(region.getdata())
 
     assert any((r > 0 or g > 0 or b > 0) for (r, g, b) in pixels)
+
+
+def test_max_image_pixels_is_set_explicitly() -> None:
+    assert Image.MAX_IMAGE_PIXELS is not None
+    assert Image.MAX_IMAGE_PIXELS == 64_000_000
+
+
+def test_decompression_bomb_frame_is_rejected(monkeypatch) -> None:
+    monkeypatch.setattr(Image, "MAX_IMAGE_PIXELS", 100)
+
+    with pytest.raises(Image.DecompressionBombError):
+        build_contact_sheets(
+            [GridFrame(frame_number=1, image_bytes=_image_bytes(), content_type="image/png")]
+        )
 
 
 def test_write_debug_grids_saves_png_and_manifest(tmp_path) -> None:

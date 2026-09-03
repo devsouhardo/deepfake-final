@@ -104,13 +104,33 @@ async def get_my_checks(
 async def stream_check_history_events(
     user: AuthUser = Depends(get_current_user),
     job_store: JobStore = Depends(get_job_store),
+    settings: Settings = Depends(get_settings),
 ) -> StreamingResponse:
+    acquired = await job_store.acquire_check_history_stream_slot(
+        user.user_id, settings.max_check_history_streams_per_user
+    )
+    if not acquired:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="too many concurrent check history streams",
+        )
+
     async def generate() -> AsyncIterator[str]:
-        async for kind, payload in job_store.iter_check_history_events(user.user_id):
-            if kind == "event" and payload is not None:
-                yield f"event: check_updated\ndata: {json.dumps(payload)}\n\n"
-            else:
-                yield ": heartbeat\n\n"
+        events = job_store.iter_check_history_events(user.user_id)
+        try:
+            async for kind, payload in events:
+                if kind == "event" and payload is not None:
+                    yield f"event: check_updated\ndata: {json.dumps(payload)}\n\n"
+                else:
+                    yield ": heartbeat\n\n"
+        finally:
+            # Must run on normal completion (deadline) and on abrupt client
+            # disconnect (GeneratorExit) alike, or both the pub/sub connection
+            # and the slot leak. `async for` does not close `events` on its own
+            # when this generator is torn down mid-iteration, so it needs an
+            # explicit aclose() here.
+            await events.aclose()
+            await job_store.release_check_history_stream_slot(user.user_id)
 
     return StreamingResponse(
         generate(),

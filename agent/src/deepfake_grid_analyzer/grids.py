@@ -7,6 +7,11 @@ from pathlib import Path
 
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
+# Explicit rather than relying on Pillow's default: bounds decompression-bomb
+# frames (e.g. a small file whose header claims an enormous decoded size)
+# before Image.open() allocates raster memory for it.
+Image.MAX_IMAGE_PIXELS = 64_000_000
+
 FRAMES_PER_GRID = 20
 GRID_COLUMNS = 5
 GRID_ROWS = 4
