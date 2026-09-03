@@ -15,6 +15,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 import uuid
 from datetime import UTC, date, datetime
 from typing import Any
@@ -22,11 +23,12 @@ from typing import Any
 import asyncpg
 import pytest
 
-from deepfake_backend import check_start_service
+from deepfake_backend import check_start_service, user_accounts_store
 from deepfake_backend.auth import AuthUser
 from deepfake_backend.check_first_store import CheckFirstStore, sync_check_first_after_job
 from deepfake_backend.check_start_service import execute_check_start
 from deepfake_backend.config import Settings
+from deepfake_backend.user_accounts_store import UserAccountsStore
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 
@@ -202,6 +204,156 @@ async def test_prepare_for_check_start_concurrent_same_new_video_no_error(pg_poo
     for result in results:
         assert not isinstance(result, BaseException), f"prepare_for_check_start raised: {result!r}"
         assert result["video_uuid"] == video_uuid
+
+
+@pytest.mark.asyncio
+async def test_prepare_for_check_start_concurrent_new_video_counts_both_searches(
+    pg_pool: asyncpg.Pool,
+) -> None:
+    """Two concurrent `prepare_for_check_start` calls for a video nobody has
+    searched before must both land their search_count increment.
+
+    Before the fix, both callers see no existing row, both INSERT with
+    `search_count = 1`, and `ON CONFLICT (video_uuid) DO NOTHING` silently
+    discards the loser's increment: search_count ends at 1 instead of 2.
+    The atomic `INSERT ... ON CONFLICT DO UPDATE SET search_count =
+    check_first.search_count + 1` closes that gap.
+    """
+    store = CheckFirstStore(pg_pool)
+    video_uuid = f"youtube:vid-{uuid.uuid4().hex[:8]}"
+
+    results = await asyncio.gather(
+        store.prepare_for_check_start(
+            video_uuid=video_uuid,
+            url="https://youtube.com/watch?v=z",
+            platform_name="youtube",
+            channel_id="ch",
+            video_length_seconds=60.0,
+        ),
+        store.prepare_for_check_start(
+            video_uuid=video_uuid,
+            url="https://youtube.com/watch?v=z",
+            platform_name="youtube",
+            channel_id="ch",
+            video_length_seconds=60.0,
+        ),
+        return_exceptions=True,
+    )
+
+    for result in results:
+        assert not isinstance(result, BaseException), f"prepare_for_check_start raised: {result!r}"
+
+    row = await store.get_by_video_uuid(video_uuid, increment_search=False)
+    assert row is not None
+    assert row["search_count"] == 2, f"expected both concurrent searches to be counted, got {row['search_count']}"
+
+
+@pytest.mark.asyncio
+async def test_prepare_for_check_start_null_url_does_not_blank_existing_url(
+    pg_pool: asyncpg.Pool,
+) -> None:
+    """A later call with url=None (e.g. a lookup-only path) must not wipe out
+    a url recorded by an earlier call. The upsert's ON CONFLICT DO UPDATE
+    COALESCEs against the existing row, matching the pre-rewrite UPDATE
+    branch's COALESCE($3, url) semantics.
+    """
+    store = CheckFirstStore(pg_pool)
+    video_uuid = f"youtube:vid-{uuid.uuid4().hex[:8]}"
+
+    first = await store.prepare_for_check_start(
+        video_uuid=video_uuid,
+        url="https://youtube.com/watch?v=keep-me",
+        platform_name="youtube",
+        channel_id="ch",
+        video_length_seconds=60.0,
+    )
+    assert first["url"] == "https://youtube.com/watch?v=keep-me"
+
+    second = await store.prepare_for_check_start(
+        video_uuid=video_uuid,
+        url=None,
+        platform_name=None,
+        channel_id=None,
+        video_length_seconds=None,
+    )
+    assert second["url"] == "https://youtube.com/watch?v=keep-me"
+    assert second["platform_name"] == "youtube"
+    assert second["channel_id"] == "ch"
+    assert second["video_length_seconds"] == 60.0
+    assert second["search_count"] == 2
+
+
+@pytest.mark.asyncio
+async def test_user_accounts_daily_reset_uses_utc_date_not_container_local_date(
+    pg_pool: asyncpg.Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`UserAccountsStore._maybe_reset_daily` must key off UTC "today", not
+    whatever date the container's local timezone happens to be showing —
+    the same bug #48 fixed in check_start_service's copy of this logic, left
+    open here because this class method wasn't named in that issue.
+
+    Mirrors `test_daily_reset_uses_utc_date_not_container_local_date`: the
+    account's usage_date is stale under UTC "today" (a new UTC day has
+    started) but not stale under a container-local date that still reads
+    the previous day. A `date.today()`-based bug would see the stale local
+    date and skip the reset; the persisted `videos_checked_today` staying
+    nonzero is directly observable here (unlike check_start_service, this
+    store persists the reset unconditionally, not only in-memory before a
+    gate check).
+    """
+    usage_date_seed = date(2026, 6, 14)
+    utc_now = datetime(2026, 6, 15, 2, 0, tzinfo=UTC)  # a new day has started, in UTC
+    local_today = date(2026, 6, 14)  # container's local wall clock: still "yesterday"
+
+    class _FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz: Any = None) -> datetime:
+            return utc_now if tz is not None else utc_now.replace(tzinfo=None)
+
+    class _FixedDate(date):
+        @classmethod
+        def today(cls) -> date:
+            return local_today
+
+    monkeypatch.setattr(user_accounts_store, "datetime", _FixedDatetime)
+    monkeypatch.setattr(user_accounts_store, "date", _FixedDate)
+
+    # Also point the container's actual TZ away from UTC, so a regression
+    # back to a local-time call (date.today() / datetime.now() without tz)
+    # would be exercised against a real non-UTC offset, not just the mock.
+    original_tz = os.environ.get("TZ")
+    os.environ["TZ"] = "Pacific/Kiritimati"  # UTC+14
+    time.tzset()
+
+    try:
+        user_id = str(uuid.uuid4())
+        async with pg_pool.acquire() as conn:
+            await conn.execute("INSERT INTO auth.users (id) VALUES ($1)", uuid.UUID(user_id))
+            await conn.execute(
+                """
+                INSERT INTO public.user_accounts (
+                    user_id, onboarding_status, access_status, payment_status,
+                    trial_started_at, trial_ends_at, usage_date, videos_checked_today
+                ) VALUES ($1, 'ready', 'trial', 'trialing', NOW(), NOW() + INTERVAL '7 days', $2, 5)
+                """,
+                uuid.UUID(user_id),
+                usage_date_seed,
+            )
+
+        store = UserAccountsStore(pg_pool)
+        account = await store.get_account(user_id)
+        assert account is not None
+        assert account["videos_checked_today"] == 0, (
+            "reset should have fired based on UTC 'today' crossing usage_date, "
+            f"got videos_checked_today={account['videos_checked_today']}"
+        )
+        assert account["usage_date"] == utc_now.date().isoformat()
+    finally:
+        if original_tz is None:
+            os.environ.pop("TZ", None)
+        else:
+            os.environ["TZ"] = original_tz
+        time.tzset()
 
 
 @pytest.mark.asyncio

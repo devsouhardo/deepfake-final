@@ -92,7 +92,7 @@ class UserAccountsStore:
         conn: asyncpg.Connection,
         account: dict[str, Any],
     ) -> dict[str, Any]:
-        today = date.today()
+        today = datetime.now(tz=UTC).date()
         usage = account.get("usage_date")
         if isinstance(usage, str):
             usage_date = date.fromisoformat(usage)
