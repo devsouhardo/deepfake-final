@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     job_result_ttl_seconds: int = Field(default=86400, alias="JOB_RESULT_TTL_SECONDS")
     history_cache_ttl_seconds: int = Field(default=300, alias="HISTORY_CACHE_TTL_SECONDS")
     history_cache_max_rows: int = Field(default=500, alias="HISTORY_CACHE_MAX_ROWS")
+    check_history_stream_seconds: int = Field(default=720, ge=1, alias="CHECK_HISTORY_STREAM_SECONDS")
+    max_check_history_streams_per_user: int = Field(default=3, ge=1, alias="MAX_CHECK_HISTORY_STREAMS_PER_USER")
 
     gcs_bucket: str = Field(default="frames", alias="GCS_BUCKET")
     gcs_thumbnails_bucket: str = Field(default="thumbnails", alias="GCS_THUMBNAILS_BUCKET")

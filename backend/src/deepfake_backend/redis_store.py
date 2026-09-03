@@ -58,6 +58,10 @@ def _check_history_events_channel(user_id: str) -> str:
     return f"df:user:{user_id}:checks:events"
 
 
+def _check_history_stream_count_key(user_id: str) -> str:
+    return f"df:user:{user_id}:checks:events:streams"
+
+
 class JobStore:
     def __init__(self, client: redis.Redis, settings: Settings) -> None:
         self._r = client
@@ -121,12 +125,20 @@ class JobStore:
         self,
         user_id: str,
     ) -> AsyncIterator[tuple[Literal["event", "heartbeat"], dict[str, Any] | None]]:
+        # Bounded like stream_job's deadline pattern (routes/jobs.py): an open
+        # stream must not hold its Redis pub/sub connection and Cloud Run
+        # concurrency slot forever.
+        loop = asyncio.get_event_loop()
+        deadline = loop.time() + self._settings.check_history_stream_seconds
         pubsub = self._r.pubsub()
         channel = _check_history_events_channel(user_id)
         await pubsub.subscribe(channel)
         try:
             while True:
-                msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=30.0)
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    return
+                msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=min(30.0, remaining))
                 if msg and msg.get("type") == "message":
                     raw = msg.get("data")
                     if raw:
@@ -139,6 +151,27 @@ class JobStore:
         finally:
             await pubsub.unsubscribe(channel)
             await pubsub.aclose()
+
+    async def acquire_check_history_stream_slot(self, user_id: str, max_streams: int) -> bool:
+        """Per-user concurrency cap for /v1/me/checks/events, enforced with a Redis counter.
+
+        Must be paired with release_check_history_stream_slot in a finally, including
+        on abrupt client disconnect, or the slot leaks until the safety-net TTL expires.
+        """
+        key = _check_history_stream_count_key(user_id)
+        count = await self._r.incr(key)
+        if count == 1:
+            await self._r.expire(key, 3600)
+        if count > max_streams:
+            await self._r.decr(key)
+            return False
+        return True
+
+    async def release_check_history_stream_slot(self, user_id: str) -> None:
+        key = _check_history_stream_count_key(user_id)
+        remaining = await self._r.decr(key)
+        if remaining <= 0:
+            await self._r.delete(key)
 
     async def register_batch_manifest(
         self,
