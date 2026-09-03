@@ -268,6 +268,37 @@ async def test_push_route_accepts_only_push_audience(
     assert rejected.status_code == 401
 
 
+class _FakePublisherClient:
+    instances: list["_FakePublisherClient"] = []
+
+    def __init__(self) -> None:
+        _FakePublisherClient.instances.append(self)
+
+    def topic_path(self, project: str, topic: str) -> str:
+        return f"projects/{project}/topics/{topic}"
+
+    def publish(self, topic_path: str, data: bytes) -> MagicMock:
+        future = MagicMock()
+        future.result.return_value = "message-id"
+        return future
+
+
+@pytest.mark.asyncio
+async def test_publisher_client_is_cached_across_publish_calls(
+    monkeypatch: pytest.MonkeyPatch, push_settings: Settings
+) -> None:
+    """`_publisher_client()` must not open a new gRPC channel per published job."""
+    pubsub_client._publisher_client.cache_clear()
+    _FakePublisherClient.instances.clear()
+    monkeypatch.setattr("google.cloud.pubsub_v1.PublisherClient", _FakePublisherClient)
+
+    await pubsub_client.publish_job("job-a", push_settings)
+    await pubsub_client.publish_job("job-b", push_settings)
+
+    assert len(_FakePublisherClient.instances) == 1
+    assert pubsub_client._publisher_client() is pubsub_client._publisher_client()
+
+
 @pytest.mark.asyncio
 async def test_dead_letter_route_accepts_only_dead_letter_audience(
     monkeypatch: pytest.MonkeyPatch, push_settings: Settings

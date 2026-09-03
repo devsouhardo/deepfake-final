@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from functools import lru_cache
 
 from fastapi import HTTPException, status
 from google.auth.transport import requests as google_auth_requests
@@ -29,6 +30,7 @@ logger = logging.getLogger(__name__)
 _google_auth_request = google_auth_requests.Request()
 
 
+@lru_cache
 def _publisher_client():
     from google.cloud import pubsub_v1
 

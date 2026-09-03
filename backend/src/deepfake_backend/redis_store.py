@@ -218,7 +218,19 @@ class JobStore:
         pipe.hincrby(pkey, "total_jobs", 1)
         pipe.expire(pkey, ttl)
         await pipe.execute()
-        await publish_job(job_id, self._settings)
+        try:
+            await publish_job(job_id, self._settings)
+        except Exception:
+            # Publish failed after the Redis writes committed: roll back so a client
+            # retry (keyed on the now-absent ref key) genuinely re-enqueues instead of
+            # returning created=False for a job nothing will ever deliver.
+            rollback = self._r.pipeline()
+            rollback.delete(_job_key(job_id))
+            rollback.delete(ref_key)
+            rollback.lrem(_scan_job_ids_key(video_id, scan_id), 1, job_id)
+            rollback.hincrby(pkey, "total_jobs", -1)
+            await rollback.execute()
+            raise
         return job_id, True
 
     def _build_agent_s3_payload(
