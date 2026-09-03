@@ -132,7 +132,13 @@ is part of Step 6 (deploy), not this task.
 
 ## Memorystore (Redis)
 
-| Field | Value |
+**Deleted.** `gcloud redis instances list --project=odin-deepfake --region=us-central1` returns 0
+items — the environment is intentionally parked (Phase 0 of `PRODUCTION_READINESS_PLAN.md`), not
+accidentally broken. The table below is the config the instance had before deletion / will get
+again on recreation, not a live resource — `Host` in particular will be a fresh IP once
+Memorystore is recreated, not the one below.
+
+| Field | Value (as provisioned; will be reassigned on recreation) |
 |---|---|
 | Instance | `odin-redis` |
 | Host | `10.253.152.155` |
@@ -142,14 +148,15 @@ is part of Step 6 (deploy), not this task.
 | Version | `REDIS_7_2` |
 | Network | `default` |
 | Zone | `us-central1-a` |
-| State | `READY` |
+| State | deleted |
 
-**Observed cost**: Basic tier capacity SKU for the M1 band (1–4 GB) in Iowa/S.Carolina/Oregon
+**Cost when recreated**: Basic tier capacity SKU for the M1 band (1–4 GB) in Iowa/S.Carolina/Oregon
 (`us-central1` et al.) is **$0.049/GiB-hour** (Cloud Billing Catalog API, SKU `38BC-F861-2EB5`,
 service `Cloud Memorystore for Redis`). At 1 GiB × 730 hrs/mo ≈ **$35.77/mo**, matching the plan's
-~$35/mo estimate.
+~$35/mo estimate. This is what Phase 3 accepts by recreating the instance — currently $0/mo since
+nothing exists to bill for.
 
-Connect string for the backend: `redis://10.253.152.155:6379/0`. Reachable from Cloud Run only via
+Connect string once recreated: `redis://<new-host>:6379/0`. Reachable from Cloud Run only via
 Direct VPC egress on the `default` network (Step 6 concern, not yet wired).
 
 ## Secret Manager
