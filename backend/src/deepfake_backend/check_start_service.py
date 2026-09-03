@@ -61,7 +61,7 @@ async def execute_check_start(
         raise RuntimeError("database pool is not initialized")
 
     now = datetime.now(tz=UTC)
-    today = date.today()
+    today = now.date()
 
     async with pool.acquire() as conn:
         async with conn.transaction():
@@ -214,6 +214,7 @@ async def execute_check_start(
                         analysis_status, search_count, first_checked_at, last_checked_at,
                         last_searched_at
                     ) VALUES ($1, $2, $3, $4, $5, 'pending', 1, $6, $6, $6)
+                    ON CONFLICT (video_uuid) DO NOTHING
                     """,
                     video_uuid,
                     url,

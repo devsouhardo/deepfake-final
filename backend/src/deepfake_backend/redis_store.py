@@ -6,7 +6,6 @@ import json
 import logging
 import uuid
 import zlib
-from collections import OrderedDict
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -47,6 +46,10 @@ def _batch_job_ref_key(video_id: str, scan_id: str, batch_index: int) -> str:
     return f"df:scan:{video_id}:{scan_id}:job_for_batch:{batch_index}"
 
 
+def _scan_suspicious_frames_key(video_id: str, scan_id: str) -> str:
+    return f"df:scan:{video_id}:{scan_id}:suspicious_frames"
+
+
 def _user_history_cache_key(user_id: str) -> str:
     return f"df:user:{user_id}:check_history"
 
@@ -55,26 +58,10 @@ def _check_history_events_channel(user_id: str) -> str:
     return f"df:user:{user_id}:checks:events"
 
 
-_LOCK_DICT_MAX_SIZE = 5_000
-
-
 class JobStore:
     def __init__(self, client: redis.Redis, settings: Settings) -> None:
         self._r = client
         self._settings = settings
-        # Bounded LRU: evicts oldest entry when full to prevent unbounded growth.
-        self._scan_progress_locks: OrderedDict[tuple[str, str], asyncio.Lock] = OrderedDict()
-
-    def _scan_lock(self, video_id: str, scan_id: str) -> asyncio.Lock:
-        key = (video_id, scan_id)
-        if key in self._scan_progress_locks:
-            self._scan_progress_locks.move_to_end(key)
-            return self._scan_progress_locks[key]
-        lock = asyncio.Lock()
-        if len(self._scan_progress_locks) >= _LOCK_DICT_MAX_SIZE:
-            self._scan_progress_locks.popitem(last=False)
-        self._scan_progress_locks[key] = lock
-        return lock
 
     @classmethod
     async def connect(cls, settings: Settings | None = None) -> JobStore:
@@ -228,7 +215,6 @@ class JobStore:
         pipe.hsetnx(pkey, "failed_jobs", "0")
         pipe.hsetnx(pkey, "verdict", "pending")
         pipe.hsetnx(pkey, "max_confidence", "0")
-        pipe.hsetnx(pkey, "suspicious_frame_numbers", json.dumps([]))
         pipe.hincrby(pkey, "total_jobs", 1)
         pipe.expire(pkey, ttl)
         await pipe.execute()
@@ -371,51 +357,79 @@ class JobStore:
         success: bool,
         response: dict[str, Any] | None,
     ) -> None:
+        """Atomically merge one batch's result into the scan's aggregate progress.
+
+        Pub/Sub push fans batches for the same scan across independently-scaled
+        Cloud Run instances, so concurrent completions are routine, not an edge
+        case (#43). This uses the same WATCH/MULTI compare-and-set shape as
+        claim_job rather than a Lua script, because fakeredis doesn't implement
+        EVAL. suspicious_frame_numbers lives in its own Redis SET (SADD is
+        naturally commutative) instead of a JSON list in the hash, so it merges
+        correctly under concurrent writers without extra bookkeeping.
+        """
         key = _scan_progress_key(video_id, scan_id)
-        lock = self._scan_lock(video_id, scan_id)
-        async with lock:
-            data = await self._r.hgetall(key)
-            if not data:
-                return
-            completed = int(data.get("completed_jobs", "0"))
-            failed = int(data.get("failed_jobs", "0"))
-            total = int(data.get("total_jobs", "0"))
-            verdict = data.get("verdict", "pending")
-            max_conf = int(data.get("max_confidence", "0"))
-            suspicious = json.loads(data.get("suspicious_frame_numbers", "[]"))
+        suspicious_key = _scan_suspicious_frames_key(video_id, scan_id)
+        ttl = self._settings.job_result_ttl_seconds
 
-            if success and response:
-                completed += 1
-                if response.get("batch_verdict") == "deepfake":
+        new_conf = 0
+        new_frames: set[int] = set()
+        batch_is_deepfake = False
+        if success and response:
+            new_conf = int(response.get("confidence", 0) or 0)
+            batch_is_deepfake = response.get("batch_verdict") == "deepfake"
+            new_frames = {fn for fn in response.get("suspicious_frame_numbers") or [] if isinstance(fn, int)}
+
+        async with self._r.pipeline() as pipe:
+            while True:
+                await pipe.watch(key)
+                data = await pipe.hgetall(key)
+                if not data:
+                    await pipe.unwatch()
+                    return
+
+                total = int(data.get("total_jobs", "0"))
+                completed = int(data.get("completed_jobs", "0")) + (1 if success and response else 0)
+                failed = int(data.get("failed_jobs", "0")) + (0 if success and response else 1)
+                max_conf = max(int(data.get("max_confidence", "0")), new_conf)
+                verdict = data.get("verdict", "pending")
+                if batch_is_deepfake:
                     verdict = "deepfake"
-                conf = int(response.get("confidence", 0) or 0)
-                max_conf = max(max_conf, conf)
-                for fn in response.get("suspicious_frame_numbers") or []:
-                    if isinstance(fn, int) and fn not in suspicious:
-                        suspicious.append(fn)
-            else:
-                failed += 1
+                if completed + failed >= total and total > 0 and verdict != "deepfake":
+                    verdict = "authentic" if failed == 0 else "error"
 
-            if completed + failed >= total and total > 0:
-                if verdict == "deepfake":
-                    pass
-                elif failed == 0:
-                    verdict = "authentic"
-                elif completed == 0:
-                    verdict = "error"
-                else:
-                    verdict = "error"
+                pipe.multi()
+                pipe.hset(
+                    key,
+                    mapping={
+                        "completed_jobs": str(completed),
+                        "failed_jobs": str(failed),
+                        "verdict": verdict,
+                        "max_confidence": str(max_conf),
+                    },
+                )
+                if new_frames:
+                    pipe.sadd(suspicious_key, *[str(fn) for fn in new_frames])
+                    pipe.expire(suspicious_key, ttl)
+                try:
+                    await pipe.execute()
+                    return
+                except redis.WatchError:
+                    continue
 
-            await self._r.hset(
-                key,
-                mapping={
-                    "completed_jobs": str(completed),
-                    "failed_jobs": str(failed),
-                    "verdict": verdict,
-                    "max_confidence": str(max_conf),
-                    "suspicious_frame_numbers": json.dumps(sorted(set(suspicious))),
-                },
-            )
+    async def get_scan_progress(self, video_id: str, scan_id: str) -> dict[str, Any] | None:
+        key = _scan_progress_key(video_id, scan_id)
+        data = await self._r.hgetall(key)
+        if not data:
+            return None
+        suspicious = await self._r.smembers(_scan_suspicious_frames_key(video_id, scan_id))
+        return {
+            "completed_jobs": int(data.get("completed_jobs", "0")),
+            "failed_jobs": int(data.get("failed_jobs", "0")),
+            "total_jobs": int(data.get("total_jobs", "0")),
+            "verdict": data.get("verdict", "pending"),
+            "max_confidence": int(data.get("max_confidence", "0")),
+            "suspicious_frame_numbers": sorted(int(fn) for fn in suspicious),
+        }
 
     async def try_acquire_gemini_quota(self) -> bool:
         """Return True if quota reserved, False if the daily budget is exhausted.

@@ -23,7 +23,7 @@ jobs:
       matrix:
         # 3.11 matches both Dockerfiles (python:3.11-slim); 3.13 matches local dev.
         python-version: ["3.11", "3.13"]
-        package: [common, agent, backend]
+        package: [common, agent]
     defaults:
       run:
         working-directory: ${{ matrix.package }}
@@ -40,6 +40,62 @@ jobs:
       - run: uv sync --extra dev --frozen --python ${{ matrix.python-version }}
 
       - run: uv run pytest
+
+  backend:
+    name: python (backend, ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.11", "3.13"]
+    defaults:
+      run:
+        working-directory: backend
+    # Postgres backs the #48 concurrency tests (test_check_first_concurrency.py),
+    # which exercise real row locking (FOR UPDATE, ON CONFLICT) that fakeredis-style
+    # mocking can't reproduce. They self-skip if TEST_DATABASE_URL isn't set, so
+    # this service only makes them actually run.
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: testdb
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.0.1
+        with:
+          enable-cache: true
+          cache-dependency-glob: "backend/uv.lock"
+
+      - run: uv sync --extra dev --frozen --python ${{ matrix.python-version }}
+
+      # 004/005 are Supabase RLS/triggers that don't apply outside Supabase;
+      # 009 is an unrelated, not-yet-applied partitioning migration (see
+      # test_check_first_concurrency.py's module docstring for why it's
+      # excluded). auth.users is a minimal stand-in for Supabase's own table,
+      # just enough to satisfy the FK the migrations declare against it.
+      - name: Apply check_first/user_accounts schema
+        env:
+          PGPASSWORD: postgres
+        run: |
+          psql -h localhost -U postgres -d testdb -c "CREATE SCHEMA IF NOT EXISTS auth; CREATE TABLE IF NOT EXISTS auth.users (id UUID PRIMARY KEY);"
+          for f in 001_check_first 002_user_accounts 003_user_video_checks 006_audio_analysis 007_check_first_thumbnail; do
+            psql -h localhost -U postgres -d testdb -f "migrations/${f}.sql"
+          done
+
+      - run: uv run pytest
+        env:
+          TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/testdb
 
   extension:
     name: extension
