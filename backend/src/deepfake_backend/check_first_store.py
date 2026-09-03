@@ -244,49 +244,38 @@ class CheckFirstStore:
         channel_id: str | None,
         video_length_seconds: float | None,
     ) -> dict[str, Any]:
-        """Load or create check_first row and bump search_count (check/start owns search_count)."""
+        """Load or create check_first row and bump search_count (check/start owns search_count).
+
+        Uses a single atomic upsert rather than SELECT-then-branch: two concurrent
+        calls for a brand-new video_uuid must both land their search_count
+        increment, which INSERT-with-ON-CONFLICT-DO-NOTHING cannot guarantee (#48).
+        """
         now = datetime.now(tz=UTC)
         async with self._pool.acquire() as conn:
-            row = await conn.fetchrow(
-                f"SELECT {SELECT_COLUMNS} FROM public.check_first WHERE video_uuid = $1",
+            await conn.execute(
+                """
+                INSERT INTO public.check_first (
+                    video_uuid, url, channel_id, platform_name, video_length_seconds,
+                    analysis_status, search_count, first_checked_at, last_checked_at,
+                    last_searched_at
+                ) VALUES ($1, $2, $3, $4, $5, 'pending', 1, $6, $6, $6)
+                ON CONFLICT (video_uuid) DO UPDATE SET
+                    search_count = public.check_first.search_count + 1,
+                    last_searched_at = EXCLUDED.last_searched_at,
+                    url = COALESCE(EXCLUDED.url, public.check_first.url),
+                    platform_name = COALESCE(EXCLUDED.platform_name, public.check_first.platform_name),
+                    channel_id = COALESCE(EXCLUDED.channel_id, public.check_first.channel_id),
+                    video_length_seconds = COALESCE(
+                        EXCLUDED.video_length_seconds, public.check_first.video_length_seconds
+                    )
+                """,
                 video_uuid,
+                url,
+                channel_id,
+                platform_name,
+                video_length_seconds,
+                now,
             )
-            if row:
-                await conn.execute(
-                    """
-                    UPDATE public.check_first
-                    SET search_count = search_count + 1,
-                        last_searched_at = $2,
-                        url = COALESCE($3, url),
-                        platform_name = COALESCE($4, platform_name),
-                        channel_id = COALESCE($5, channel_id),
-                        video_length_seconds = COALESCE($6, video_length_seconds)
-                    WHERE video_uuid = $1
-                    """,
-                    video_uuid,
-                    now,
-                    url,
-                    platform_name,
-                    channel_id,
-                    video_length_seconds,
-                )
-            else:
-                await conn.execute(
-                    """
-                    INSERT INTO public.check_first (
-                        video_uuid, url, channel_id, platform_name, video_length_seconds,
-                        analysis_status, search_count, first_checked_at, last_checked_at,
-                        last_searched_at
-                    ) VALUES ($1, $2, $3, $4, $5, 'pending', 1, $6, $6, $6)
-                    ON CONFLICT (video_uuid) DO NOTHING
-                    """,
-                    video_uuid,
-                    url,
-                    channel_id,
-                    platform_name,
-                    video_length_seconds,
-                    now,
-                )
             saved = await conn.fetchrow(
                 f"SELECT {SELECT_COLUMNS} FROM public.check_first WHERE video_uuid = $1",
                 video_uuid,
