@@ -1,0 +1,69 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  python:
+    name: python (${{ matrix.package }}, ${{ matrix.python-version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.11 matches both Dockerfiles (python:3.11-slim); 3.13 matches local dev.
+        python-version: ["3.11", "3.13"]
+        package: [common, agent, backend]
+    defaults:
+      run:
+        working-directory: ${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # setup-uv stopped publishing floating major tags after v7.6, so pin the full version.
+      - uses: astral-sh/setup-uv@v10.0.1
+        with:
+          enable-cache: true
+          cache-dependency-glob: "${{ matrix.package }}/uv.lock"
+
+      # --frozen: fail instead of silently re-resolving if uv.lock drifts from pyproject.toml.
+      - run: uv sync --extra dev --frozen --python ${{ matrix.python-version }}
+
+      - run: uv run pytest
+
+  extension:
+    name: extension
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: extension
+    steps:
+      - uses: actions/checkout@v7
+
+      # package_json_file is resolved from the repo root, not working-directory,
+      # and there is no root package.json — point it at the extension's own.
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: extension/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: extension/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm compile
+      - run: pnpm test
+      - run: pnpm build
