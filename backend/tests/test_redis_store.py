@@ -111,3 +111,53 @@ async def test_enqueue_job_publishes_only_when_created(
     assert created_2 is False
     assert job_id_2 == job_id
     publish.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_enqueue_job_rolls_back_on_publish_failure(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed publish must strand nothing: no job hash, no ref key, unchanged
+    total_jobs — so a client retry genuinely re-enqueues instead of getting
+    created=False for a job nothing will ever deliver."""
+    r = FakeAsyncRedis(decode_responses=True)
+    store = JobStore(r, settings)
+    manifest = {
+        "metadata": {
+            "video_total_seconds": 10,
+            "batch_index": 0,
+            "batch_start_frame": 1,
+            "batch_end_frame": 1,
+            "is_final_batch": True,
+            "frame_count": 1,
+        },
+        "frames": [
+            {"sequence_id": 1, "timestamp_seconds": 0.0, "object_key": "k1", "mime_type": "image/jpeg"}
+        ],
+    }
+    await store.register_batch_manifest(video_id="v1", scan_id="s1", batch_index=0, manifest=manifest)
+
+    monkeypatch.setattr(
+        "deepfake_backend.redis_store.publish_job",
+        AsyncMock(side_effect=RuntimeError("pubsub down")),
+    )
+
+    with pytest.raises(RuntimeError):
+        await store.enqueue_job_if_absent(
+            user_id="u1", video_id="v1", scan_id="s1", batch_index=0, uid=None
+        )
+
+    pkey = "df:scan:v1:s1:progress"
+    ref_key = "df:scan:v1:s1:job_for_batch:0"
+    assert await r.exists(ref_key) == 0
+    assert await r.hget(pkey, "total_jobs") in (None, "0")
+    assert await r.keys("df:job:*") == []
+    assert await r.lrange("df:scan:v1:s1:job_ids", 0, -1) == []
+
+    monkeypatch.setattr("deepfake_backend.redis_store.publish_job", AsyncMock())
+    job_id, created = await store.enqueue_job_if_absent(
+        user_id="u1", video_id="v1", scan_id="s1", batch_index=0, uid=None
+    )
+    assert created is True
+    assert job_id
+    assert await r.hget(pkey, "total_jobs") == "1"

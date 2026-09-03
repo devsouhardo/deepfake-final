@@ -26,7 +26,7 @@ class BatchAnalyzer:
         self._save_grid_dir = save_grid_dir
         self._gemini_client = (
             create_gemini_client(self._settings)
-            if self._settings.gemini_api_key
+            if (self._settings.gemini_use_vertex or self._settings.gemini_api_key)
             else None
         )
 
@@ -83,7 +83,7 @@ class AudioAnalyzer:
         self._model_version = model_version
         self._gemini_client = (
             create_gemini_client(self._settings)
-            if self._settings.gemini_api_key
+            if (self._settings.gemini_use_vertex or self._settings.gemini_api_key)
             else None
         )
 
