@@ -91,7 +91,12 @@ export type UserCheckHistoryResponse = {
 
 export async function connectCheckHistoryEvents(
   accessToken: string,
-  onCheckUpdated: (item: UserCheckHistoryItem) => void
+  onCheckUpdated: (item: UserCheckHistoryItem) => void,
+  // Called once when the stream ends on its own — cleanly (the server bounds each
+  // stream to CHECK_HISTORY_STREAM_SECONDS) or with an error. Not called when the
+  // caller closes the stream itself. Callers must reconnect from here, otherwise
+  // updates stop at the server's deadline.
+  onClosed?: (err?: unknown) => void
 ): Promise<() => void> {
   const controller = new AbortController();
   let res: Response;
@@ -122,6 +127,7 @@ export async function connectCheckHistoryEvents(
   let closed = false;
 
   const pump = async () => {
+    let endErr: unknown;
     try {
       while (!closed) {
         const { done, value } = await reader.read();
@@ -151,10 +157,13 @@ export async function connectCheckHistoryEvents(
       }
     } catch (err) {
       if (!closed && !(err instanceof DOMException && err.name === 'AbortError')) {
-        throw err;
+        endErr = err;
       }
     } finally {
       reader.cancel().catch(() => {});
+    }
+    if (!closed) {
+      onClosed?.(endErr);
     }
   };
 

@@ -24,13 +24,17 @@ export function useCheckHistoryEvents(
     let closeStream: (() => void) | null = null;
 
     const scheduleReconnect = () => {
-      if (cancelled) {
+      if (cancelled || reconnectTimer) {
         return;
       }
-      const delay = Math.min(
+      const ceiling = Math.min(
         RECONNECT_BASE_MS * 2 ** reconnectAttempt,
         RECONNECT_MAX_MS
       );
+      // Jitter across [ceiling/2, ceiling): an instance recycling drops every
+      // stream at once, and un-jittered backoff would march them all back in
+      // lockstep against a service already at its concurrency ceiling.
+      const delay = ceiling / 2 + Math.random() * (ceiling / 2);
       reconnectAttempt += 1;
       reconnectTimer = setTimeout(() => {
         reconnectTimer = null;
@@ -43,10 +47,24 @@ export function useCheckHistoryEvents(
         return;
       }
       try {
-        closeStream = await connectCheckHistoryEvents(session.access_token, (item) => {
-          reconnectAttempt = 0;
-          onCheckUpdatedRef.current(item);
-        });
+        closeStream = await connectCheckHistoryEvents(
+          session.access_token,
+          (item) => {
+            onCheckUpdatedRef.current(item);
+          },
+          // The server bounds every stream, so a clean end is the normal case,
+          // not a failure — reconnect on it as well as on an error, or updates
+          // stop at the first deadline.
+          () => {
+            closeStream = null;
+            scheduleReconnect();
+          }
+        );
+        // A connection that was established is evidence the backend is healthy,
+        // even if it carried no events before the deadline. Reset here rather
+        // than on each received item, so an idle-but-working stream does not
+        // keep escalating the backoff.
+        reconnectAttempt = 0;
       } catch {
         scheduleReconnect();
       }
