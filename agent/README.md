@@ -193,7 +193,7 @@ The agent is exposed as an HTTP service. Visual batches should use multipart bin
 
 | Route | Caller | Transport |
 |-------|--------|-----------|
-| `GET /healthz` | ops / compose | JSON status |
+| `GET /health` | ops / compose | JSON status |
 | `POST /v1/analyze/batch` | extension (dev) | `multipart/form-data` or legacy JSON/base64 |
 | `POST /v1/analyze/batch/s3` | backend worker | JSON with `object_key` per frame (see [`BATCH_CONTRACT.md`](../BATCH_CONTRACT.md)) |
 | `POST /v1/analyze/audio` | backend `/v1/videos/{id}/audio` | `multipart/form-data` or JSON/base64 |

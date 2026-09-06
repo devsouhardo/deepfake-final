@@ -132,32 +132,34 @@ is part of Step 6 (deploy), not this task.
 
 ## Memorystore (Redis)
 
-**Deleted.** `gcloud redis instances list --project=odin-deepfake --region=us-central1` returns 0
-items — the environment is intentionally parked (Phase 0 of `PRODUCTION_READINESS_PLAN.md`), not
-accidentally broken. The table below is the config the instance had before deletion / will get
-again on recreation, not a live resource — `Host` in particular will be a fresh IP once
-Memorystore is recreated, not the one below.
+Recreated as part of Phase 3 (`PRODUCTION_READINESS_PLAN.md`) — closes the Memorystore half of
+#55. `gcloud redis instances list --project=odin-deepfake --region=us-central1` returns the
+instance below; re-verified with `gcloud redis instances describe` on 2026-09-06.
 
-| Field | Value (as provisioned; will be reassigned on recreation) |
+| Field | Value |
 |---|---|
 | Instance | `odin-redis` |
-| Host | `10.253.152.155` |
+| Host | `10.210.62.155` |
 | Port | `6379` |
 | Size | 1 GB |
 | Tier | Basic |
 | Version | `REDIS_7_2` |
 | Network | `default` |
 | Zone | `us-central1-a` |
-| State | deleted |
+| State | `READY` |
 
-**Cost when recreated**: Basic tier capacity SKU for the M1 band (1–4 GB) in Iowa/S.Carolina/Oregon
+**Cost**: Basic tier capacity SKU for the M1 band (1–4 GB) in Iowa/S.Carolina/Oregon
 (`us-central1` et al.) is **$0.049/GiB-hour** (Cloud Billing Catalog API, SKU `38BC-F861-2EB5`,
-service `Cloud Memorystore for Redis`). At 1 GiB × 730 hrs/mo ≈ **$35.77/mo**, matching the plan's
-~$35/mo estimate. This is what Phase 3 accepts by recreating the instance — currently $0/mo since
-nothing exists to bill for.
+service `Cloud Memorystore for Redis`). At 1 GiB × 730 hrs/mo ≈ **$35.77/mo** — the amount Phase 3
+accepted by recreating the instance.
 
-Connect string once recreated: `redis://<new-host>:6379/0`. Reachable from Cloud Run only via
-Direct VPC egress on the `default` network (Step 6 concern, not yet wired).
+Connect string: `redis://10.210.62.155:6379/0` — matches `REDIS_URL` on `odin-backend`, set by
+`scripts/gcp-deploy.sh`'s `lookup_redis_host` at deploy time. Reachable from Cloud Run only via
+Direct VPC egress on the `default` network (`--network=default --subnet=default
+--vpc-egress=private-ranges-only`, wired on `odin-backend`).
+
+Connection count and other post-deploy numbers (SSE concurrency, CPU-seconds, agent latency) are
+tracked via `scripts/gcp-measure.sh` once there is real traffic — see #63.
 
 ## Secret Manager
 

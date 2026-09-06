@@ -62,7 +62,7 @@ class DeepfakeAgentRequestHandler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         self._request_start = time.monotonic()
-        if self.path == "/healthz":
+        if self.path == "/health":
             self._send_json(HTTPStatus.OK, {"status": "ok"})
             return
         self._send_json(HTTPStatus.NOT_FOUND, {"status": "error", "error_code": "not_found"})
