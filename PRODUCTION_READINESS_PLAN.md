@@ -1,9 +1,10 @@
 # Production readiness plan
 
-Status as of 2026-09-03. Tracks the open work after the GCP migration (#23) and Pub/Sub queue
-migration (#35) landed on `dev`. Phases 0–2 are complete; `dev` is at `e56acd0`. Decision:
-**environment stays parked** (no live traffic) until Phase 3 is deliberately started — it is now
-unblocked and waiting on a go-ahead, not on engineering work.
+Status as of 2026-09-06. Tracks the open work after the GCP migration (#23) and Pub/Sub queue
+migration (#35) landed on `dev`. Phases 0–2 are complete; Phase 3 was started with a deliberate
+go-ahead and has redeployed the live stack — `dev` is at `beef426`, all three Cloud Run services
+are on that tip, and `gcp-verify.sh` is clean (33/33). What's left of Phase 3 is the end-to-end
+scan verdict and the post-traffic measurements, both blocked on nothing but doing them.
 
 ---
 
@@ -86,32 +87,71 @@ the initial `fetch` threw — so live updates would have gone silent every ~12 m
 same PR with an `onClosed` callback, backoff reset on successful connect, and jittered reconnects.
 Worth remembering: **bounding a stream is a client-side change too.**
 
-## Phase 3 — Redeploy live (closes the rest of #55) — **unblocked, not started**
+## Phase 3 — Redeploy live (closes the rest of #55) — **redeployed, final verification in progress**
 
-Phase 2 has landed. This phase spends real money and puts live traffic on the stack, so it needs a
-deliberate go-ahead rather than being picked up automatically.
+Phase 2 has landed. This phase spends real money and puts live traffic on the stack, so it needed
+a deliberate go-ahead rather than being picked up automatically — that go-ahead was given and the
+redeploy is done.
 
-- [ ] Recreate Memorystore (accept the $35.77/mo).
+- [x] Recreate Memorystore (accept the $35.77/mo) — `odin-redis`, 1GB Basic, `REDIS_7_2`,
+      `us-central1-a`. `docs/gcp-infra.md` updated with the real host/state.
 - [x] Reduce `--timeout=3600` on `odin-backend` (#64) — it existed solely for the SSE endpoint that
       is now bounded to 720s, and it let *any* wedged request hold a concurrency slot for an hour.
       `scripts/gcp-deploy.sh` now derives the flag from `CHECK_HISTORY_STREAM_SECONDS` + 120s
-      headroom instead of hardcoding it; takes effect on the next `deploy` run below.
-- [ ] `scripts/gcp-deploy.sh all all` from `dev`.
-- [ ] Run `scripts/gcp-verify.sh` — it should go from 22 PASS / 11 FAIL to clean, and it covers most
-      of the checklist below mechanically.
-- [ ] Run #55's verification checklist:
-  - [ ] `gcloud run services list` shows all three services on an image tag matching `dev`'s tip.
-  - [ ] `AGENT_BASE_URL` on the deployed backend equals what `lookup_agent_url` returns today.
-  - [ ] `REDIS_URL` resolves to an instance `gcloud redis instances list` actually returns.
-  - [ ] `GET /health` on `odin-backend` returns 200.
-  - [ ] Deployed backend env includes `PUBSUB_PROJECT_ID`, `PUBSUB_TOPIC`,
+      headroom instead of hardcoding it. — PR #66
+- [x] `scripts/gcp-deploy.sh all all` from `dev` — all three services on `beef426`.
+- [x] Run `scripts/gcp-verify.sh` — clean, **33 PASS / 0 FAIL** (was 22 PASS / 11 FAIL parked).
+- [x] Run #55's verification checklist:
+  - [x] `gcloud run services list` shows all three services on an image tag matching `dev`'s tip.
+  - [x] `AGENT_BASE_URL` on the deployed backend equals what `lookup_agent_url` returns today
+        (`https://odin-agent-saqnais3wq-uc.a.run.app` — Cloud Run's hash-style domain is still the
+        one `status.url` returns for this project; #55's project-number claim doesn't hold here,
+        but the deploy script's dynamic lookup means it doesn't matter which form is current).
+  - [x] `REDIS_URL` resolves to an instance `gcloud redis instances list` actually returns.
+  - [x] `GET /health` on `odin-backend` returns 200 — **renamed from `/healthz`**: GCP's front end
+        (GFE) intercepts paths ending in `z` on the default `run.app` domain and 404s them before
+        the container ever sees the request, a currently-active platform quirk unrelated to this
+        app. Renamed on both `odin-backend` and `odin-agent`. — PR #68
+  - [x] Deployed backend env includes `PUBSUB_PROJECT_ID`, `PUBSUB_TOPIC`,
         `PUBSUB_PUSH_AUDIENCE`, `PUBSUB_PUSH_SERVICE_ACCOUNT`.
-  - [ ] A message published to `df-jobs` reaches `/v1/jobs/push` and returns 204.
-  - [ ] `docs/gcp-infra.md`'s Memorystore section matches reality; "re-verified on" date updated.
-  - [ ] An end-to-end scan against the deployed stack produces a verdict.
+  - [x] A message published to `df-jobs` reaches `/v1/jobs/push` and returns 204 (confirmed via
+        live log line, real message ID).
+  - [x] `docs/gcp-infra.md`'s Memorystore section matches reality; "re-verified on" date updated
+        to 2026-09-06.
+  - [ ] An end-to-end scan against the deployed stack produces a verdict — login now works
+        (Google OAuth redirect URL fixed in Supabase; extension rebuilt against the live
+        backend/agent URLs), history loads; a real video scan through the extension is the
+        remaining step.
 - [ ] Once traffic exists, collect the measurements Phase 2 could not: the latency checkboxes on
       #44/#45, agent request logs reaching Cloud Logging (#46), and the SSE capacity numbers #63
-      needs.
+      needs. `scripts/gcp-measure.sh` (read-only, PR #67) is ready to pull these once there's
+      real usage.
+
+### Unplanned fixes found during live verification
+
+Two real bugs only surfaced once traffic actually hit the redeployed stack — parked environments
+don't catch this class of problem, which is itself the reason Phase 3 existed:
+
+- **`DATABASE_USE_TRANSACTION_POOLER`** was never set on `odin-backend`, even though `DATABASE_URL`
+  points at Supabase's Supavisor pooler in transaction mode (`...pooler.supabase.com:6543`).
+  `db.py` already had the correct handling (`statement_cache_size=0` when the flag is true) — it
+  just defaulted to `false` because the deploy script never set it, so `/v1/me/account` and
+  `/v1/me/checks` intermittently 500'd with `asyncpg.exceptions.InvalidSQLStatementNameError`
+  the first time CHECK_FIRST_ENABLED/USER_DB_ENABLED actually got live traffic. — PR #69
+- **Supabase Auth redirect URL allow-list** didn't include the currently-loaded extension build's
+  `chromiumapp.org` origin, so Google sign-in fell back to the Site URL's origin instead and Chrome
+  failed to intercept the final redirect ("Authorization page could not be loaded"). Fixed by
+  adding the build's redirect URL to the allow-list.
+
+Also added while wiring this up: **Doppler** (`odin-deepfake` project, `prd` config) now holds
+`scripts/gcp-deploy.sh`'s stable inputs (`SUPABASE_URL`, `SITE_URL`, `CORS_ALLOW_ORIGINS`,
+`GCS_BUCKET`, `GCS_THUMBNAILS_BUCKET`, `THUMBNAIL_CDN_BASE`, `GOOGLE_CLOUD_LOCATION`) and the five
+backend secrets, replacing manual shell exports. Run as `doppler run --project odin-deepfake
+--config prd -- scripts/gcp-deploy.sh ...`; a new `sync_secrets_from_doppler()` pushes changed
+secrets into Secret Manager as new versions before deploy, so Cloud Run still reads them by
+`--set-secrets` reference rather than as plain env vars. Deploy-time-derived values (`REDIS_URL`,
+`AGENT_BASE_URL`, `PUBSUB_PUSH_AUDIENCE`) deliberately stay out of Doppler — the script computes
+those fresh every run, which is the whole point of #55's fix. — PR #70
 
 ## Phase 4 — P2 cleanup (not blocking, do opportunistically)
 
@@ -132,8 +172,9 @@ deliberate go-ahead rather than being picked up automatically.
       actual resource-exhaustion holes, so what remains is hygiene — two HTTP idioms, hand-rolled
       parsing, manual guards a mature server provides by default. Best folded into work already
       touching the agent's transport, not done standalone.
-- [ ] **#63** Measure whether check-history SSE should become polling. #49 said measure first, and
-      **there is nothing to measure while the environment is parked** — blocked on Phase 3.
+- [ ] **#63** Measure whether check-history SSE should become polling. #49 said measure first —
+      Phase 3's redeploy is done and `scripts/gcp-measure.sh` is ready, just waiting on real usage
+      to accumulate before pulling numbers.
 - [x] **#64** Reduce `--timeout=3600` (see Phase 3 above) — done in `scripts/gcp-deploy.sh`, effective on next redeploy.
 
 ---
@@ -146,5 +187,7 @@ deliberate go-ahead rather than being picked up automatically.
   #41 (spend gates client-side only), #42 (extension host_permissions).
 - Phase 1 via PR #58: #47.
 - Phase 2 via PRs #59 (#43, #48), #60 (#44, #45), #61 (#46, #49), #65 (follow-up gaps).
+- Phase 3 via PRs #66 (#64 timeout fix), #67 (`gcp-measure.sh` + infra-doc prep), #68 (`/health`
+  rename), #69 (`DATABASE_USE_TRANSACTION_POOLER`), #70 (Doppler wiring).
 - Test baseline on `dev`: backend 113 with Postgres / 105 without, agent 56, common 7,
   extension 10 — plus `compile` and `build`.
