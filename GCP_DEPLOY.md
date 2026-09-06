@@ -323,7 +323,7 @@ gcloud run deploy odin-backend --image=$REPO/backend:$TAG --region=us-central1 \
   --service-account=odin-backend@$PROJECT.iam.gserviceaccount.com \
   --allow-unauthenticated --port=8003 --cpu=2 --memory=2Gi \
   --min-instances=0 --max-instances=10 \
-  --concurrency=80 --timeout=3600 \
+  --concurrency=80 --timeout=840 \
   --network=default --subnet=default --vpc-egress=private-ranges-only \
   --set-env-vars=REDIS_URL=redis://<memorystore-ip>:6379/0,AGENT_BASE_URL=https://odin-agent-xxx.run.app,PUBSUB_PUSH_AUDIENCE=https://odin-backend-xxx.run.app/v1/jobs/push,PUBSUB_PUSH_SERVICE_ACCOUNT=odin-backend@$PROJECT.iam.gserviceaccount.com,... \
   --set-secrets=SUPABASE_JWT_SECRET=SUPABASE_JWT_SECRET:latest,DATABASE_URL=DATABASE_URL:latest,...
@@ -333,8 +333,11 @@ gcloud run deploy odin-backend --image=$REPO/backend:$TAG --region=us-central1 \
   instance on demand the same way an HTTP request does. (Previously this was pinned to `1` with
   `--no-cpu-throttling` because `lifespan` ran `WORKER_CONCURRENCY=8` in-process tasks polling
   Redis every 50 ms, which needed to never be CPU-throttled or paused — that loop is gone.)
-- **`--timeout=3600`** — `GET /v1/me/checks/events` is an unbounded SSE pub/sub stream. Cloud
-  Run's 300 s default would cut it every 5 minutes. Keep this even though the queue no longer needs it.
+- **`--timeout=840`** — `GET /v1/me/checks/events` is an SSE stream bounded to
+  `CHECK_HISTORY_STREAM_SECONDS` (default 720s, see `backend/src/deepfake_backend/config.py`; #49).
+  `scripts/gcp-deploy.sh` derives this flag as that value plus 120s of headroom rather than
+  hardcoding it, so the two can't drift apart — the timeout must stay above the stream deadline or
+  Cloud Run cuts streams before they close cleanly, defeating the clean-close reconnect path (#49).
 
 Note the backend→agent hop uses `httpx` with a 130 s timeout and the extension matches it
 (`AGENT_BATCH_TIMEOUT_MS = 130_000`), so the agent's 300 s Cloud Run timeout has ample headroom.

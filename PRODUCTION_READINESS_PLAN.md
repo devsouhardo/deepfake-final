@@ -92,9 +92,10 @@ Phase 2 has landed. This phase spends real money and puts live traffic on the st
 deliberate go-ahead rather than being picked up automatically.
 
 - [ ] Recreate Memorystore (accept the $35.77/mo).
-- [ ] Reduce `--timeout=3600` on `odin-backend` (#64) — it exists solely for the SSE endpoint that
-      is now bounded to 720s, and it currently lets *any* wedged request hold a concurrency slot for
-      an hour. Must stay above `CHECK_HISTORY_STREAM_SECONDS`.
+- [x] Reduce `--timeout=3600` on `odin-backend` (#64) — it existed solely for the SSE endpoint that
+      is now bounded to 720s, and it let *any* wedged request hold a concurrency slot for an hour.
+      `scripts/gcp-deploy.sh` now derives the flag from `CHECK_HISTORY_STREAM_SECONDS` + 120s
+      headroom instead of hardcoding it; takes effect on the next `deploy` run below.
 - [ ] `scripts/gcp-deploy.sh all all` from `dev`.
 - [ ] Run `scripts/gcp-verify.sh` — it should go from 22 PASS / 11 FAIL to clean, and it covers most
       of the checklist below mechanically.
@@ -133,7 +134,7 @@ deliberate go-ahead rather than being picked up automatically.
       touching the agent's transport, not done standalone.
 - [ ] **#63** Measure whether check-history SSE should become polling. #49 said measure first, and
       **there is nothing to measure while the environment is parked** — blocked on Phase 3.
-- [ ] **#64** Reduce `--timeout=3600` (see Phase 3 above).
+- [x] **#64** Reduce `--timeout=3600` (see Phase 3 above) — done in `scripts/gcp-deploy.sh`, effective on next redeploy.
 
 ---
 

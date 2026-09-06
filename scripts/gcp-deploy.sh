@@ -137,6 +137,15 @@ deploy_backend() {
   # real user session, the same way preflight fails fast on gcloud access.
   local supabase_url="${SUPABASE_URL:?SUPABASE_URL is required (Project Settings -> API -> URL) to verify Supabase ES256 session tokens}"
 
+  # GET /v1/me/checks/events is bounded to CHECK_HISTORY_STREAM_SECONDS (#49)
+  # rather than unbounded — read the same default the backend uses
+  # (backend/src/deepfake_backend/config.py) so the two can't drift apart.
+  local check_history_stream_seconds="${CHECK_HISTORY_STREAM_SECONDS:-720}"
+  # Cloud Run's request timeout must stay above the stream deadline with
+  # clear headroom, or Cloud Run cuts the SSE stream before it closes
+  # cleanly, defeating the clean-close reconnect path added in #49.
+  local backend_timeout=$((check_history_stream_seconds + 120))
+
   local flags=(
     --project="$PROJECT"
     --region="$REGION"
@@ -156,10 +165,7 @@ deploy_backend() {
     # the entire $104.75/mo idle cost; do not put it back.
     --min-instances=0
     --max-instances=10
-    # GET /v1/me/checks/events is an unbounded SSE pub/sub stream; Cloud
-    # Run's 300s default would cut it every 5 minutes. Unrelated to the job
-    # queue — keep this even though the queue no longer needs a long timeout.
-    --timeout=3600
+    --timeout="${backend_timeout}"
     # One --set-env-vars only: gcloud keeps the last flag and silently drops earlier
     # ones. ^;^ switches the delimiter to ';' so URLs containing commas stay intact.
     # AGENT_AUTH_ENABLED defaults to false so local dev works against a plain HTTP
