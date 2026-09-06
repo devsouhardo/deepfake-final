@@ -6,7 +6,13 @@
 #   verb:    build (docker build + push) | deploy (gcloud run deploy) | all
 #   tag:     optional image tag override (defaults to $TAG env var, then git short SHA)
 #
-# Example: scripts/gcp-deploy.sh backend all
+# Run this under `doppler run --project odin-deepfake --config prd --` so the
+# stable config (SUPABASE_URL, SITE_URL, GCS_*, THUMBNAIL_CDN_BASE) and the
+# five backend secrets below are injected from Doppler instead of manual
+# shell exports. Doppler is the place to view/edit them; Secret Manager
+# remains what Cloud Run actually reads at runtime (see sync_secrets_from_doppler).
+#
+# Example: doppler run --project odin-deepfake --config prd -- scripts/gcp-deploy.sh backend all
 set -euo pipefail
 
 # --- config -------------------------------------------------------------
@@ -37,6 +43,37 @@ preflight() {
   require_cmd docker
   gcloud projects describe "$PROJECT" >/dev/null 2>&1 \
     || err "cannot access project '$PROJECT' — check 'gcloud auth login' and IAM permissions"
+}
+
+# Secrets a human edits in Doppler (project odin-deepfake, config prd), synced
+# into Secret Manager here so Cloud Run keeps reading them by --set-secrets
+# reference — the actual values never appear on the gcloud command line or in
+# a Cloud Run revision's plain env vars. Skipped (with a warning) if not
+# running under `doppler run`, so a manual gcloud-only invocation still works
+# against whatever Secret Manager already has.
+readonly DOPPLER_SYNCED_SECRETS=(
+  SUPABASE_JWT_SECRET
+  DATABASE_URL
+  STRIPE_SECRET_KEY
+  STRIPE_WEBHOOK_SECRET
+  STRIPE_PRICE_ID
+)
+
+sync_secrets_from_doppler() {
+  local name value current
+  for name in "${DOPPLER_SYNCED_SECRETS[@]}"; do
+    value="${!name:-}"
+    if [[ -z "$value" ]]; then
+      echo "warn: \$${name} is not set — not running under 'doppler run'? Leaving Secret Manager's current version as-is." >&2
+      continue
+    fi
+    current="$(gcloud secrets versions access latest --secret="$name" --project="$PROJECT" 2>/dev/null || true)"
+    if [[ "$current" == "$value" ]]; then
+      continue
+    fi
+    printf '%s' "$value" | gcloud secrets versions add "$name" --project="$PROJECT" --data-file=- >/dev/null
+    echo "synced $name from Doppler -> Secret Manager (new version)"
+  done
 }
 
 image_uri() {
@@ -117,6 +154,7 @@ deploy_agent() {
 }
 
 deploy_backend() {
+  sync_secrets_from_doppler
   local redis_host agent_url project_number push_audience push_dead_letter_audience
   redis_host="${REDIS_HOST:-$(lookup_redis_host)}"
   agent_url="${AGENT_BASE_URL:-$(lookup_agent_url)}"
