@@ -171,7 +171,7 @@ def test_ninth_queued_request_still_gets_a_response_after_pool_frees_up(monkeypa
             connection = http.client.HTTPConnection(host, port, timeout=10)
             connection.request(
                 "GET",
-                "/healthz",
+                "/health",
                 headers={"Accept": "application/json"},
             )
             response = connection.getresponse()
@@ -186,7 +186,7 @@ def test_ninth_queued_request_still_gets_a_response_after_pool_frees_up(monkeypa
         _stop_server(server, thread)
 
 
-def test_healthz_returns_200_while_requests_are_in_flight(monkeypatch) -> None:
+def test_health_returns_200_while_requests_are_in_flight(monkeypatch) -> None:
     def _slow_generate_content(**kwargs):
         time.sleep(1.0)
         return _FakeResponse("No - Confidence: 12%\nFrames: none")
@@ -241,7 +241,7 @@ def test_healthz_returns_200_while_requests_are_in_flight(monkeypatch) -> None:
         try:
             time.sleep(0.2)  # let the slow request occupy a worker thread
             connection = http.client.HTTPConnection(host, port, timeout=5)
-            connection.request("GET", "/healthz")
+            connection.request("GET", "/health")
             response = connection.getresponse()
             body = json.loads(response.read().decode("utf-8"))
             connection.close()

@@ -22,7 +22,7 @@ See [.env.example](.env.example).
 
 ## API
 
-- `GET /healthz`
+- `GET /health`
 - `POST /v1/check/start` — begin a user check session; prepares `check_first` and records user video check (requires auth + user DB + `check_first`)
 - `POST /v1/videos/{video_id}/frames` — upload a batch of frames (base64 or raw bytes + JSON metadata); jobs enqueue inline when `enqueue=true`
 - `POST /v1/videos/{video_id}/audio` — upload audio clip; forwards synchronously to agent `/v1/analyze/audio` and updates `check_first` audio fields

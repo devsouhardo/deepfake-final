@@ -103,7 +103,7 @@ deliberate go-ahead rather than being picked up automatically.
   - [ ] `gcloud run services list` shows all three services on an image tag matching `dev`'s tip.
   - [ ] `AGENT_BASE_URL` on the deployed backend equals what `lookup_agent_url` returns today.
   - [ ] `REDIS_URL` resolves to an instance `gcloud redis instances list` actually returns.
-  - [ ] `GET /healthz` on `odin-backend` returns 200.
+  - [ ] `GET /health` on `odin-backend` returns 200.
   - [ ] Deployed backend env includes `PUBSUB_PROJECT_ID`, `PUBSUB_TOPIC`,
         `PUBSUB_PUSH_AUDIENCE`, `PUBSUB_PUSH_SERVICE_ACCOUNT`.
   - [ ] A message published to `df-jobs` reaches `/v1/jobs/push` and returns 204.

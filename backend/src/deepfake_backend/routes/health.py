@@ -9,7 +9,7 @@ from ..redis_store import JobStore
 router = APIRouter()
 
 
-@router.get("/healthz")
+@router.get("/health")
 async def healthz(request: Request) -> JSONResponse:
     job_store_: JobStore = request.app.state.job_store
     try:
