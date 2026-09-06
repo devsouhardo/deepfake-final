@@ -366,6 +366,22 @@ independent of the rest.
 Wrap all of the above in **`scripts/gcp-deploy.sh`** taking a service name argument, with config
 (project, region, repo, image tags) at the top. One script, three functions, no framework.
 
+Run it as `doppler run --project odin-deepfake --config prd -- scripts/gcp-deploy.sh <service> <verb>`.
+Doppler's `prd` config holds the stable, non-derived inputs the script used to need as manual shell
+exports (`SUPABASE_URL`, `SITE_URL`, `CORS_ALLOW_ORIGINS`, `GCS_BUCKET`, `GCS_THUMBNAILS_BUCKET`,
+`THUMBNAIL_CDN_BASE`, `GOOGLE_CLOUD_LOCATION`) plus the five backend secrets
+(`SUPABASE_JWT_SECRET`, `DATABASE_URL`, `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`,
+`STRIPE_PRICE_ID`). Doppler is where a human edits those secrets; the script's
+`sync_secrets_from_doppler` pushes any changed value into Secret Manager as a new version before
+deploying backend, and Cloud Run still reads them via `--set-secrets` reference — the values never
+land on the `gcloud` command line or in a Cloud Run revision's plain env vars. Running the script
+without the `doppler run` wrapper still works (it warns and leaves Secret Manager untouched), it
+just requires the same manual exports as before.
+
+Deploy-time-derived values (`REDIS_URL`, `AGENT_BASE_URL`, `PUBSUB_PUSH_AUDIENCE`, and friends) stay
+out of Doppler — the script computes those fresh from live `gcloud` state every run, which is the
+whole point of #55's fix for the stale-URL bug.
+
 ---
 
 ## Step 7 — Wire up the clients
