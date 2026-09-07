@@ -4,11 +4,12 @@ on:
   pull_request:
     branches: [dev, main]
   push:
-    branches: [dev]
+    branches: [dev, main]
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A deploy in flight on main must never be cancelled mid-way by a newer push.
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -123,3 +124,38 @@ jobs:
       - run: pnpm compile
       - run: pnpm test
       - run: pnpm build
+
+  deploy:
+    name: deploy (production)
+    # Only a push landing directly on main (a merge, or a direct push) deploys —
+    # never a PR run, even one targeting main. Gated on every test job passing.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [python, backend, extension]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    permissions:
+      contents: read
+      # Required to mint the OIDC token Workload Identity Federation exchanges
+      # for short-lived GCP credentials — no static GCP key is stored anywhere.
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - id: auth
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: projects/484538001043/locations/global/workloadIdentityPools/github-actions/providers/github
+          service_account: github-deployer@odin-deepfake.iam.gserviceaccount.com
+
+      - uses: google-github-actions/setup-gcloud@v2
+
+      - run: gcloud auth configure-docker us-central1-docker.pkg.dev --quiet
+
+      - uses: dopplerhq/cli-action@v3
+
+      # Doppler holds the stable deploy inputs (SUPABASE_URL, SITE_URL, GCS_*,
+      # THUMBNAIL_CDN_BASE) and syncs the 5 backend secrets into Secret Manager;
+      # gcp-deploy.sh computes everything deploy-time-derived itself (REDIS_URL,
+      # AGENT_BASE_URL, PUBSUB_PUSH_AUDIENCE) — see docs/gcp-infra.md.
+      - run: doppler run --token "${{ secrets.DOPPLER_TOKEN }}" --project odin-deepfake --config prd -- scripts/gcp-deploy.sh all all

@@ -140,6 +140,32 @@ cancelled (it existed only to hold a key that will never be created).
 `odin-backend` does not yet have `roles/run.invoker` on the agent Cloud Run service — that binding
 is part of Step 6 (deploy), not this task.
 
+## CI/CD auto-deploy (GitHub Actions -> Cloud Run)
+
+Set up 2026-09-07. A push landing on `main` (merge or direct push) runs `.github/workflows/ci.yml`'s
+`deploy` job, which runs `scripts/gcp-deploy.sh all all` under `doppler run` — the exact same command
+a human would run locally, just triggered automatically and gated on the `python`/`backend`/`extension`
+test jobs passing first. `dev` never deploys; it only runs tests (`push`/`pull_request` triggers on
+`dev` never satisfy the deploy job's `if: github.ref == 'refs/heads/main'`).
+
+**Auth: Workload Identity Federation, no static GCP key stored anywhere.**
+
+| Resource | Value |
+|---|---|
+| Pool | `github-actions` (`projects/484538001043/locations/global/workloadIdentityPools/github-actions`) |
+| Provider | `github` — issuer `https://token.actions.githubusercontent.com`, attribute condition restricts to `assertion.repository=='ledgercross-team/deepfake-final' && assertion.ref=='refs/heads/main'` — a workflow run on any other branch or fork cannot obtain this identity even with a valid GitHub OIDC token |
+| Deploy SA | `github-deployer@odin-deepfake.iam.gserviceaccount.com` — `roles/iam.workloadIdentityUser` granted only to the `attribute.repository/ledgercross-team/deepfake-final` principal set |
+| Deploy SA project roles | `roles/run.admin`, `roles/artifactregistry.writer`, `roles/iam.serviceAccountUser`, `roles/secretmanager.admin`, `roles/pubsub.admin`, `roles/redis.viewer`, `roles/browser` — matches exactly what `gcp-deploy.sh` does (Cloud Run deploy, Artifact Registry push, act-as `odin-agent`/`odin-backend` at deploy time, Doppler->Secret Manager sync, the `df-jobs` publisher IAM re-grant, `redis instances describe`, `projects describe`) |
+
+The workflow authenticates via `google-github-actions/auth@v2` (`workload_identity_provider` +
+`service_account` — both are non-secret identifiers, safe to hardcode in the workflow file; only a
+valid GitHub-issued OIDC token from `main` on this exact repo can exchange them for real
+credentials), then runs Doppler under a **service token** (`doppler configs tokens create
+github-actions-deploy --project odin-deepfake --config prd`) stored as the `DOPPLER_TOKEN` repo
+secret — added manually since the account driving this session has `admin: false` on this
+`ledgercross-team`-owned repo and cannot create Actions secrets itself (same gap Phase 1 hit trying
+to wire branch protection).
+
 ## Memorystore (Redis)
 
 Recreated as part of Phase 3 (`PRODUCTION_READINESS_PLAN.md`) — closes the Memorystore half of
