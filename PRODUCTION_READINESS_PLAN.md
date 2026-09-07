@@ -273,6 +273,11 @@ migration alone doesn't deploy the code that uses it.
   (`pubsub.publisher` IAM fix), `3c96505` (`gcp-measure.sh` repair).
 - Phase 4 via direct merges (no PRs — five parallel worktrees merged straight to `dev`,
   2026-09-07): #50 (`d1798fc`), #51 (`336e9d4`), #52 (`3a6cf41`), #53 (`fc24156`), #54 (`51590c1`).
+  `010_stripe_webhook_events.sql` applied to production the same day.
+- CI/CD auto-deploy (2026-09-07, commit `cba67d7`, PR #71 dev->main): a push landing on `main`
+  now deploys via GitHub Actions + Workload Identity Federation, gated on tests passing; `dev`
+  stays test-only. Full detail in `docs/gcp-infra.md`'s CI/CD section. Blocked on `DOPPLER_TOKEN`
+  being added as a repo secret by someone with admin access before the first deploy can run.
 - Test baseline on `dev` (post-Phase-4): backend 125 passed / 8 skipped without a real Postgres
   (`TEST_DATABASE_URL` unset — CI's `postgres:16-alpine` service covers those), agent 62, common 7,
   extension 10 — plus `compile` and `build`. Note: backend tests must run with a real
