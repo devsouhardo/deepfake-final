@@ -54,6 +54,7 @@ async def execute_check_start(
     channel_id: str | None,
     video_length_seconds: float | None,
     checked_from_second: float | None,
+    scan_id: str | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], int]:
     """Single-transaction check/start: account gates, usage, check_first, session."""
     pool = get_pool()
@@ -242,13 +243,14 @@ async def execute_check_start(
             session_row = await conn.fetchrow(
                 """
                 INSERT INTO public.user_video_checks (
-                    user_id, video_uuid, checked_from_second, result_shown, session_status
-                ) VALUES ($1, $2, $3, NULL, 'started')
+                    user_id, video_uuid, checked_from_second, result_shown, session_status, scan_id
+                ) VALUES ($1, $2, $3, NULL, 'started', $4)
                 RETURNING id
                 """,
                 auth_user.user_id,
                 video_uuid,
                 checked_from_second,
+                scan_id,
             )
             session_id = int(session_row["id"]) if session_row else 0
 
