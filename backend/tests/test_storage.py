@@ -177,10 +177,26 @@ def test_delete_objects_by_keys_parallel_runs_concurrently(monkeypatch: pytest.M
     assert elapsed < 0.16
 
 
-def test_thumbnail_public_url() -> None:
+def test_thumbnail_public_url_uses_cdn_base() -> None:
     settings = Settings(
-        supabase_url="https://example.supabase.co",
+        thumbnail_cdn_base="https://storage.googleapis.com/odin-thumbnails",
         gcs_thumbnails_bucket="thumbnails",
     )
     url = thumbnail_public_url("videos/youtube_abc123.jpg", settings=settings)
-    assert url == "https://example.supabase.co/storage/v1/object/public/thumbnails/videos/youtube_abc123.jpg"
+    assert url == "https://storage.googleapis.com/odin-thumbnails/videos/youtube_abc123.jpg"
+
+
+def test_thumbnail_public_url_ignores_supabase_url() -> None:
+    settings = Settings(
+        supabase_url="https://example.supabase.co",
+        thumbnail_cdn_base="https://storage.googleapis.com/odin-thumbnails",
+        gcs_thumbnails_bucket="thumbnails",
+    )
+    url = thumbnail_public_url("videos/youtube_abc123.jpg", settings=settings)
+    assert url == "https://storage.googleapis.com/odin-thumbnails/videos/youtube_abc123.jpg"
+
+
+def test_thumbnail_public_url_raises_without_cdn_base() -> None:
+    settings = Settings(gcs_thumbnails_bucket="thumbnails", supabase_url="")
+    with pytest.raises(RuntimeError):
+        thumbnail_public_url("videos/youtube_abc123.jpg", settings=settings)

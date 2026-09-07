@@ -174,11 +174,11 @@ async def upload_thumbnail_bytes_async(
 def thumbnail_public_url(object_key: str, *, settings: Settings | None = None) -> str:
     settings = settings or get_settings()
     key = object_key.lstrip("/")
-    if settings.thumbnail_cdn_base:
-        return f"{settings.thumbnail_cdn_base.rstrip('/')}/{key}"
-    base = settings.supabase_url.rstrip("/")
-    bucket = settings.gcs_thumbnails_bucket.strip()
-    return f"{base}/storage/v1/object/public/{bucket}/{key}"
+    if not settings.thumbnail_cdn_base.strip():
+        raise RuntimeError(
+            "THUMBNAIL_CDN_BASE is not configured; cannot build a public thumbnail URL"
+        )
+    return f"{settings.thumbnail_cdn_base.rstrip('/')}/{key}"
 
 
 def delete_objects_by_keys(keys: list[str], *, settings: Settings | None = None) -> None:
