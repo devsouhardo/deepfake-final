@@ -45,6 +45,14 @@ See [.env.example](.env.example).
 
 Global per-video verification is stored in **`public.check_first`** (not user-specific).
 
+Applying migrations by hand one-by-one in the SQL Editor is how #92 happened (a
+tracking table, `public.schema_migrations`, plus `uv run python -m migrations.run`
+now exist for this — see [`migrations/run.py`](migrations/run.py)). The runner
+applies every pending, documented-non-excluded migration in numeric order,
+records each one, and is a no-op on a second run; it's also safe to point at a
+database where some of these were already applied by hand (it just backfills
+the tracking table). Point `DATABASE_URL` at the database first.
+
 1. In Supabase Dashboard → **SQL Editor**, run [`migrations/001_check_first.sql`](migrations/001_check_first.sql).
 2. Copy your **Session pooler** connection URI (port `5432`) from Project Settings → Database.
 3. Set in `.env`:

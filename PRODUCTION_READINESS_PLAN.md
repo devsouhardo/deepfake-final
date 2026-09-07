@@ -247,6 +247,25 @@ this table has since shipped too — PR #71's merge to `main` deployed all of Ph
 the same day (see the Reference section below); `gcp-verify.sh` confirmed 34/34 clean immediately
 after. Nothing left outstanding here.
 
+**Follow-up applied 2026-09-07 (#92):** every migration was applied by hand, one at a time, with
+no tracking table — `010_stripe_webhook_events.sql` above is exactly that pattern. #92 added
+`backend/migrations/run.py` (a ~60-line runner, no framework) plus `public.schema_migrations`,
+and CI now applies every non-excluded migration through it instead of a hand-maintained `psql`
+loop that had silently drifted to 5 of 11 files. It also renumbered the duplicate `006`:
+`006_audio_analysis.sql` and `006_skip_phone_onboarding.sql` had both been assigned the same
+number. Queried the live Supabase database directly (read-only) before touching either filename:
+`public.check_first` already has `audio_verdict`/`audio_confidence`/`audio_analyzed_at`, and
+`public.handle_new_user()`'s live definition already ends in `'card_required'`, so **both** were
+already applied to production under their original names. Renaming was therefore safe with respect
+to "don't rename a migration production hasn't applied yet"; `006_skip_phone_onboarding.sql` became
+`011_skip_phone_onboarding.sql` (011 was the next free number), `006_audio_analysis.sql` kept its
+number. The runner is safe to run against a database with migrations already applied by hand: every
+migration it applies (verified file by file) uses `IF NOT EXISTS` / `OR REPLACE` / `IF EXISTS`
+guards, so backfilling `schema_migrations` for an already-applied file re-executes idempotent SQL
+rather than duplicating data — `009_check_first_partitioning.sql` is the one file in this directory
+that is not written that way, which is exactly why it stays excluded and unapplied. Not run against
+production as part of this change.
+
 ## Deferred from Phase 2 (tracked, deliberately not done)
 
 - [ ] **#62** Move the agent off stdlib `http.server` to the backend's ASGI stack. #46 closed the
