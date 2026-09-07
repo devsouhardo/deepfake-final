@@ -25,6 +25,21 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# Ceiling on one agent call. The agent has its own internal budget derived from this
+# same number (agent/src/deepfake_grid_analyzer/config.py:_parse_request_deadline_seconds,
+# mirrored there as _AGENT_TIMEOUT_SECONDS_UPSTREAM since agent and backend share no
+# runtime dependency to import this constant across):
+#
+#     REQUEST_DEADLINE_SECONDS + REQUEST_TIMEOUT_SECONDS + RESPONSE_WRITE_MARGIN_SECONDS
+#         <= _AGENT_TIMEOUT_SECONDS
+#
+# i.e. the agent stops *starting* new Gemini retry/fallback/repair attempts early enough
+# that even the attempt already in flight (bounded by its own REQUEST_TIMEOUT_SECONDS,
+# default 90s) can finish and the response can be written back (5s margin) before this
+# deadline fires and we redeliver on top of a still-running agent request (#82). Raising
+# this value without also raising the agent's REQUEST_DEADLINE_SECONDS just gives the
+# agent more idle slack; lowering it without checking the agent's budget can make the
+# backend give up before the agent's own deadline would have.
 _AGENT_TIMEOUT_SECONDS = 130.0
 
 
