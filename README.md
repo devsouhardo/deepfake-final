@@ -14,7 +14,7 @@ auto-deploys via GitHub Actions. See [Production](#production) below.
 | [`backend/`](backend/README.md) | FastAPI orchestrator (`:8003`) — accounts, Stripe billing, GCS storage, Pub/Sub job queue, check-first cache. |
 | [`agent/`](agent/README.md) | Python Gemini analysis service (`:8002`) — builds contact sheets, scores frame batches. |
 | `common/` | Shared Python package (GCS client, config) used by backend and agent. |
-| [`landing/`](landing/README.md) | Marketing site (Vite + React). Deployed to Cloud Run (`odin-landing`) by the same CI/CD pipeline as backend/agent — see note below. |
+| [`landing/`](landing/README.md) | Marketing site (Vite + React). Deployed to Cloud Run (`odin-landing`) by the same CI/CD pipeline as backend/agent. |
 | `nginx/` | Agent load-balancer config for local horizontal scaling. |
 | `scripts/` | Local dev orchestration (`start.sh`, `stop.sh`, `docker-*.sh`) and GCP deploy/verify/measure. |
 | `docs/gcp-infra.md` | Source of truth for what's actually provisioned in GCP — buckets, service accounts, secrets, Pub/Sub, CI/CD auth. |
@@ -52,13 +52,6 @@ Full request/response contract between extension, backend, and agent: [`BATCH_CO
 | Frame/thumbnail storage | GCS (`odin-frames`, `odin-thumbnails`) via ADC — no static keys anywhere |
 | Secrets | Doppler (`odin-deepfake` project, `prd` config) → synced into Secret Manager at deploy time |
 | Landing page | `odin-landing` on Cloud Run, `--allow-unauthenticated`, same deploy as backend/agent — https://odin-landing-484538001043.us-central1.run.app |
-
-> **Doc drift note**: [`landing/README.md`](landing/README.md) describes a separate Dokploy +
-> Cloudflare deployment path. `gcloud run services describe odin-landing` shows the live service is
-> in fact deployed to Cloud Run by the same `scripts/gcp-deploy.sh all all` / GitHub Actions
-> pipeline as backend and agent (same image tag, same `lastModifier: github-deployer@...`). If
-> Dokploy is still in use for a custom domain in front of Cloudflare, it isn't reflected in GCP —
-> verify which path is actually authoritative before trusting `landing/README.md`'s deploy steps.
 
 ### CI/CD
 
@@ -229,7 +222,7 @@ orientation:
 - [`extension/README.md`](extension/README.md) — browser support matrix, store packaging, OAuth setup.
 - [`backend/README.md`](backend/README.md) — full API list, `check_first` Postgres setup, thumbnails.
 - [`agent/README.md`](agent/README.md) — batch/response contract in full, local CLI (`deepfake-agent`).
-- [`landing/README.md`](landing/README.md) — media pipeline, Dokploy + Cloudflare deploy.
+- [`landing/README.md`](landing/README.md) — media pipeline, Cloud Run deploy.
 
 Working notes are gitignored, not missing: assistant context (`CLAUDE.md`, `AGENTS.md`, `.claude/`,
 `.impeccable/`) and design/product scaffolding (`landing/DESIGN.md`, `landing/DESIGN-1PASSWORD.md`,

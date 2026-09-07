@@ -53,60 +53,26 @@ If you change a trim, re-measure `verdictAt` in `components/BrowserScene.tsx` �
 it is the timestamp the hero's caption flips its verdict on, and it has to stay
 welded to the frames that earned it.
 
-## Deploying — Dokploy origin behind Cloudflare
+## Deploying — Cloud Run, via the same CI/CD pipeline as backend/agent
 
-The landing page is its own Dokploy application, built from `landing/Dockerfile`.
-It is **not** part of the compose stack: the `landing` service in
-`docker-compose.yml` is a loopback-bound local preview of the same image, so you
-can look at the built site without deploying it.
+The landing page ships from `landing/Dockerfile` (build with `pnpm`, serve with
+nginx) to the Cloud Run service `odin-landing`, by `.github/workflows/ci.yml`'s
+`deploy` job running `scripts/gcp-deploy.sh all all` — the same push-to-`main`
+pipeline that deploys `odin-backend` and `odin-agent`. See the root
+[`README.md`](../README.md#production) and [`docs/gcp-infra.md`](../docs/gcp-infra.md)
+for the live topology. `docker-compose.yml`'s `landing` service is a
+loopback-bound local preview of the same image, not part of any deploy path.
 
-**Dokploy** → Create Application → Provider *GitHub*, this repo, branch `main`:
+Confirmed against the live service (`gcloud run services describe odin-landing`):
+same image tag and `lastModifier` as the other two services, deployed
+`--allow-unauthenticated --port=80 --min-instances=0`, answering directly at
+its `*.run.app` URL with no custom domain mapped. An earlier plan considered a
+Dokploy origin behind Cloudflare for a custom domain (see `GCP_DEPLOY.md`); it
+was never wired up and nothing in GCP reflects it — don't follow it.
 
-| Field | Value |
-|---|---|
-| Build type | Dockerfile |
-| Docker file | `landing/Dockerfile` |
-| Build context | `landing` |
-| Container port | `80` |
-| Domain | your hostname, HTTPS on, Let's Encrypt |
-| Build arg | `SITE_URL=https://your-hostname` |
-
-No secrets — everything the page serves is baked into the image at `pnpm build`.
-`SITE_URL` is the one build input, and only the link-preview tags read it: they
-need absolute URLs, and unset they degrade to root-relative ones that some
-scrapers (Twitter in particular) will not follow. Set it and the previews work
-everywhere; it is not needed for the page itself to render.
-
-Keep Dokploy's certificate even though Cloudflare terminates TLS at the edge.
-Cloudflare's SSL mode must be **Full (strict)**; *Flexible* would make the
-Cloudflare→origin hop plaintext, and Dokploy's own HTTPS redirect would then
-bounce forever.
-
-**Cloudflare**, once the app answers on its domain:
-
-1. **DNS** → `A`/`CNAME` for the hostname → the Dokploy host, **proxied**
-   (orange cloud). Grey cloud means no CDN at all, which is the whole point here.
-2. **SSL/TLS** → **Full (strict)**, per above.
-3. **Caching → Configuration → Browser Cache TTL** → *Respect Existing Headers*.
-   Without this a dashboard default overrides the `immutable` below and the
-   entire hashing scheme buys nothing. (A Cache Rule with *Respect origin TTL*
-   scoped to the hostname does the same and is easier to keep straight if other
-   sites share the account.)
-4. **Speed → Optimization → Content → Brotli** on. It does nothing for the clips
-   (already compressed) but takes the JS and CSS to ~60 kB and ~6 kB.
-
-Nothing else needs a rule. Cloudflare already caches `.js`, `.css`, `.webp`,
-`.mp4` and `.woff2` by extension, and does not cache HTML by default — which is
-exactly the split `nginx.conf` asks for.
-
-Two things to leave alone. **Auto Minify** is retired and would in any case only
-re-do what Vite did. **Rocket Loader** defers scripts in a way that breaks
-hydration timing — the hero clip's start is welded to it.
-
-Do not publish the origin's port on the server. Anything reachable directly by
-IP bypasses Cloudflare, and the compose service above is bound to `127.0.0.1`
-for that reason; Dokploy's own Traefik reaches the container over the Docker
-network, not a published port.
+`SITE_URL` is the one build input `gcp-deploy.sh` passes as a build arg; only
+the link-preview tags read it, and unset they degrade to root-relative URLs
+that some scrapers (Twitter in particular) won't follow.
 
 ### Why there is no purge step
 
