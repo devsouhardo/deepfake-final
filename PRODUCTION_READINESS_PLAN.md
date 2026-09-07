@@ -38,7 +38,7 @@ image, backend missing `PUBSUB_*` / `CHECK_FIRST_ENABLED` / `USER_DB_ENABLED` / 
 - [x] Land every fix below through this CI, not by eye.
 
 `.github/workflows/ci.yml` runs on PRs into `dev`/`main` and pushes to `dev`: a matrix over
-`{common, agent}` × `{3.11, 3.13}` plus a dedicated `backend` job with a `postgres:16-alpine`
+`{common, agent}` × `{3.11}` plus a dedicated `backend` job with a `postgres:16-alpine`
 service (added by #59 — the `check_first` concurrency tests exercise real row locking that cannot
 be faked), and an extension job. `uv sync --frozen` throughout, so a drifted `uv.lock` fails loudly.
 
@@ -48,8 +48,8 @@ CI is **advisory**. Nothing prevents a direct push to `dev` that bypasses it. Th
 because the signed-in `Sou-hardo` account has `admin: false` on this repo (GitHub returns 404, not
 403, for admin-only endpoints) — the repo is owned by the separate `ledgercross-team` account.
 
-To finish it, either grant `Sou-hardo` admin, or apply from the owner account: require the 7 checks
-(`extension`, `python ({common,agent,backend}, {3.11,3.13})` — names must match exactly), `strict`
+To finish it, either grant `Sou-hardo` admin, or apply from the owner account: require the 4 checks
+(`extension`, `python ({common,agent,backend}, 3.11)` — names must match exactly), `strict`
 so a PR must be current with its base, 0 required approvals (a solo repo cannot self-approve), and
 `enforce_admins: false` to keep a hotfix escape hatch. Note that branch protection on a **private**
 user-owned repo requires GitHub Pro.
@@ -241,10 +241,11 @@ Supabase database (via `asyncpg` directly against the production `DATABASE_URL`,
 `statement_cache_size=0` for Supavisor transaction-pooler mode — same handling as `db.py`'s
 `DATABASE_USE_TRANSACTION_POOLER` fix). Verified live: `public.stripe_webhook_events` exists with
 the expected columns (`event_id` PK, `event_type`, `processed_at`) and both indexes
-(`stripe_webhook_events_pkey`, `idx_stripe_webhook_events_processed_at`). Remaining step:
-`scripts/gcp-deploy.sh backend all` still needs to run to actually ship the
-`MAX_FRAMES_UPLOAD_BYTES`/quota-reconciliation/webhook code that depends on this table — the
-migration alone doesn't deploy the code that uses it.
+(`stripe_webhook_events_pkey`, `idx_stripe_webhook_events_processed_at`). The code that depends on
+this table has since shipped too — PR #71's merge to `main` deployed all of Phase 4
+(`MAX_FRAMES_UPLOAD_BYTES`, quota reconciliation, the webhook fix) via the CI/CD auto-deploy set up
+the same day (see the Reference section below); `gcp-verify.sh` confirmed 34/34 clean immediately
+after. Nothing left outstanding here.
 
 ## Deferred from Phase 2 (tracked, deliberately not done)
 

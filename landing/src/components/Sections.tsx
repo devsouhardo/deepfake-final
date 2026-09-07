@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Ghost } from './Ghost';
 import { Logo } from './Logo';
 import { Reveal } from './Reveal';
@@ -278,67 +279,84 @@ export function Provenance() {
 /* ---------------------------------------------------------------- *
    Pricing.
 
-   The figures are not settled yet, and a made-up threshold on a page
-   whose whole argument is honesty would be the worst possible place to
-   guess. So every tier carries `price: null` and renders its
-   placeholder instead. When the real numbers land, set `price` (and
-   `per`) here — nothing else on the page has to move.
+   Free and Team figures are not settled yet, and a made-up threshold
+   on a page whose whole argument is honesty would be the worst
+   possible place to guess — so those two still carry `price: null`
+   and render their placeholder. Pro is real: one plan, billed monthly
+   or yearly, so its price is computed from PRO_PRICE below rather
+   than hardcoded per-tier — nothing else on the page has to move.
 
    Free and Pro are the model the brief records: a limited number of
    free checks, then paid for long videos and the full experience. Team
    is a placeholder shape and still needs confirming.
  * ---------------------------------------------------------------- */
-const TIERS = [
-  {
-    key: 'free',
-    name: 'Free',
-    price: null as string | null,
-    per: '',
-    placeholder: 'Free to start',
-    blurb: 'Enough to find out whether you trust it.',
-    features: [
-      'Live checks while the video plays',
-      'Real, Deepfake, or Not Sure',
-      'Suspect seconds marked in the seekbar',
-      'YouTube, TikTok, and X',
-    ],
-    cta: { label: 'Add to Chrome', href: '#install', kind: 'secondary' },
-  },
-  {
-    key: 'pro',
-    name: 'Pro',
-    price: null as string | null,
-    per: '',
-    placeholder: 'Pricing at launch',
-    blurb: 'For the clips that actually matter.',
-    featured: true,
-    features: [
-      'Everything in Free',
-      'Long videos, start to finish',
-      'Unlimited checks',
-      'Signed records you can re-check',
-      'Fresh clips answered first',
-    ],
-    cta: { label: 'Add to Chrome', href: '#install', kind: 'primary' },
-  },
-  {
-    key: 'team',
-    name: 'Team',
-    price: null as string | null,
-    per: '',
-    placeholder: 'Talk to us',
-    blurb: 'For newsrooms, moderators, and researchers.',
-    features: [
-      'Everything in Pro',
-      'Shared verdict history',
-      'Priority checks',
-      'Volume pricing',
-    ],
-    cta: { label: 'Get in touch', href: 'mailto:hello@odin.app', kind: 'secondary' },
-  },
-] as const;
+type BillingPeriod = 'monthly' | 'yearly';
+
+const PRO_PRICE: Record<BillingPeriod, { price: string; per: string }> = {
+  monthly: { price: '$49', per: '/mo' },
+  yearly: { price: '$439', per: '/yr' },
+};
+
+// $49 x 12 = $588; $588 - $439 = $149 saved by paying yearly. Computed, not
+// guessed — same honesty rule as the rest of this section.
+const PRO_YEARLY_SAVINGS = '$149';
+
+function buildTiers(period: BillingPeriod) {
+  return [
+    {
+      key: 'free',
+      name: 'Free',
+      price: null as string | null,
+      per: '',
+      placeholder: 'Free to start',
+      blurb: 'Enough to find out whether you trust it.',
+      features: [
+        'Live checks while the video plays',
+        'Real, Deepfake, or Not Sure',
+        'Suspect seconds marked in the seekbar',
+        'YouTube, TikTok, and X',
+      ],
+      cta: { label: 'Add to Chrome', href: '#install', kind: 'secondary' },
+    },
+    {
+      key: 'pro',
+      name: 'Pro',
+      price: PRO_PRICE[period].price as string | null,
+      per: PRO_PRICE[period].per,
+      placeholder: '',
+      blurb: 'For the clips that actually matter.',
+      featured: true,
+      features: [
+        'Everything in Free',
+        'Long videos, start to finish',
+        'Unlimited checks',
+        'Signed records you can re-check',
+        'Fresh clips answered first',
+      ],
+      cta: { label: 'Add to Chrome', href: '#install', kind: 'primary' },
+    },
+    {
+      key: 'team',
+      name: 'Team',
+      price: null as string | null,
+      per: '',
+      placeholder: 'Talk to us',
+      blurb: 'For newsrooms, moderators, and researchers.',
+      features: [
+        'Everything in Pro',
+        'Shared verdict history',
+        'Priority checks',
+        'Volume pricing',
+      ],
+      cta: { label: 'Get in touch', href: 'mailto:hello@odin.app', kind: 'secondary' },
+    },
+  ] as const;
+}
 
 export function Pricing() {
+  const [period, setPeriod] = useState<BillingPeriod>('monthly');
+  const tiers = buildTiers(period);
+
   return (
     <section className="band-matte" id="pricing">
       <div className="shell section pricing">
@@ -349,8 +367,31 @@ export function Pricing() {
             something.
           </p>
         </Reveal>
+
+        <div className="pricing__toggle" role="tablist" aria-label="Billing period">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={period === 'monthly'}
+            className={`pricing__toggle-opt ${period === 'monthly' ? 'is-active' : ''}`}
+            onClick={() => setPeriod('monthly')}
+          >
+            Monthly
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={period === 'yearly'}
+            className={`pricing__toggle-opt ${period === 'yearly' ? 'is-active' : ''}`}
+            onClick={() => setPeriod('yearly')}
+          >
+            Yearly
+            <span className="pricing__save">save {PRO_YEARLY_SAVINGS}</span>
+          </button>
+        </div>
+
         <ul className="pricing__grid">
-          {TIERS.map((t, i) => (
+          {tiers.map((t, i) => (
             <Reveal
               as="li"
               key={t.key}
@@ -389,8 +430,8 @@ export function Pricing() {
           ))}
         </ul>
         <Reveal className="pricing__note meta">
-          Prices land at launch. Whatever the free limit turns out to be, it will be printed here in
-          plain words rather than buried in a footnote.
+          Free and Team figures land at launch. Whatever the free limit turns out to be, it will be
+          printed here in plain words rather than buried in a footnote.
         </Reveal>
       </div>
     </section>
