@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import time
 
 from google import genai
 from google.genai import types
@@ -18,6 +19,35 @@ class GeminiAnalysisError(Exception):
 
 class GeminiResponseFormatError(Exception):
     pass
+
+
+class RequestDeadlineExceededError(Exception):
+    """Raised instead of starting a new Gemini attempt once the request deadline has
+    passed. Deliberately NOT a subclass of GeminiAnalysisError and NOT included in any
+    @retry(retry_if_exception_type(...)) below -- once it fires, tenacity must stop
+    immediately rather than sleep for the next backoff and try again (#82)."""
+
+
+def _check_deadline(deadline: float | None) -> None:
+    if deadline is not None and time.monotonic() >= deadline:
+        raise RequestDeadlineExceededError("Request deadline exceeded before starting a new Gemini attempt")
+
+
+_EXPONENTIAL_BACKOFF = wait_exponential(multiplier=1, min=1, max=8)
+
+
+def _wait_within_deadline(retry_state) -> float:
+    """Exponential backoff between tenacity attempts, capped so it never sleeps
+    past the request deadline. Without this, a request whose deadline has
+    already expired would still burn tenacity's full backoff (up to 8s) before
+    its next attempt's _check_deadline call gives up -- blowing past the
+    "returns within the deadline plus a small margin" requirement (#82)."""
+    base_wait = _EXPONENTIAL_BACKOFF(retry_state)
+    deadline = retry_state.kwargs.get("deadline")
+    if deadline is None:
+        return base_wait
+    remaining = deadline - time.monotonic()
+    return max(0.0, min(base_wait, remaining))
 
 
 class GeminiCallTracker:
@@ -81,7 +111,9 @@ def _generate_content_with_fallback(
     contents: list[types.Part | str],
     config: types.GenerateContentConfig,
     call_tracker: GeminiCallTracker | None = None,
+    deadline: float | None = None,
 ):
+    _check_deadline(deadline)
     try:
         if call_tracker is not None:
             call_tracker.record()
@@ -93,6 +125,7 @@ def _generate_content_with_fallback(
     except Exception:
         if not settings.gemini_fallback_model or settings.gemini_fallback_model == settings.gemini_model:
             raise
+        _check_deadline(deadline)
         try:
             if call_tracker is not None:
                 call_tracker.record()
@@ -116,6 +149,7 @@ def _repair_response_with_gemini(
     total_frames: int | None,
     frame_bounds: tuple[int, int] | None = None,
     call_tracker: GeminiCallTracker | None = None,
+    deadline: float | None = None,
 ) -> str:
     if frame_bounds is not None:
         lower, upper = frame_bounds
@@ -141,6 +175,7 @@ def _repair_response_with_gemini(
             max_output_tokens=64,
         ),
         call_tracker=call_tracker,
+        deadline=deadline,
     )
     return (repair_response.text or "").strip()
 
@@ -164,6 +199,7 @@ def _repair_audio_response_with_gemini(
     *,
     invalid_response: str,
     call_tracker: GeminiCallTracker | None = None,
+    deadline: float | None = None,
 ) -> str:
     prompt = (
         "Your previous audio-analysis response violated the required format. "
@@ -179,13 +215,14 @@ def _repair_audio_response_with_gemini(
         contents=[prompt],
         config=types.GenerateContentConfig(temperature=0.0, max_output_tokens=128),
         call_tracker=call_tracker,
+        deadline=deadline,
     )
     return (repair_response.text or "").strip()
 
 
 @retry(
     stop=stop_after_attempt(3),
-    wait=wait_exponential(multiplier=1, min=1, max=8),
+    wait=_wait_within_deadline,
     retry=retry_if_exception_type((TimeoutError, ConnectionError, GeminiAnalysisError)),
     reraise=True,
 )
@@ -197,6 +234,7 @@ def analyze_grids_with_gemini(
     total_frames: int | None = None,
     frame_bounds: tuple[int, int] | None = None,
     call_tracker: GeminiCallTracker | None = None,
+    deadline: float | None = None,
 ) -> AnalysisResult:
     if not settings.gemini_use_vertex and not settings.gemini_api_key:
         raise GeminiAnalysisError("GEMINI_API_KEY is empty")
@@ -218,6 +256,7 @@ def analyze_grids_with_gemini(
             max_output_tokens=64,
         ),
         call_tracker=call_tracker,
+        deadline=deadline,
     )
 
     text = (response.text or "").strip()
@@ -234,6 +273,7 @@ def analyze_grids_with_gemini(
             total_frames=total_frames,
             frame_bounds=frame_bounds,
             call_tracker=call_tracker,
+            deadline=deadline,
         )
         if not repaired_text:
             raise GeminiResponseFormatError("Gemini returned empty repaired response")
@@ -246,7 +286,7 @@ def analyze_grids_with_gemini(
 
 @retry(
     stop=stop_after_attempt(3),
-    wait=wait_exponential(multiplier=1, min=1, max=8),
+    wait=_wait_within_deadline,
     retry=retry_if_exception_type((TimeoutError, ConnectionError, GeminiAnalysisError)),
     reraise=True,
 )
@@ -257,6 +297,7 @@ def analyze_audio_with_gemini(
     *,
     client: genai.Client | None = None,
     call_tracker: GeminiCallTracker | None = None,
+    deadline: float | None = None,
 ) -> dict[str, object]:
     if not settings.gemini_use_vertex and not settings.gemini_api_key:
         raise GeminiAnalysisError("GEMINI_API_KEY is empty")
@@ -272,6 +313,7 @@ def analyze_audio_with_gemini(
         ],
         config=types.GenerateContentConfig(temperature=0.0, max_output_tokens=32),
         call_tracker=call_tracker,
+        deadline=deadline,
     )
     text = (response.text or "").strip()
     if not text:
@@ -285,6 +327,7 @@ def analyze_audio_with_gemini(
             settings,
             invalid_response=text,
             call_tracker=call_tracker,
+            deadline=deadline,
         )
         if not repaired:
             raise GeminiResponseFormatError("Gemini returned empty repaired audio response")

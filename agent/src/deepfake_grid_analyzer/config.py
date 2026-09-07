@@ -10,6 +10,21 @@ from dotenv import load_dotenv
 load_dotenv()
 
 
+# Backend's ceiling on one agent call (backend/src/deepfake_backend/job_runner.py:
+# _AGENT_TIMEOUT_SECONDS). Mirrored here rather than imported: agent and backend are
+# separate deployable services with no shared runtime dependency, so the two constants
+# are kept in sync by hand -- job_runner.py carries the matching comment. Used only to
+# derive the default REQUEST_DEADLINE_SECONDS below and to validate an explicit override.
+_AGENT_TIMEOUT_SECONDS_UPSTREAM = 130.0
+
+# Headroom reserved after the deadline for whatever Gemini attempt is already in flight
+# to finish (up to REQUEST_TIMEOUT_SECONDS) and for serializing + writing the JSON
+# response and its return network hop to the backend. Measured backend<->agent round
+# trip is p50 1858ms / p95 2282ms (PRODUCTION_READINESS_PLAN.md Phase 3); 5s is >2x
+# that observed p95.
+RESPONSE_WRITE_MARGIN_SECONDS = 5.0
+
+
 @dataclass(frozen=True, slots=True)
 class Settings:
     gemini_api_key: str
@@ -24,6 +39,10 @@ class Settings:
     max_concurrent_requests: int = 8
     max_request_bytes: int = 32 * 1024 * 1024
     request_socket_timeout_seconds: float = 30.0
+    # Deadline for *starting* a new Gemini attempt (call, fallback, retry, or repair) --
+    # see _parse_request_deadline_seconds for the arithmetic. Defaults to the formula's
+    # value at the default request_timeout_seconds (90s): 130 - 90 - 5 = 35s.
+    request_deadline_seconds: float = 35.0
 
 
 def get_settings() -> Settings:
@@ -51,7 +70,53 @@ def _get_settings_impl() -> Settings:
         max_concurrent_requests=_parse_max_concurrent_requests(),
         max_request_bytes=_parse_max_request_bytes(),
         request_socket_timeout_seconds=_parse_request_socket_timeout_seconds(),
+        request_deadline_seconds=_parse_request_deadline_seconds(request_timeout_seconds),
     )
+
+
+def _parse_request_deadline_seconds(request_timeout_seconds: int) -> float:
+    """Deadline for *starting* a new Gemini attempt (call, fallback, retry, or repair).
+
+    Derived, not hardcoded. Whatever attempt is in flight when the deadline is checked
+    may still run for up to REQUEST_TIMEOUT_SECONDS before it resolves, and the response
+    then needs RESPONSE_WRITE_MARGIN_SECONDS to reach the backend before the backend's
+    own _AGENT_TIMEOUT_SECONDS gives up on the call, so:
+
+        REQUEST_DEADLINE_SECONDS + REQUEST_TIMEOUT_SECONDS + RESPONSE_WRITE_MARGIN_SECONDS
+            <= _AGENT_TIMEOUT_SECONDS_UPSTREAM
+
+    The default plugs that equation with the current values: 130 - 90 - 5 = 35s. An
+    explicit REQUEST_DEADLINE_SECONDS override is validated against the same inequality
+    so a future change to REQUEST_TIMEOUT_SECONDS can't silently blow the backend's
+    budget.
+    """
+    default = _AGENT_TIMEOUT_SECONDS_UPSTREAM - request_timeout_seconds - RESPONSE_WRITE_MARGIN_SECONDS
+    raw = os.getenv("REQUEST_DEADLINE_SECONDS", "").strip()
+    if not raw:
+        value = default
+    else:
+        try:
+            value = float(raw)
+        except ValueError as exc:
+            raise ValueError("REQUEST_DEADLINE_SECONDS must be a number") from exc
+
+    if value <= 0:
+        raise ValueError(
+            "REQUEST_DEADLINE_SECONDS must be positive; with REQUEST_TIMEOUT_SECONDS="
+            f"{request_timeout_seconds} the derived budget ({default}) is non-positive -- "
+            "lower REQUEST_TIMEOUT_SECONDS or set REQUEST_DEADLINE_SECONDS explicitly"
+        )
+
+    budget = value + request_timeout_seconds + RESPONSE_WRITE_MARGIN_SECONDS
+    if budget > _AGENT_TIMEOUT_SECONDS_UPSTREAM:
+        raise ValueError(
+            f"REQUEST_DEADLINE_SECONDS ({value}) + REQUEST_TIMEOUT_SECONDS "
+            f"({request_timeout_seconds}) + RESPONSE_WRITE_MARGIN_SECONDS "
+            f"({RESPONSE_WRITE_MARGIN_SECONDS}) = {budget}s exceeds the backend's "
+            f"_AGENT_TIMEOUT_SECONDS ({_AGENT_TIMEOUT_SECONDS_UPSTREAM}s) -- an in-flight "
+            "attempt could still be running when the backend gives up and redelivers"
+        )
+    return value
 
 
 def _parse_s3_io_concurrency() -> int:
