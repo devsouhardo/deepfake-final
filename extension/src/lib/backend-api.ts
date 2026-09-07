@@ -202,13 +202,21 @@ export async function getUserCheckHistoryAll(
   return res.json() as Promise<UserCheckHistoryResponse>;
 }
 
-export async function createCheckoutSession(accessToken: string): Promise<string> {
+export type BillingPeriod = 'monthly' | 'yearly' | 'testing';
+
+export async function createCheckoutSession(
+  accessToken: string,
+  period: BillingPeriod = 'monthly'
+): Promise<string> {
   let res: Response;
   try {
-    res = await fetch(`${requireBackendBase()}/v1/billing/checkout-session`, {
-      method: 'POST',
-      headers: authHeaders(accessToken)
-    });
+    res = await fetch(
+      `${requireBackendBase()}/v1/billing/checkout-session?period=${period}`,
+      {
+        method: 'POST',
+        headers: authHeaders(accessToken)
+      }
+    );
   } catch (err) {
     if (err instanceof TypeError) {
       throw new Error(backendUnreachableMessage());
@@ -217,7 +225,7 @@ export async function createCheckoutSession(accessToken: string): Promise<string
   }
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(text || `Checkout session failed (${res.status})`);
+    throw new Error(friendlyApiError(res.status, text || `Checkout session failed (${res.status})`));
   }
   const body = (await res.json()) as { url: string };
   return body.url;
@@ -238,7 +246,7 @@ export async function createPortalSession(accessToken: string): Promise<string> 
   }
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(text || `Portal session failed (${res.status})`);
+    throw new Error(friendlyApiError(res.status, text || `Portal session failed (${res.status})`));
   }
   const body = (await res.json()) as { url: string };
   return body.url;

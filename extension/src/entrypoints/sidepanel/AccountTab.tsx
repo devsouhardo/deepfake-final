@@ -10,6 +10,7 @@ import {
 import {
   createCheckoutSession,
   createPortalSession,
+  type BillingPeriod,
   type UserAccount
 } from '../../lib/backend-api';
 import { friendlyAuthError, isBackendUnreachableError } from '../../lib/onboarding-errors';
@@ -83,6 +84,7 @@ export function AccountTab({ session }: { session: Session | null }) {
   const [billingLoading, setBillingLoading] = useState(false);
   const [billingError, setBillingError] = useState<string | null>(null);
   const [billingUpdated, setBillingUpdated] = useState(false);
+  const [billingPeriod, setBillingPeriod] = useState<BillingPeriod>('monthly');
 
   useEffect(() => {
     void browser.storage.local.get(PENDING_ACCOUNT_FOCUS_KEY).then((data) => {
@@ -112,7 +114,7 @@ export function AccountTab({ session }: { session: Session | null }) {
 
     try {
       if (action === 'checkout') {
-        const url = await createCheckoutSession(session.access_token);
+        const url = await createCheckoutSession(session.access_token, billingPeriod);
         await openStripeUrl(url);
         return;
       }
@@ -123,7 +125,7 @@ export function AccountTab({ session }: { session: Session | null }) {
       } catch (portalErr) {
         const message = portalErr instanceof Error ? portalErr.message : '';
         if (message.includes('Stripe customer') || message.includes('checkout first')) {
-          const url = await createCheckoutSession(session.access_token);
+          const url = await createCheckoutSession(session.access_token, billingPeriod);
           await openStripeUrl(url);
           return;
         }
@@ -134,7 +136,7 @@ export function AccountTab({ session }: { session: Session | null }) {
     } finally {
       setBillingLoading(false);
     }
-  }, [account, openStripeUrl, session?.access_token]);
+  }, [account, billingPeriod, openStripeUrl, session?.access_token]);
 
   async function submitAuth(e: React.FormEvent) {
     e.preventDefault();
@@ -296,6 +298,38 @@ export function AccountTab({ session }: { session: Session | null }) {
           <p className="info-text">
             Add a payment method to unlock saved history and your daily check limit. You are not charged until the trial ends.
           </p>
+          <div className="billing-period-toggle" role="tablist" aria-label="Billing period">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={billingPeriod === 'monthly'}
+              className={`billing-period-opt ${billingPeriod === 'monthly' ? 'is-active' : ''}`}
+              disabled={billingLoading || polling}
+              onClick={() => setBillingPeriod('monthly')}
+            >
+              Monthly — $49
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={billingPeriod === 'yearly'}
+              className={`billing-period-opt ${billingPeriod === 'yearly' ? 'is-active' : ''}`}
+              disabled={billingLoading || polling}
+              onClick={() => setBillingPeriod('yearly')}
+            >
+              Yearly — $439
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={billingPeriod === 'testing'}
+              className={`billing-period-opt ${billingPeriod === 'testing' ? 'is-active' : ''}`}
+              disabled={billingLoading || polling}
+              onClick={() => setBillingPeriod('testing')}
+            >
+              Test — $1
+            </button>
+          </div>
           {displayError ? <p className="form-error" role="alert">{displayError}</p> : null}
           <button
             className="primary-btn"
