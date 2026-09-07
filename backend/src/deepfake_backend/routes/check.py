@@ -80,6 +80,7 @@ async def check_start(
             user_id=user.user_id,
             video_uuid=body.video_uuid,
             checked_from_second=body.current_timestamp_seconds,
+            scan_id=body.scan_id,
         )
         session_id = int(session["id"]) if session.get("id") is not None else None
         response = build_check_start_response(row, session_id=session_id)
@@ -112,6 +113,7 @@ async def check_start(
             channel_id=body.channel_id,
             video_length_seconds=body.video_length_seconds,
             checked_from_second=body.current_timestamp_seconds,
+            scan_id=body.scan_id,
         )
     except RuntimeError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc

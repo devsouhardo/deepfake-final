@@ -13,6 +13,7 @@ import {
   USE_BACKEND_ORCHESTRATOR
 } from '../shared/config';
 import { buildVideoUuid, platformDisplayName } from '../shared/platform';
+import { debugLog } from '../shared/debug';
 import { BACKEND_USER_ID_KEY, SUPABASE_SESSION_STORAGE_KEY } from '../shared/storage-keys';
 import { checkFirstToVerifyResult } from '../shared/trust';
 import { refreshSupabaseSession } from '../lib/supabase/refresh';
@@ -42,7 +43,7 @@ export async function storeSupabaseSession(session: unknown): Promise<void> {
   await browser.storage.local.set({ [SUPABASE_SESSION_STORAGE_KEY]: payload });
   cachedAccessToken = payload.access_token;
   cachedAccessTokenExpiresAtMs = payload.expires_at ? payload.expires_at * 1000 : null;
-  console.log('[ODIN] Stored Supabase session for user:', payload.user?.id ?? 'unknown');
+  debugLog('[ODIN] Stored Supabase session for user:', payload.user?.id ?? 'unknown');
 }
 
 export async function getAccessToken(): Promise<string | null> {

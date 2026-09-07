@@ -1,5 +1,18 @@
 import { defineConfig } from 'wxt';
 
+const SRC_DIR = 'src';
+
+// shared/debug.ts is the helper itself; the two tiktok files gate their own
+// console.debug behind a localStorage opt-in flag (unrelated to #79's leak) and
+// predate this issue; check-first-sync.ts logs already-safe summaries (no
+// tokens/frame data) but sits outside #79's file allowlist, so it's left alone.
+const RAW_CONSOLE_LOG_ALLOWLIST = [
+  /\/shared\/debug\.ts$/,
+  /\/content\/tiktok-api-intercept\.ts$/,
+  /\/content\/tiktok-page-hook\.ts$/,
+  /\/background\/check-first-sync\.ts$/
+];
+
 const PLATFORM_MATCHES = [
   'https://x.com/*',
   'https://twitter.com/*',
@@ -32,6 +45,27 @@ function backendHostPermissions(mode: string): string[] {
 export default defineConfig({
   srcDir: 'src',
   modules: ['@wxt-dev/module-react'],
+  // Backstop for #79: fails the build if a raw console.log/console.debug shows up
+  // outside debugLog() (shared/debug.ts), so a future leak can't ship unnoticed.
+  // (esbuild's `pure`/oxc's `dropConsole` were tried first: WXT's Vite 8 + oxc
+  // pipeline ignores esbuild.pure here, and oxc.dropConsole is all-or-nothing —
+  // it would also silence console.error/console.warn, which must stay intact.)
+  vite: () => ({
+    plugins: [
+      {
+        name: 'odin-no-raw-console-log',
+        transform(code: string, id: string) {
+          if (id.includes('node_modules') || !id.includes(`${SRC_DIR}/`)) return;
+          if (RAW_CONSOLE_LOG_ALLOWLIST.some((re) => re.test(id))) return;
+          if (/\bconsole\.(log|debug)\s*\(/.test(code)) {
+            throw new Error(
+              `[ODIN] Raw console.log/console.debug found in ${id}. Route it through debugLog() from shared/debug.ts (see #79).`
+            );
+          }
+        }
+      }
+    ]
+  }),
   // MV3 everywhere (incl. Firefox 109+) so the code has a single `browser.action` path.
   manifestVersion: 3,
   manifest: ({ browser, mode }) => ({

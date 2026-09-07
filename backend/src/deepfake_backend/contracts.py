@@ -24,7 +24,7 @@ class FrameInBatch(BaseModel):
     timestamp_seconds: float = Field(..., ge=0)
     mime_type: str = Field(default="image/jpeg")
     image_base64: str | None = None
-    """Raw base64 without data URL prefix."""
+    """Raw base64, or a full `data:` URL with a base64-encoded payload."""
 
     @field_validator("mime_type")
     @classmethod
@@ -123,6 +123,11 @@ class CheckStartRequest(BaseModel):
     platform_name: str | None = None
     video_length_seconds: float | None = Field(default=None, ge=0)
     current_timestamp_seconds: float | None = Field(default=None, ge=0)
+    scan_id: str | None = Field(
+        default=None,
+        description="Binds the created history session to this scan (#83). Optional "
+        "until the client sends one; falls back to today's latest-session guess.",
+    )
 
 
 class AccountResponse(BaseModel):

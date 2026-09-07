@@ -213,6 +213,6 @@ def delete_objects_by_keys(keys: list[str], *, settings: Settings | None = None)
 
 def decode_image_base64(b64: str) -> bytes:
     raw = b64.strip()
-    if "," in raw[:80] and raw.startswith("data:"):
+    if raw.startswith("data:") and "," in raw:
         raw = raw.split(",", 1)[1]
     return base64.b64decode(raw.encode("ascii"), validate=True)

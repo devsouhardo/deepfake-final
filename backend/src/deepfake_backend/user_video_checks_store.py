@@ -10,7 +10,7 @@ from .db import get_pool
 from .db_rows import session_row_to_dict
 
 SESSION_COLUMNS = """
-    id, user_id, video_uuid, checked_from_second, checked_to_second,
+    id, user_id, video_uuid, scan_id, checked_from_second, checked_to_second,
     result_shown, session_status, frames_sent_count, agent_batches_completed,
     started_at, ended_at, created_at
 """
@@ -57,13 +57,14 @@ class UserVideoChecksStore:
         checked_from_second: float | None,
         result_shown: str | None = None,
         session_status: str = "started",
+        scan_id: str | None = None,
     ) -> dict[str, Any]:
         async with self._pool.acquire() as conn:
             row = await conn.fetchrow(
                 """
                 INSERT INTO public.user_video_checks (
-                    user_id, video_uuid, checked_from_second, result_shown, session_status
-                ) VALUES ($1, $2, $3, $4, $5)
+                    user_id, video_uuid, checked_from_second, result_shown, session_status, scan_id
+                ) VALUES ($1, $2, $3, $4, $5, $6)
                 RETURNING id
                 """,
                 user_id,
@@ -71,6 +72,7 @@ class UserVideoChecksStore:
                 checked_from_second,
                 result_shown,
                 session_status,
+                scan_id,
             )
             session_id = int(row["id"])
             full = await conn.fetchrow(
@@ -102,9 +104,33 @@ class UserVideoChecksStore:
         self,
         user_id: str,
         video_uuid: str,
+        scan_id: str | None = None,
     ) -> dict[str, Any] | None:
-        """Latest non-failed session for user+video (used after job sync)."""
+        """Session for the exact scan that produced this job, when known.
+
+        Falls back to "latest non-failed session for user+video" only for
+        rows predating the scan_id column (#83) or jobs carrying no scan_id
+        of their own -- that guess is what let a redelivered or slow batch
+        from an abandoned scan attach to a newer, unrelated session. Drop
+        the fallback once every row in production has a scan_id.
+        """
         async with self._pool.acquire() as conn:
+            if scan_id:
+                row = await conn.fetchrow(
+                    f"""
+                    SELECT {SESSION_COLUMNS}
+                    FROM public.user_video_checks
+                    WHERE user_id = $1 AND video_uuid = $2 AND scan_id = $3
+                    ORDER BY started_at DESC
+                    LIMIT 1
+                    """,
+                    user_id,
+                    video_uuid,
+                    scan_id,
+                )
+                if row:
+                    return session_row_to_dict(row)
+
             row = await conn.fetchrow(
                 f"""
                 SELECT {SESSION_COLUMNS}
@@ -118,6 +144,39 @@ class UserVideoChecksStore:
                 video_uuid,
             )
             return session_row_to_dict(row) if row else None
+
+    async def interrupt_stale_started_sessions(
+        self,
+        user_id: str,
+        video_uuid: str,
+        *,
+        resolved_session_id: int,
+    ) -> None:
+        """Terminally transition an older, abandoned scan once a newer one resolves.
+
+        Runs when a scan's final batch resolves (#83): at that point we know
+        this session is live, so any OLDER row for the same user+video still
+        sitting in 'started' is the abandoned first scan this one superseded
+        -- nothing marks those failed on their own, and they are exactly
+        what the started_at-DESC fallback above keeps colliding with. Only
+        older siblings qualify: a *newer* concurrent scan of the same video
+        is a second real tab, not an abandonment, and must be left alone.
+        """
+        async with self._pool.acquire() as conn:
+            await conn.execute(
+                """
+                UPDATE public.user_video_checks
+                SET session_status = 'interrupted', ended_at = NOW()
+                WHERE user_id = $1 AND video_uuid = $2
+                  AND session_status = 'started' AND id != $3
+                  AND started_at < (
+                      SELECT started_at FROM public.user_video_checks WHERE id = $3
+                  )
+                """,
+                user_id,
+                video_uuid,
+                resolved_session_id,
+            )
 
     async def increment_batches(self, session_id: int) -> None:
         async with self._pool.acquire() as conn:

@@ -1,0 +1,54 @@
+# Work log
+
+Append-only journal of finished work bulks, so anyone (human or agent) can catch up fast.
+Newest at the BOTTOM. Append an entry whenever a bulk of work wraps (ideally right before
+the commit that ships it). Keep entries SHORT: header line + What + Refs, nothing else.
+
+**Entry grammar** (strict, one header line per entry):
+```
+## YYYY-MM-DD · Short title · #tag1 #tag2
+What: 1-2 lines, outcome first.
+Refs: [doc](path) (new|updated), repo PR/commit links.
+```
+
+**Tags** (reuse before inventing): add your own as loops emerge, e.g.
+#analysis #product #content #infra #skill #research #ops #revenue #growth
+
+**Retrieval recipes** (macOS; entry headers always start `## 20`):
+```bash
+# index of all entries (one line each)
+grep '^## 20' LOG.md
+# last 5 entries, full
+tail -r LOG.md | awk '{print} /^## 20/{c++; if(c==5) exit}' | tail -r
+# all entries about a topic
+awk '/^## 20/{p=/#product/} p' LOG.md
+# entries from a month
+awk '/^## 20/{p=/^## 2026-06/} p' LOG.md
+```
+
+---
+
+## 2026-09-07 · audit-remediation loop created + wave 1 of #87 merged · #ops #security
+What: Opened the audit-remediation loop to work the #87 audit board wave by wave, and ran its
+first wave — all five gate issues merged to `dev` (#92 migration runner + duplicate 006,
+#78 job endpoint auth, #82 agent request deadline, #79 extension token logging, #85 thumbnail
+gate). Backend suite 129→146 passed, agent 62→65. Code-complete only: nothing is proven
+against a running stack yet, and the owed verification is listed in the loop README.
+Refs: domains/audit-remediation/README.md (new), docs/local-env-breaks-backend-tests.md (new),
+ARCHITECTURE.md + LOG.md + signals/ + docs/ + domains/ (knowledge base bootstrap).
+
+## 2026-09-07 · wave 1 of #87 closed; owed verification split into #97 · #ops
+What: Closed #92, #78, #82, #79, #85 after merging to `dev` and pushing (CI green, run
+34141941783). Their acceptance criteria were never run against a real stack, so that proof
+moved to #97 rather than being lost on close. Corrected two wave-2 briefs that wave 1 had
+invalidated: #83's migration number (`011` was taken by #92's renumbering, now `012`) and
+#88's hazard of classifying #82's deadline exception as retryable.
+Refs: domains/audit-remediation/README.md, issues #97 (new), #87, #83, #88.
+
+## 2026-09-07 · wave 2 of #87 merged; #83 split, #98 filed · #ops #cost
+What: #81, #88, #86, #94 merged and closed; #83's backend half merged but the issue stays
+open — the extension creates its scan id after `check/start` has already written the history
+row, so the binding is inert until #98 reorders that flow. #94's landing job failed on first
+real push (`packageManager` missing from landing/package.json) and was fixed. Owed real-stack
+verification for wave 2 appended to #97. Backend 146→154 passed, agent 65→72, CI green.
+Refs: domains/audit-remediation/README.md, issues #98 (new), #97, #83, #87.

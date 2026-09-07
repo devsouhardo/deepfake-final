@@ -1,4 +1,5 @@
 import type { VerifyResult } from '../shared/types';
+import { debugLog } from '../shared/debug';
 import {
   disposeAnalysisPill,
   repositionAnalysisStatusPill,
@@ -38,7 +39,7 @@ export async function hydrateEnabledState(): Promise<void> {
     const storageState = await browser.storage.sync.get('odinEnabled');
     contentStore.extensionEnabled = storageState.odinEnabled !== false;
   } catch (err) {
-    console.debug('[ODIN] Failed to read enabled state from storage:', err);
+    debugLog('[ODIN] Failed to read enabled state from storage:', err);
     contentStore.extensionEnabled = true;
   }
 }
@@ -338,7 +339,7 @@ export function collectVerifiableMedia(): MediaElement[] {
     if (!contentData) {
       const adapter = getActiveAdapter();
       if (adapter && (adapter.key === 'twitter' || adapter.key === 'tiktok')) {
-        console.log(`[ODIN][${adapter.key}] collectVerifiableMedia: video excluded — extractContentData null`, {
+        debugLog(`[ODIN][${adapter.key}] collectVerifiableMedia: video excluded — extractContentData null`, {
           src: node.currentSrc?.slice(0, 80),
           readyState: node.readyState,
           paused: node.paused,

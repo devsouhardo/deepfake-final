@@ -5,10 +5,12 @@ import base64
 import binascii
 import json
 from collections.abc import AsyncIterator
+from typing import Any
 
 from fastapi import Depends, HTTPException, Request, Response, status
 from fastapi.responses import StreamingResponse
 
+from ..auth import AuthUser, get_optional_auth_user
 from ..config import Settings, get_settings
 from ..contracts import JobStatusResponse
 from ..job_helpers import job_status_from_redis_hash
@@ -72,42 +74,87 @@ async def push_job_dead_letter(
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
-@router.get("/v1/jobs/{job_id}")
-async def get_job(
+async def _get_authorized_job(
     job_id: str,
-    job_store: JobStore = Depends(get_job_store),
-) -> JobStatusResponse:
+    job_store: JobStore,
+    auth_user: AuthUser | None,
+    settings: Settings,
+) -> dict[str, Any]:
+    """Fetch a job, gated the same way `_enforce_account_gates` gates spend endpoints.
+
+    404 on both "no such job" and "exists but belongs to someone else" — a 403
+    would confirm the job's existence to a caller who doesn't own it. Anonymous
+    local-dev (USER_DB_ENABLED=false) has no user to compare against, so it is
+    left open exactly as it is today.
+    """
+    if settings.user_db_enabled and auth_user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authorization Bearer token required",
+        )
     data = await job_store.get_job(job_id)
     if not data:
         raise HTTPException(status_code=404, detail="job not found")
+    if settings.user_db_enabled and data.get("user_id") != auth_user.user_id:  # type: ignore[union-attr]
+        raise HTTPException(status_code=404, detail="job not found")
+    return data
+
+
+@router.get("/v1/jobs/{job_id}")
+async def get_job(
+    job_id: str,
+    auth_user: AuthUser | None = Depends(get_optional_auth_user),
+    job_store: JobStore = Depends(get_job_store),
+    settings: Settings = Depends(get_settings),
+) -> JobStatusResponse:
+    data = await _get_authorized_job(job_id, job_store, auth_user, settings)
     return job_status_from_redis_hash(data)
 
 
 @router.get("/v1/jobs/{job_id}/stream")
 async def stream_job(
     job_id: str,
+    auth_user: AuthUser | None = Depends(get_optional_auth_user),
     job_store: JobStore = Depends(get_job_store),
+    settings: Settings = Depends(get_settings),
 ) -> StreamingResponse:
+    await _get_authorized_job(job_id, job_store, auth_user, settings)
+
+    # Anonymous local-dev has no user id to cap by; the cap only applies once
+    # USER_DB_ENABLED requires (and _get_authorized_job above enforced) a token.
+    slot_user_id = auth_user.user_id if auth_user is not None else None
+    if slot_user_id is not None:
+        acquired = await job_store.acquire_job_stream_slot(slot_user_id, settings.max_job_streams_per_user)
+        if not acquired:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="too many concurrent job streams",
+            )
+
     async def generate() -> AsyncIterator[str]:
-        loop = asyncio.get_event_loop()
-        deadline = loop.time() + 90.0
-        poll_delay = 0.4
-        while loop.time() < deadline:
-            data = await job_store.get_job(job_id)
-            if not data:
-                yield f"event: error\ndata: {json.dumps({'error': 'job not found'})}\n\n"
-                return
-            st = data.get("status", "queued")
-            if st not in ("queued", "running", "completed", "failed"):
-                st = "failed"
-            if st in ("completed", "failed"):
-                payload = job_status_from_redis_hash(data).model_dump()
-                yield f"event: done\ndata: {json.dumps(payload)}\n\n"
-                return
-            yield f"event: status\ndata: {json.dumps({'status': st})}\n\n"
-            await asyncio.sleep(poll_delay)
-            poll_delay = min(poll_delay * 1.5, 3.0)
-        yield f"event: error\ndata: {json.dumps({'error': 'stream timed out'})}\n\n"
+        try:
+            loop = asyncio.get_event_loop()
+            deadline = loop.time() + 90.0
+            poll_delay = 0.4
+            while loop.time() < deadline:
+                data = await job_store.get_job(job_id)
+                if not data:
+                    yield f"event: error\ndata: {json.dumps({'error': 'job not found'})}\n\n"
+                    return
+                st = data.get("status", "queued")
+                if st not in ("queued", "running", "completed", "failed"):
+                    st = "failed"
+                if st in ("completed", "failed"):
+                    payload = job_status_from_redis_hash(data).model_dump()
+                    yield f"event: done\ndata: {json.dumps(payload)}\n\n"
+                    return
+                yield f"event: status\ndata: {json.dumps({'status': st})}\n\n"
+                await asyncio.sleep(poll_delay)
+                poll_delay = min(poll_delay * 1.5, 3.0)
+            yield f"event: error\ndata: {json.dumps({'error': 'stream timed out'})}\n\n"
+        finally:
+            if slot_user_id is not None:
+                await job_store.release_job_stream_slot(slot_user_id)
 
     return StreamingResponse(
         generate(),

@@ -16,7 +16,7 @@ from .contracts import (
     parse_multipart_audio_request,
     parse_multipart_batch_request,
 )
-from .gemini_client import GeminiCallTracker
+from .gemini_client import GeminiCallTracker, RequestDeadlineExceededError
 from .s3_batch import parse_s3_batch_request
 
 logger = logging.getLogger(__name__)
@@ -119,6 +119,13 @@ class DeepfakeAgentRequestHandler(BaseHTTPRequestHandler):
         # can reconcile against actual usage instead of assuming one call per
         # request (#51). Created outside the try block so its count survives an
         # exception raised out of analyze().
+        # Monotonic per-request deadline (#82): the whole retry/fallback/repair graph
+        # below refuses to start a new Gemini attempt once this passes, so a slow or
+        # stuck request can't keep burning calls after the backend has already given up
+        # and redelivered the job. Computed inside BatchAnalyzer.analyze /
+        # AudioAnalyzer.analyze from settings.request_deadline_seconds (see there for
+        # the arithmetic) rather than passed in here, since the fixed test double in
+        # test_server_audio.py overrides analyze() without a deadline parameter.
         call_tracker = GeminiCallTracker()
         try:
             if self.path == "/v1/analyze/batch":
@@ -153,6 +160,26 @@ class DeepfakeAgentRequestHandler(BaseHTTPRequestHandler):
                 {"status": "error", "error_code": "invalid_request", "message": str(exc)},
             )
             return
+        except RequestDeadlineExceededError as exc:
+            # Logged at warning level (in addition to the access-log marker set below)
+            # so a future measurement run can grep how often the deadline trips.
+            logger.warning(
+                "request deadline exceeded for %s after %d real Gemini call(s): %s",
+                self.path,
+                call_tracker.count,
+                exc,
+            )
+            self._deadline_exceeded = True
+            self._send_json(
+                HTTPStatus.GATEWAY_TIMEOUT,
+                {
+                    "status": "error",
+                    "error_code": "deadline_exceeded",
+                    "message": str(exc),
+                    "gemini_call_count": call_tracker.count,
+                },
+            )
+            return
         except Exception as exc:  # pragma: no cover - defensive catch-all for server errors
             self._send_json(
                 HTTPStatus.INTERNAL_SERVER_ERROR,
@@ -185,7 +212,10 @@ class DeepfakeAgentRequestHandler(BaseHTTPRequestHandler):
     def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
         start = getattr(self, "_request_start", None)
         duration_ms = (time.monotonic() - start) * 1000 if start is not None else -1.0
-        self.log_message('"%s" %s %.1fms', self.requestline, str(code), duration_ms)
+        # Grep-able marker so a later measurement run can count how often the
+        # per-request deadline (#82) actually trips in the access log.
+        marker = " deadline_exceeded=1" if getattr(self, "_deadline_exceeded", False) else ""
+        self.log_message('"%s" %s %.1fms%s', self.requestline, str(code), duration_ms, marker)
 
     def _send_json(self, status: HTTPStatus, payload: dict[str, object]) -> None:
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")

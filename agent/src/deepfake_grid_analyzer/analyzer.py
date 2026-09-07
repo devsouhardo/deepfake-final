@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 from .config import Settings, get_settings
@@ -44,7 +45,13 @@ class BatchAnalyzer:
         request: BatchAnalysisRequest,
         *,
         call_tracker: GeminiCallTracker | None = None,
+        deadline: float | None = None,
     ) -> BatchAnalysisResponse:
+        # A caller (server.py) can pass an explicit deadline anchored to when the HTTP
+        # request started; otherwise default to one anchored to this call, since the
+        # work between them (reading the body, parsing JSON) is local and negligible
+        # next to the request_deadline_seconds budget (#82).
+        deadline = deadline if deadline is not None else time.monotonic() + self._settings.request_deadline_seconds
         grid_frames = [
             GridFrame(
                 frame_number=frame.frame_number,
@@ -62,6 +69,7 @@ class BatchAnalyzer:
             client=self._gemini_client,
             frame_bounds=(request.batch_start_frame, request.batch_end_frame),
             call_tracker=call_tracker,
+            deadline=deadline,
         )
 
         return BatchAnalysisResponse(
@@ -103,13 +111,16 @@ class AudioAnalyzer:
         request: AudioAnalysisRequest,
         *,
         call_tracker: GeminiCallTracker | None = None,
+        deadline: float | None = None,
     ) -> AudioAnalysisResponse:
+        deadline = deadline if deadline is not None else time.monotonic() + self._settings.request_deadline_seconds
         result = analyze_audio_with_gemini(
             request.audio_bytes,
             request.mime_type,
             self._settings,
             client=self._gemini_client,
             call_tracker=call_tracker,
+            deadline=deadline,
         )
 
         return AudioAnalysisResponse(

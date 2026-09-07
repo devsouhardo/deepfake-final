@@ -8,6 +8,7 @@ import type {
   VideoMetadataPayload
 } from '../shared/types';
 import { USE_BACKEND_ORCHESTRATOR } from '../shared/config';
+import { debugLog } from '../shared/debug';
 import { buildVideoUuid, getActiveAdapter, getAdapter } from './platforms';
 import {
   addProcessingBatch,
@@ -122,7 +123,7 @@ export function markFrameCaptureCompleted(metadata: VideoMetadataPayload): void 
     metadata
   });
 
-  console.log('[ODIN] Marked video capture complete:', {
+  debugLog('[ODIN] Marked video capture complete:', {
     video_id: metadata.video_id,
     duration_seconds: metadata.duration_seconds,
     completion_key: completionKey
@@ -400,7 +401,7 @@ export async function startShortsScanForMedia(
   if (!canScan) {
     contentStore.shortsScanSession.currentVideoId = metadata.video_id;
     contentStore.shortsScanSession.currentScanId = null;
-    console.log('[ODIN] User skipped Short restart for scan:', {
+    debugLog('[ODIN] User skipped Short restart for scan:', {
       video_id: metadata.video_id,
       reason: options.reason
     });
@@ -440,7 +441,7 @@ export async function startShortsScanForMedia(
     scheduleReposition();
   }
 
-  console.log('[ODIN] Feed-scroll scan started:', {
+  debugLog('[ODIN] Feed-scroll scan started:', {
     video_id: metadata.video_id,
     scan_id: session.scanId,
     reason: options.reason,
@@ -464,7 +465,7 @@ export async function sendVideoMetadataMessage(payload: VideoMetadataPayload): P
     payload
   };
 
-  console.log('[ODIN] YouTube metadata:', payload);
+  debugLog('[ODIN] YouTube metadata:', payload);
   await sendRuntimeMessage(message);
 }
 
@@ -766,13 +767,13 @@ export async function reconcileRegularVideoScan(): Promise<void> {
 
   const media = adapter.findMainVideoElement();
   if (!media) {
-    console.log(`[ODIN][${platform}] reconcileRegularVideoScan: no main video element found`);
+    debugLog(`[ODIN][${platform}] reconcileRegularVideoScan: no main video element found`);
     return;
   }
 
   const metadata = adapter.extractMetadata(media);
   if (!metadata) {
-    console.log(`[ODIN][${platform}] reconcileRegularVideoScan: extractMetadata returned null`);
+    debugLog(`[ODIN][${platform}] reconcileRegularVideoScan: extractMetadata returned null`);
     return;
   }
 
@@ -784,12 +785,12 @@ export async function reconcileRegularVideoScan(): Promise<void> {
   }
 
   if (contentStore.regularVideoScanState.scanTriggered) {
-    console.log(`[ODIN][${platform}] reconcileRegularVideoScan: scan already triggered for ${metadata.video_id}`);
+    debugLog(`[ODIN][${platform}] reconcileRegularVideoScan: scan already triggered for ${metadata.video_id}`);
     return;
   }
 
   if (isFrameCaptureAlreadyCompleted(metadata)) {
-    console.log(`[ODIN][${platform}] reconcileRegularVideoScan: capture already completed for ${metadata.video_id}`);
+    debugLog(`[ODIN][${platform}] reconcileRegularVideoScan: capture already completed for ${metadata.video_id}`);
     return;
   }
 
@@ -801,7 +802,7 @@ export async function reconcileRegularVideoScan(): Promise<void> {
     return;
   }
 
-  console.log(`[ODIN][${platform}] reconcileRegularVideoScan: starting scan`, { video_id: metadata.video_id, url: metadata.url });
+  debugLog(`[ODIN][${platform}] reconcileRegularVideoScan: starting scan`, { video_id: metadata.video_id, url: metadata.url });
   contentStore.regularVideoScanState.scanTriggered = true;
   startFrameCaptureSession(media, metadata, { sendAuthorized: false });
 }
@@ -895,7 +896,7 @@ export async function flushCapturedFrames(session: FrameCaptureSession, options?
       }
     };
 
-    console.log('[ODIN] Sending frame batch:', {
+    debugLog('[ODIN] Sending frame batch:', {
       video_id: session.metadata.video_id,
       batch_index: sentBatchIndex,
       frame_count: frames.length,
@@ -940,7 +941,7 @@ export async function flushCapturedFrames(session: FrameCaptureSession, options?
     }
   };
 
-  console.log('[ODIN] Sending frame batch:', {
+  debugLog('[ODIN] Sending frame batch:', {
     video_id: session.metadata.video_id,
     batch_index: sentBatchIndex,
     frame_count: frames.length,
@@ -1052,7 +1053,7 @@ function handleDeepfakeDetected(
     syncVerificationUi(contentIdentity);
   }
 
-  console.log('[ODIN] Deepfake detected; stopped capture and skipped audio:', {
+  debugLog('[ODIN] Deepfake detected; stopped capture and skipped audio:', {
     video_id: session.metadata.video_id,
     scan_id: session.scanId
   });
@@ -1122,7 +1123,7 @@ export function applyFrameBatchRuntimeResponse(
 
     const shouldSyncUi = shouldSyncUiForBatchResponse(session);
 
-    console.log('[ODIN] Agent reply received:', {
+    debugLog('[ODIN] Agent reply received:', {
       video_id: session.metadata.video_id,
       scan_id: session.scanId,
       ok: batchResponse.ok !== false,
@@ -1246,7 +1247,7 @@ export function stopFrameCaptureSession(
   if (!session.sendAuthorized) {
     releaseRegularVideoScanTrigger(session.metadata.video_id);
   }
-  console.log('[ODIN] Stopped frame capture session:', {
+  debugLog('[ODIN] Stopped frame capture session:', {
     reason,
     video_id: session.metadata.video_id,
     captured_total: session.capturedFrames.length
@@ -1293,7 +1294,7 @@ export async function captureFrameTick(session: FrameCaptureSession, tickStart =
       if (!session.sendAuthorized) {
         session.captureComplete = true;
         clearFrameCaptureTimers(session);
-        console.log('[ODIN] Buffered capture complete; waiting for send authorization:', {
+        debugLog('[ODIN] Buffered capture complete; waiting for send authorization:', {
           video_id: session.metadata.video_id,
           captured_total: session.capturedFrames.length,
           pending_total: session.pendingFrames.length
@@ -1352,7 +1353,7 @@ export async function captureFrameTick(session: FrameCaptureSession, tickStart =
           session.capturedFrames.push(finalFrame);
           session.pendingFrames.push(finalFrame);
 
-          console.log('[ODIN] Captured final frame near video end:', {
+          debugLog('[ODIN] Captured final frame near video end:', {
             video_id: session.metadata.video_id,
             sequence_id: finalFrame.sequence_id,
             timestamp: finalFrame.timestamp_seconds,
@@ -1366,7 +1367,7 @@ export async function captureFrameTick(session: FrameCaptureSession, tickStart =
       if (!session.sendAuthorized) {
         session.captureComplete = true;
         clearFrameCaptureTimers(session);
-        console.log('[ODIN] Buffered capture complete near video end; waiting for send authorization:', {
+        debugLog('[ODIN] Buffered capture complete near video end; waiting for send authorization:', {
           video_id: session.metadata.video_id,
           captured_total: session.capturedFrames.length,
           pending_total: session.pendingFrames.length
@@ -1405,7 +1406,7 @@ export async function captureFrameTick(session: FrameCaptureSession, tickStart =
       pushAnalysisPillFact(odinPillSamplingFrame(session.sequence));
     }
 
-    console.log('[ODIN] Captured frame:', {
+    debugLog('[ODIN] Captured frame:', {
       video_id: session.metadata.video_id,
       sequence_id: frame.sequence_id,
       timestamp: frame.timestamp_seconds,
@@ -1427,7 +1428,7 @@ export function startFrameCaptureSession(
   options?: { sendAuthorized?: boolean }
 ): FrameCaptureSession | null {
   if (isFrameCaptureAlreadyCompleted(metadata)) {
-    console.debug('[ODIN] Not starting capture for completed video:', {
+    debugLog('[ODIN] Not starting capture for completed video:', {
       video_id: metadata.video_id,
       duration_seconds: metadata.duration_seconds
     });
@@ -1468,7 +1469,7 @@ export function startFrameCaptureSession(
   startAudioCapture(session.scanId, metadata.video_id, metadata.platform, media);
   void captureFrameTick(session, performance.now());
 
-  console.log('[ODIN] Started frame capture session:', {
+  debugLog('[ODIN] Started frame capture session:', {
     scan_id: session.scanId,
     video_id: metadata.video_id,
     url: metadata.url,

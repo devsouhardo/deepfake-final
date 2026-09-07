@@ -1,4 +1,5 @@
 import { contentStore } from './content-state';
+import { debugLog } from '../shared/debug';
 import type { ActiveTabStatusResponse, RuntimeMessage } from '../shared/types';
 import {
   hydrateEnabledState,
@@ -105,7 +106,7 @@ function activeTabStatus(): ActiveTabStatusResponse {
 }
 
 export async function bootstrap(): Promise<void> {
-  console.log('[ODIN] Extension initializing on:', window.location.href);
+  debugLog('[ODIN] Extension initializing on:', window.location.href);
 
   if (!hasChromeStorageApi() || !hasChromeRuntimeApi()) {
     console.warn('[ODIN] Chrome extension APIs are unavailable in this context.');
@@ -126,7 +127,7 @@ export async function bootstrap(): Promise<void> {
   }
   warmServiceWorker();
   await hydrateEnabledState();
-  console.log('[ODIN] Extension enabled state:', contentStore.extensionEnabled);
+  debugLog('[ODIN] Extension enabled state:', contentStore.extensionEnabled);
   updateUiVisibility();
 
   let domReactionRafId: number | null = null;

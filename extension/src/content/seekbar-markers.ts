@@ -1,4 +1,5 @@
 import type { FrameMarker, FrameMarkerKind } from '../shared/types';
+import { debugLog } from '../shared/debug';
 import { getActiveAdapter } from './platforms';
 import { resolveSeekbarVideoId } from './page-detection';
 
@@ -368,7 +369,7 @@ export function getSeekbarAttachElement(): HTMLElement | null {
         const el = playerContainer.querySelector(sel) as HTMLElement | null;
         if (el) {
           const normalized = normalizeSeekbarAttachElement(el);
-          console.debug('[ODIN seekbar] hint attach element found', sel, '→', normalized);
+          debugLog('[ODIN seekbar] hint attach element found', sel, '→', normalized);
           return normalized;
         }
       }
@@ -413,11 +414,11 @@ export function getSeekbarAttachElement(): HTMLElement | null {
     const el = pickElement(opt.selector, opt.visibleOnly);
     if (el) {
       const normalized = normalizeSeekbarAttachElement(el);
-      console.debug('[ODIN seekbar] attach element found', opt.selector, '→', normalized);
+      debugLog('[ODIN seekbar] attach element found', opt.selector, '→', normalized);
       return normalized;
     }
   }
-  console.debug('[ODIN seekbar] no attach element found; adapter=', getActiveAdapter()?.key);
+  debugLog('[ODIN seekbar] no attach element found; adapter=', getActiveAdapter()?.key);
   return null;
 }
 
@@ -594,7 +595,7 @@ export function updateSeekbarOverlay(
   const effectiveVideoId = currentVideoId ?? lastOverlayVideoId;
 
   if (!extensionEnabled || !seekbarSupported()) {
-    console.debug('[ODIN seekbar] skip: enabled=', extensionEnabled, 'supported=', seekbarSupported(), 'adapter=', getActiveAdapter()?.key);
+    debugLog('[ODIN seekbar] skip: enabled=', extensionEnabled, 'supported=', seekbarSupported(), 'adapter=', getActiveAdapter()?.key);
     document.getElementById(OVERLAY_ID)?.remove();
     return;
   }
@@ -612,7 +613,7 @@ export function updateSeekbarOverlay(
 
   const hasRanges = (rangesByVideoId.get(effectiveVideoId)?.length ?? 0) > 0;
 
-  console.debug('[ODIN seekbar] update videoId=', effectiveVideoId, 'markers=', markers.length, 'processing=', hasProcessing, 'ranges=', hasRanges);
+  debugLog('[ODIN seekbar] update videoId=', effectiveVideoId, 'markers=', markers.length, 'processing=', hasProcessing, 'ranges=', hasRanges);
 
   if (markers.length === 0 && !hasProcessing && !hasRanges) {
     document.getElementById(OVERLAY_ID)?.remove();

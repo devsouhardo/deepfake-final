@@ -83,16 +83,18 @@ jobs:
       # 004/005 are Supabase RLS/triggers that don't apply outside Supabase;
       # 009 is an unrelated, not-yet-applied partitioning migration (see
       # test_check_first_concurrency.py's module docstring for why it's
-      # excluded). auth.users is a minimal stand-in for Supabase's own table,
+      # excluded). Both are documented, with reasons, in migrations/run.py's
+      # EXCLUDED map -- test_migrations.py fails the build if a migration
+      # file is added that isn't either applied by the runner or listed
+      # there. auth.users is a minimal stand-in for Supabase's own table,
       # just enough to satisfy the FK the migrations declare against it.
       - name: Apply check_first/user_accounts schema
         env:
           PGPASSWORD: postgres
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/testdb
         run: |
           psql -h localhost -U postgres -d testdb -c "CREATE SCHEMA IF NOT EXISTS auth; CREATE TABLE IF NOT EXISTS auth.users (id UUID PRIMARY KEY);"
-          for f in 001_check_first 002_user_accounts 003_user_video_checks 006_audio_analysis 007_check_first_thumbnail; do
-            psql -h localhost -U postgres -d testdb -f "migrations/${f}.sql"
-          done
+          uv run python -m migrations.run
 
       - run: uv run pytest
         env:
@@ -125,12 +127,38 @@ jobs:
       - run: pnpm test
       - run: pnpm build
 
+  landing:
+    name: landing
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: landing
+    steps:
+      - uses: actions/checkout@v7
+
+      # package_json_file is resolved from the repo root, not working-directory,
+      # and there is no root package.json — point it at landing's own.
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: landing/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: landing/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+      # tsc -b && vite build — type-checks and builds in one step.
+      - run: pnpm build
+
   deploy:
     name: deploy (production)
     # Only a push landing directly on main (a merge, or a direct push) deploys —
     # never a PR run, even one targeting main. Gated on every test job passing.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [python, backend, extension]
+    needs: [python, backend, extension, landing]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: production
