@@ -219,6 +219,16 @@ deploy_backend() {
     --set-secrets="SUPABASE_JWT_SECRET=SUPABASE_JWT_SECRET:latest,DATABASE_URL=DATABASE_URL:latest,STRIPE_SECRET_KEY=STRIPE_SECRET_KEY:latest,STRIPE_WEBHOOK_SECRET=STRIPE_WEBHOOK_SECRET:latest,STRIPE_PRICE_ID=STRIPE_PRICE_ID:latest"
   )
   gcloud run deploy odin-backend "${flags[@]}"
+
+  # pubsub_client.publish_job needs this to enqueue at all — without it every
+  # POST /v1/videos/{id}/frames 500s inside enqueue_job_if_absent. Idempotent;
+  # re-granting on every deploy protects against the topic ever being
+  # recreated and losing its IAM policy (df-jobs-dlq below doesn't need a
+  # binding here — it's published to only by the Pub/Sub service agent).
+  gcloud pubsub topics add-iam-policy-binding df-jobs \
+    --project="$PROJECT" \
+    --member="serviceAccount:odin-backend@${PROJECT}.iam.gserviceaccount.com" \
+    --role="roles/pubsub.publisher" >/dev/null
 }
 
 deploy_landing() {

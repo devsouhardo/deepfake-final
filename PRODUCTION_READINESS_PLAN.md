@@ -1,10 +1,12 @@
 # Production readiness plan
 
-Status as of 2026-09-06. Tracks the open work after the GCP migration (#23) and Pub/Sub queue
-migration (#35) landed on `dev`. Phases 0–2 are complete; Phase 3 was started with a deliberate
-go-ahead and has redeployed the live stack — `dev` is at `beef426`, all three Cloud Run services
-are on that tip, and `gcp-verify.sh` is clean (33/33). What's left of Phase 3 is the end-to-end
-scan verdict and the post-traffic measurements, both blocked on nothing but doing them.
+Status as of 2026-09-07. Tracks the open work after the GCP migration (#23) and Pub/Sub queue
+migration (#35) landed on `dev`. Phases 0–2 are complete; Phase 3 redeployed the live stack — `dev`
+is at `beef426`, all three Cloud Run services are on that tip, `gcp-verify.sh` is clean
+(33/33 on real infra checks), and a real end-to-end video scan through the extension now returns a
+verdict (after fixing a missing `pubsub.publisher` IAM grant found by that very test — see Phase 3).
+What's left of Phase 3 is only the post-traffic measurements, blocked on nothing but accumulating
+usage.
 
 ---
 
@@ -118,10 +120,10 @@ redeploy is done.
         live log line, real message ID).
   - [x] `docs/gcp-infra.md`'s Memorystore section matches reality; "re-verified on" date updated
         to 2026-09-06.
-  - [ ] An end-to-end scan against the deployed stack produces a verdict — login now works
-        (Google OAuth redirect URL fixed in Supabase; extension rebuilt against the live
-        backend/agent URLs), history loads; a real video scan through the extension is the
-        remaining step.
+  - [x] An end-to-end scan against the deployed stack produces a verdict — login works (Google
+        OAuth redirect URL fixed in Supabase; extension rebuilt against the live backend/agent
+        URLs), history loads, and a real video scan through the extension now returns a verdict
+        (confirmed 2026-09-07, after the `pubsub.publisher` IAM fix below).
 - [ ] Once traffic exists, collect the measurements Phase 2 could not: the latency checkboxes on
       #44/#45, agent request logs reaching Cloud Logging (#46), and the SSE capacity numbers #63
       needs. `scripts/gcp-measure.sh` (read-only, PR #67) is ready to pull these once there's
@@ -142,6 +144,17 @@ don't catch this class of problem, which is itself the reason Phase 3 existed:
   `chromiumapp.org` origin, so Google sign-in fell back to the Site URL's origin instead and Chrome
   failed to intercept the final redirect ("Authorization page could not be loaded"). Fixed by
   adding the build's redirect URL to the allow-list.
+- **`odin-backend`'s service account had no `pubsub.topics.publish` on `df-jobs`** — the topic's
+  IAM policy was completely empty. Every `POST /v1/videos/{id}/frames` 500'd inside
+  `enqueue_job_if_absent` → `publish_job` (`google.api_core.exceptions.PermissionDenied`), which
+  also meant `touch_processing`/`maybe_save_scan_thumbnail` never ran (they're called after the
+  enqueue in `routes/videos.py`) — so this one gap presented as both "scan fails with backend 500"
+  and "thumbnails don't show in history." Fixed by granting `roles/pubsub.publisher` on `df-jobs`
+  directly to `odin-backend@odin-deepfake.iam.gserviceaccount.com`; confirmed via live logs
+  (500 → 200 on `/frames`, no new errors) and a real scan through the extension. Documented in
+  `docs/gcp-infra.md`'s service-account table. Now automated: `deploy_backend()` in
+  `scripts/gcp-deploy.sh` re-grants the binding on every deploy (idempotent), and `gcp-verify.sh`
+  checks it's present — both verified passing.
 
 Also added while wiring this up: **Doppler** (`odin-deepfake` project, `prd` config) now holds
 `scripts/gcp-deploy.sh`'s stable inputs (`SUPABASE_URL`, `SITE_URL`, `CORS_ALLOW_ORIGINS`,

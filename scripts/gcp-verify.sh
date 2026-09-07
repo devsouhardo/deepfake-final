@@ -162,6 +162,22 @@ check_pubsub_audience() {
   fi
 }
 
+check_pubsub_publisher_binding() {
+  local topic="$1" member="$2" has_binding
+  has_binding="$(gcloud pubsub topics get-iam-policy "$topic" --project="$PROJECT" \
+    --format='json' 2>/dev/null | jq -r --arg member "$member" \
+    '.bindings // [] | any(.role == "roles/pubsub.publisher" and (.members // [] | index($member) != null))')" || {
+    fail "pubsub: could not get IAM policy for topic $topic"
+    return
+  }
+
+  if [[ "$has_binding" == "true" ]]; then
+    pass "pubsub: $member has roles/pubsub.publisher on $topic"
+  else
+    fail "pubsub: $member is missing roles/pubsub.publisher on $topic"
+  fi
+}
+
 # --- main -------------------------------------------------------------
 
 main() {
@@ -190,6 +206,10 @@ main() {
   echo "Checking Pub/Sub push audiences..."
   check_pubsub_audience df-jobs-push /v1/jobs/push
   check_pubsub_audience df-jobs-dlq-push /v1/jobs/push/dead-letter
+  echo
+
+  echo "Checking Pub/Sub publisher IAM bindings..."
+  check_pubsub_publisher_binding df-jobs "serviceAccount:odin-backend@${PROJECT}.iam.gserviceaccount.com"
   echo
 
   echo "-----------------------------------------------------------"

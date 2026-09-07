@@ -119,10 +119,20 @@ decision trail.
 
 ## Service accounts
 
-| SA | Email | Project-level roles | Bucket-level roles |
-|---|---|---|---|
-| `odin-agent` | `odin-agent@odin-deepfake.iam.gserviceaccount.com` | `roles/aiplatform.user`, `roles/secretmanager.secretAccessor` | `roles/storage.objectAdmin` on `odin-frames` and `odin-thumbnails` |
-| `odin-backend` | `odin-backend@odin-deepfake.iam.gserviceaccount.com` | `roles/secretmanager.secretAccessor` | `roles/storage.objectAdmin` on `odin-frames` and `odin-thumbnails` |
+| SA | Email | Project-level roles | Bucket-level roles | Topic-level roles |
+|---|---|---|---|---|
+| `odin-agent` | `odin-agent@odin-deepfake.iam.gserviceaccount.com` | `roles/aiplatform.user`, `roles/secretmanager.secretAccessor` | `roles/storage.objectAdmin` on `odin-frames` and `odin-thumbnails` | — |
+| `odin-backend` | `odin-backend@odin-deepfake.iam.gserviceaccount.com` | `roles/secretmanager.secretAccessor` | `roles/storage.objectAdmin` on `odin-frames` and `odin-thumbnails` | `roles/pubsub.publisher` on `df-jobs` |
+
+`roles/pubsub.publisher` on `df-jobs` is what lets `pubsub_client.publish_job` actually enqueue —
+without it, `POST /v1/videos/{id}/frames` 500s on every request (`PermissionDenied` from
+`enqueue_job_if_absent`), which also silently skips `touch_processing`/`maybe_save_scan_thumbnail`
+since both run after the enqueue call. This binding was missing after the Phase 3 redeploy (found
+during first live end-to-end scan, 2026-09-07) and was granted directly on the topic:
+`gcloud pubsub topics add-iam-policy-binding df-jobs --project=odin-deepfake
+--member="serviceAccount:odin-backend@odin-deepfake.iam.gserviceaccount.com"
+--role="roles/pubsub.publisher"`. `scripts/gcp-deploy.sh`'s `deploy_backend()` now re-grants this
+binding on every deploy (idempotent), and `gcp-verify.sh` checks it's present.
 
 `odin-storage` was created, granted bucket bindings, then **deleted** once the HMAC-key path was
 cancelled (it existed only to hold a key that will never be created).
