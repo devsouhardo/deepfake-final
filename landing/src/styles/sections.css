@@ -532,6 +532,47 @@
   margin-top: 1.1rem;
   max-width: 44ch;
 }
+.pricing__toggle {
+  display: inline-flex;
+  gap: 0.25rem;
+  margin-top: clamp(1.5rem, 2.6vw, 2.25rem);
+  padding: 0.25rem;
+  border-radius: var(--r-full);
+  background: var(--paper);
+  box-shadow: 0 0 0 1px var(--ink-200) inset;
+}
+.pricing__toggle-opt {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.55rem 1.1rem;
+  border: none;
+  border-radius: var(--r-full);
+  background: transparent;
+  color: var(--ink-700);
+  font-family: var(--font);
+  font-size: var(--t-small);
+  font-weight: 500;
+  letter-spacing: var(--track);
+  cursor: pointer;
+  transition: background 0.2s var(--ease), color 0.2s var(--ease);
+}
+.pricing__toggle-opt.is-active {
+  background: var(--blue);
+  color: var(--white);
+}
+.pricing__save {
+  padding: 0.15rem 0.5rem;
+  border-radius: var(--r-chip);
+  background: var(--blue-wash);
+  color: var(--blue);
+  font-size: var(--t-tiny);
+  font-weight: 600;
+}
+.pricing__toggle-opt.is-active .pricing__save {
+  background: oklch(1 0 0 / 0.2);
+  color: var(--white);
+}
 .pricing__grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
