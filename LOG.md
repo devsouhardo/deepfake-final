@@ -36,3 +36,11 @@ gate). Backend suite 129→146 passed, agent 62→65. Code-complete only: nothin
 against a running stack yet, and the owed verification is listed in the loop README.
 Refs: domains/audit-remediation/README.md (new), docs/local-env-breaks-backend-tests.md (new),
 ARCHITECTURE.md + LOG.md + signals/ + docs/ + domains/ (knowledge base bootstrap).
+
+## 2026-09-07 · wave 1 of #87 closed; owed verification split into #97 · #ops
+What: Closed #92, #78, #82, #79, #85 after merging to `dev` and pushing (CI green, run
+34141941783). Their acceptance criteria were never run against a real stack, so that proof
+moved to #97 rather than being lost on close. Corrected two wave-2 briefs that wave 1 had
+invalidated: #83's migration number (`011` was taken by #92's renumbering, now `012`) and
+#88's hazard of classifying #82's deadline exception as retryable.
+Refs: domains/audit-remediation/README.md, issues #97 (new), #87, #83, #88.

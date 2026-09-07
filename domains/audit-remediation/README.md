@@ -18,18 +18,15 @@ subagents in isolated worktrees, and merges back serially.
 Wave 1 is merged to `dev` but **not yet proven against a running stack** — see "Owed
 verification" below. Wave 2 (#81, #83, #86, #88, #94) is unblocked whenever that is settled.
 
-## Owed verification — wave 1 is code-complete, not done
-No worker could load a Chrome extension, hold two real tokens, or make real Gemini calls, so
-every acceptance criterion below is still unproven. None of these are known failures; they
-are untested claims.
-- [ ] #78 — cross-user job id returns 404 against the running backend with two real tokens;
-      a real extension scan still completes end to end
-- [ ] #79 — service-worker console shows no token material across a real OAuth round trip,
-      and no frame data URLs during a real scan (screenshots)
-- [ ] #82 — wall-clock timing against the running agent, and confirmation that a normal scan
-      is not clipped (recorded p95 is 2282ms, warm; the agent scales to zero)
-- [ ] #85 — `curl -i` transcript of `/v1/me/checks`, thumbnails rendering in the extension
-- [ ] #92 — GitHub Actions has never run the new migration job; nothing was pushed
+## Owed verification — tracked in #97
+Wave 1 shipped with unit-test proof only; no acceptance criterion was exercised against a
+running stack. Those five issues are closed, and the owed proof lives in **#97** so it did
+not get lost with them. #92's CI half is already done (Actions run `34141941783` applied 8
+migrations); what remains there is pointing the runner at the real database.
+
+The highest-value item is #78: **#81 builds on the same `redis_store.py` surface and wave 3's
+spend chain sits on top of #81**, so an unverified #78 is carried risk for everything after
+it.
 
 ## Backlog
 
@@ -40,9 +37,13 @@ are untested claims.
 - [x] #79 extension: stop console-logging Supabase tokens
 - [x] #85 thumbnail gate mismatch — ran after #78, as planned
 
-**Wave 2 — unblocked by wave 1**
-- [ ] #81 stranded `running` jobs (needs #78) · #83 `scan_id` (needs #92) · #86 base64 422
-      (needs #85) · #88 retry class (needs #82) · #94 landing CI
+**Wave 2 — every dependency now satisfied**
+Run **#81, #88, #86, #94 in parallel, then #83**. The only real conflicts inside wave 2 are
+#83↔#86 on `contracts.py` and #83↔#94 on `ci.yml` — and the latter disappeared once #83 was
+corrected, since #92's runner discovers migrations without a workflow edit.
+- [ ] #81 stranded `running` jobs · #88 retry classification · #86 base64 422 · #94 landing CI
+- [ ] #83 `scan_id` — runs last; brief corrected on 2026-09-07 (migration is `012_`, not
+      `011_`, which #92's renumbering already took)
 
 **Wave 3 — spend chain, STRICTLY SERIAL**
 - [ ] #91 → #89 → #90. Do not parallelize; all touch `job_runner.py` and the Gemini counter.
