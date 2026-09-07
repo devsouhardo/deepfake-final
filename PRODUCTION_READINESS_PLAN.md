@@ -241,10 +241,11 @@ Supabase database (via `asyncpg` directly against the production `DATABASE_URL`,
 `statement_cache_size=0` for Supavisor transaction-pooler mode — same handling as `db.py`'s
 `DATABASE_USE_TRANSACTION_POOLER` fix). Verified live: `public.stripe_webhook_events` exists with
 the expected columns (`event_id` PK, `event_type`, `processed_at`) and both indexes
-(`stripe_webhook_events_pkey`, `idx_stripe_webhook_events_processed_at`). Remaining step:
-`scripts/gcp-deploy.sh backend all` still needs to run to actually ship the
-`MAX_FRAMES_UPLOAD_BYTES`/quota-reconciliation/webhook code that depends on this table — the
-migration alone doesn't deploy the code that uses it.
+(`stripe_webhook_events_pkey`, `idx_stripe_webhook_events_processed_at`). The code that depends on
+this table has since shipped too — PR #71's merge to `main` deployed all of Phase 4
+(`MAX_FRAMES_UPLOAD_BYTES`, quota reconciliation, the webhook fix) via the CI/CD auto-deploy set up
+the same day (see the Reference section below); `gcp-verify.sh` confirmed 34/34 clean immediately
+after. Nothing left outstanding here.
 
 ## Deferred from Phase 2 (tracked, deliberately not done)
 
