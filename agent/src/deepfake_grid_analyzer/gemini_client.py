@@ -4,6 +4,7 @@ import re
 import time
 
 from google import genai
+from google.genai import errors as genai_errors
 from google.genai import types
 from tenacity import retry, retry_if_exception_type, stop_after_attempt, wait_exponential
 
@@ -104,6 +105,30 @@ def _build_bounds_hint(total_frames: int | None = None, frame_bounds: tuple[int,
     )
 
 
+# HTTP status codes on a google.genai.errors.ClientError that mean a different model
+# cannot plausibly fix the failure, so retrying against the fallback model (and letting
+# tenacity retry the whole thing again) just repeats the same failure for a wasted call:
+#   400 INVALID_ARGUMENT   -- malformed request, same payload either model
+#   401 UNAUTHENTICATED    -- bad/missing credentials, not model-specific
+#   403 PERMISSION_DENIED  -- caller lacks access, not model-specific
+#   429 RESOURCE_EXHAUSTED -- quota exhaustion, switching models doesn't restore quota
+# Deliberately excludes 404 NOT_FOUND: that is how the SDK reports "this model isn't
+# served on this platform" (#24), which the fallback model is specifically there to fix.
+# The genai SDK does not raise a typed error for a safety-blocked response -- it comes
+# back as a normal response with empty .text -- so safety blocks never reach this
+# classification and are handled by the existing empty-response check instead.
+_PERMANENT_CLIENT_ERROR_CODES = frozenset({400, 401, 403, 429})
+
+
+def _is_permanent_gemini_error(exc: Exception) -> bool:
+    """True if the fallback model (and tenacity's retry) should be skipped for this
+    failure. Only classifies typed google.genai errors, which carry a real HTTP status
+    in .code -- everything else (network errors, timeouts, our own GeminiAnalysisError
+    from an already-failed fallback attempt) is treated as possibly transient, matching
+    the fallback/retry behavior this codebase already relied on for those cases."""
+    return isinstance(exc, genai_errors.ClientError) and exc.code in _PERMANENT_CLIENT_ERROR_CODES
+
+
 def _generate_content_with_fallback(
     client: genai.Client,
     settings: Settings,
@@ -122,7 +147,9 @@ def _generate_content_with_fallback(
             contents=contents,
             config=config,
         )
-    except Exception:
+    except Exception as exc:
+        if _is_permanent_gemini_error(exc):
+            raise
         if not settings.gemini_fallback_model or settings.gemini_fallback_model == settings.gemini_model:
             raise
         _check_deadline(deadline)
@@ -135,6 +162,8 @@ def _generate_content_with_fallback(
                 config=config,
             )
         except Exception as fallback_exc:
+            if _is_permanent_gemini_error(fallback_exc):
+                raise
             raise GeminiAnalysisError(
                 f"Gemini primary model '{settings.gemini_model}' failed and fallback model "
                 f"'{settings.gemini_fallback_model}' also failed"
