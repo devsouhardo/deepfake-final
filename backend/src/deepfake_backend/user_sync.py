@@ -42,7 +42,8 @@ async def sync_user_tables_after_job(
 
     uid = uid_from_job_data(data)
     video_uuid = video_uuid_from_job(video_id=data.get("video_id", ""), uid=uid)
-    session = await sessions.find_latest_session(user_id, video_uuid)
+    scan_id = data.get("scan_id") or None
+    session = await sessions.find_latest_session(user_id, video_uuid, scan_id=scan_id)
     if session is None:
         return None
 
@@ -87,6 +88,10 @@ async def sync_user_tables_after_job(
             checked_to_second=checked_to,
             session_status=status,
         )
+        if status in ("completed", "interrupted"):
+            await sessions.interrupt_stale_started_sessions(
+                user_id, video_uuid, resolved_session_id=session_id
+            )
         await job_store.invalidate_user_check_history_cache(user_id)
         if status == "completed" and result:
             await accounts.record_result_counters(user_id, result_shown=result)
