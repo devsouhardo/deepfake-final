@@ -319,3 +319,31 @@ class UserAccountsStore:
                 user_id,
                 customer_id,
             )
+
+    async def claim_stripe_event(self, event_id: str, event_type: str) -> bool:
+        """Atomically record a Stripe webhook event id as processed.
+
+        Stripe delivers webhooks at-least-once, so the same event id can arrive
+        more than once. Returns True if this call is the first to claim
+        event_id (caller should dispatch it), False if it was already claimed
+        (caller should skip dispatch -- it's a duplicate delivery).
+        """
+        async with self._pool.acquire() as conn:
+            result = await conn.execute(
+                """
+                INSERT INTO public.stripe_webhook_events (event_id, event_type)
+                VALUES ($1, $2)
+                ON CONFLICT (event_id) DO NOTHING
+                """,
+                event_id,
+                event_type,
+            )
+        return result == "INSERT 0 1"
+
+    async def release_stripe_event(self, event_id: str) -> None:
+        """Undo a claim after dispatch failed, so Stripe's retry can reprocess it."""
+        async with self._pool.acquire() as conn:
+            await conn.execute(
+                "DELETE FROM public.stripe_webhook_events WHERE event_id = $1",
+                event_id,
+            )
