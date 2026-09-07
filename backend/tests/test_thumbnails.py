@@ -28,7 +28,11 @@ def _frames_body(**overrides: object) -> FramesUploadBody:
 async def test_maybe_save_scan_thumbnail_uploads_without_supabase_url(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    settings = Settings(gcs_thumbnails_bucket="thumbnails", supabase_url="")
+    settings = Settings(
+        gcs_thumbnails_bucket="thumbnails",
+        thumbnail_cdn_base="https://example.test",
+        supabase_url="",
+    )
     assert settings.supabase_url == ""
 
     uploaded: dict[str, object] = {}
