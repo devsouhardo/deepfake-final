@@ -127,12 +127,38 @@ jobs:
       - run: pnpm test
       - run: pnpm build
 
+  landing:
+    name: landing
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: landing
+    steps:
+      - uses: actions/checkout@v7
+
+      # package_json_file is resolved from the repo root, not working-directory,
+      # and there is no root package.json — point it at landing's own.
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: landing/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: landing/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+      # tsc -b && vite build — type-checks and builds in one step.
+      - run: pnpm build
+
   deploy:
     name: deploy (production)
     # Only a push landing directly on main (a merge, or a direct push) deploys —
     # never a PR run, even one targeting main. Gated on every test job passing.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [python, backend, extension]
+    needs: [python, backend, extension, landing]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: production
