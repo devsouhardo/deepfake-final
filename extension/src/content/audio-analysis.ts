@@ -1,4 +1,5 @@
 import type { AudioAnalysisRequestMessage, Platform, VerifyResult } from '../shared/types';
+import { debugLog } from '../shared/debug';
 import {
   odinPillAudioClean,
   odinPillAudioDeepfake,
@@ -58,13 +59,13 @@ export function startAudioCapture(
   try {
     const captureStream = (media as HTMLVideoElement & { captureStream?: () => MediaStream }).captureStream;
     if (typeof captureStream !== 'function') {
-      console.log('[ODIN] Audio capture skipped: captureStream unavailable', { videoId, platform });
+      debugLog('[ODIN] Audio capture skipped: captureStream unavailable', { videoId, platform });
       return;
     }
     const stream = captureStream.call(media);
     const audioTracks = stream.getAudioTracks();
     if (audioTracks.length === 0) {
-      console.log('[ODIN] Audio capture skipped: no audio tracks', { videoId, platform });
+      debugLog('[ODIN] Audio capture skipped: no audio tracks', { videoId, platform });
       return;
     }
     const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
@@ -90,9 +91,9 @@ export function startAudioCapture(
     });
     recorder.start(1000);
     contentStore.activeAudioCaptureSession = session;
-    console.log('[ODIN] Starting audio capture:', { scanId, videoId, platform, mimeType });
+    debugLog('[ODIN] Starting audio capture:', { scanId, videoId, platform, mimeType });
   } catch (err) {
-    console.log('[ODIN] Audio capture unavailable (DRM or unsupported):', err instanceof Error ? err.message : String(err));
+    debugLog('[ODIN] Audio capture unavailable (DRM or unsupported):', err instanceof Error ? err.message : String(err));
   }
 }
 
@@ -177,7 +178,7 @@ export function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
       const base64 = btoa(binary);
 
       pushAnalysisPillFact(odinPillAudioSending());
-      console.log('[ODIN] Sending audio for analysis:', {
+      debugLog('[ODIN] Sending audio for analysis:', {
         video_id: audioSession.videoId,
         scan_id: audioSession.scanId,
         duration_seconds: durationSeconds,
@@ -222,7 +223,7 @@ export function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
         return;
       }
 
-      console.log('[ODIN] Audio analysis result:', {
+      debugLog('[ODIN] Audio analysis result:', {
         video_id: audioSession.videoId,
         scan_id: audioSession.scanId,
         ok: response?.ok === true,

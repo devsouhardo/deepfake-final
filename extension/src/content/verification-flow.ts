@@ -8,6 +8,7 @@ import type {
   VideoMetadataPayload
 } from '../shared/types';
 import { USE_BACKEND_ORCHESTRATOR } from '../shared/config';
+import { debugLog } from '../shared/debug';
 import { SUPABASE_SESSION_STORAGE_KEY } from '../shared/storage-keys';
 import { checkFirstToVerifyResult } from '../shared/trust';
 import { isSupportedVideoPageUrl } from '../shared/platform';
@@ -87,7 +88,7 @@ export function measureCheckFirstTiming(from: string, to: string): void {
     const entries = performance.getEntriesByName(`${CHECK_FIRST_TIMING}:${from}->${to}`);
     const last = entries[entries.length - 1];
     if (last) {
-      console.debug('[ODIN] timing', `${from}->${to}`, `${last.duration.toFixed(1)}ms`);
+      debugLog('[ODIN] timing', `${from}->${to}`, `${last.duration.toFixed(1)}ms`);
     }
   } catch {
     // ignore
@@ -181,12 +182,12 @@ export async function prefetchCheckFirst(
       markCheckFirstTiming('prefetch-done');
       measureCheckFirstTiming('prefetch-start', 'prefetch-done');
     } catch (err) {
-      console.debug('[ODIN] check_first prefetch skipped:', err);
+      debugLog('[ODIN] check_first prefetch skipped:', err);
     } finally {
       inFlight.delete(videoUuid);
     }
   } catch (err) {
-    console.debug('[ODIN] check_first prefetch failed:', err);
+    debugLog('[ODIN] check_first prefetch failed:', err);
   }
 }
 
@@ -227,7 +228,7 @@ export function requestCheckStartInBackground(
   platform: Platform
 ): void {
   void requestCheckStart(media, metadata, platform).catch((err) => {
-    console.debug('[ODIN] background check/start failed:', err);
+    debugLog('[ODIN] background check/start failed:', err);
   });
 }
 
@@ -843,7 +844,7 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
 
 
   const signature = await signatureFor(media, mediaUrl, frameDataUrl);
-  console.log('[ODIN] Starting verification for:', { mediaUrl, hasFrame: !!frameDataUrl, signature });
+  debugLog('[ODIN] Starting verification for:', { mediaUrl, hasFrame: !!frameDataUrl, signature });
   const now = Date.now();
   const mediaVerificationState =
     contentStore.verificationState.get(media) ?? {
@@ -853,7 +854,7 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
     };
 
   if (mediaVerificationState.inFlight) {
-    console.log('[ODIN] Verification already in flight');
+    debugLog('[ODIN] Verification already in flight');
     return;
   }
 
@@ -904,7 +905,7 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
     if (contentStore.extensionContextInvalid) {
       contentStore.contextRecoveryAttempts = 0;
       contentStore.extensionContextInvalid = false;
-      console.log('[ODIN] Extension context recovered successfully');
+      debugLog('[ODIN] Extension context recovered successfully');
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -1039,7 +1040,12 @@ export async function sendVerifyMessage(message: VerifyMediaMessage): Promise<Ve
     throw new Error('Extension context invalidated.');
   }
 
-  console.log('[ODIN] Sending verify message:', message);
+  debugLog('[ODIN] Sending verify message:', {
+    type: message.type,
+    mediaId: message.payload.mediaId,
+    mediaType: message.payload.mediaType,
+    hasFrame: Boolean(message.payload.frameDataUrl)
+  });
 
   // Create a timeout so the badge doesn't stay "Checking" forever
   const timeout = new Promise<never>((_, reject) =>
@@ -1054,7 +1060,7 @@ export async function sendVerifyMessage(message: VerifyMediaMessage): Promise<Ve
       browser.runtime.sendMessage(message),
       timeout
     ]);
-    console.log('[ODIN] Got response from service worker:', response);
+    debugLog('[ODIN] Got response from service worker:', response);
     return response as VerifyResult;
   } catch (err) {
     const errorMsg = err instanceof Error ? err.message : String(err);

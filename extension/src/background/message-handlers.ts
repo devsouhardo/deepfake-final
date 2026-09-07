@@ -11,6 +11,7 @@ import type {
 import { AGENT_BATCH_TIMEOUT_MS, USE_BACKEND_ORCHESTRATOR } from '../shared/config';
 import { PENDING_ACCOUNT_FOCUS_KEY } from '../shared/storage-keys';
 import { checkFirstToVerifyResult } from '../shared/trust';
+import { debugLog } from '../shared/debug';
 import { postAudioThroughBackend, postCheckStart, fetchCheckFirst, clearSupabaseSession, storeSupabaseSession } from './backend-client';
 import { postAudioToAgent } from './agent-client';
 import { handleVideoFramesBatch } from './check-first-sync';
@@ -86,12 +87,12 @@ async function handleAudioAnalysis(
 
 export function registerMessageHandlers(): void {
   browser.runtime.onMessage.addListener((message: RuntimeMessage, sender, sendResponse) => {
-    console.log('[ODIN] Service Worker received message:', message);
+    debugLog('[ODIN] Service Worker received message:', message.type);
 
     if (message.type === 'VIDEO_METADATA') {
       void (async () => {
         try {
-          console.log('[ODIN] Metadata payload:', {
+          debugLog('[ODIN] Metadata payload:', {
             timestamp: new Date().toISOString(),
             ...message.payload
           });
@@ -257,7 +258,7 @@ export function registerMessageHandlers(): void {
     void (async () => {
       try {
         const result = buildAgentOnlyVerifyResult(message.payload);
-        console.log('[ODIN] Verification result:', result);
+        debugLog('[ODIN] Verification result:', result);
 
         if (sender.tab?.id) {
           await updateTabIcon(sender.tab.id, result.trustLevel).catch(() => {});
