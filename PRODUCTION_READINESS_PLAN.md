@@ -191,18 +191,55 @@ secrets into Secret Manager as new versions before deploy, so Cloud Run still re
 `AGENT_BASE_URL`, `PUBSUB_PUSH_AUDIENCE`) deliberately stay out of Doppler — the script computes
 those fresh every run, which is the whole point of #55's fix. — PR #70
 
-## Phase 4 — P2 cleanup (not blocking, do opportunistically)
+## Phase 4 — P2 cleanup (not blocking, do opportunistically) — **DONE**
 
-- [ ] **#50** Thumbnails are dead in production — GCS upload and URL-building are still gated on
+All five landed 2026-09-07, implemented in parallel by five isolated Claude Sonnet (high-effort)
+workers via Orca orchestration, each in its own top-level worktree off `dev` with disjoint file
+ownership to guarantee conflict-free merges — confirmed: all five `git merge --no-ff` merges into
+`dev` were clean with zero conflicts, and the full test suite (125 backend + 62 agent + 7 common,
+0 failures) passes on the merged result.
+
+- [x] **#50** Thumbnails are dead in production — GCS upload and URL-building are still gated on
       `SUPABASE_URL`, leftover coupling from the pre-GCS era.
-- [ ] **#51** Gemini daily circuit breaker undercounts real calls by up to 6x and leaks counts on
+      Fixed: `thumbnail_public_url()` (storage.py) no longer falls back to building a broken
+      Supabase Storage URL against the GCS bucket when `THUMBNAIL_CDN_BASE` is unset — it now
+      raises loudly instead of silently 404ing. `maybe_save_scan_thumbnail` and the history-listing
+      URL population (helpers.py) now gate solely on `GCS_THUMBNAILS_BUCKET`, matching the actual
+      upload-time precondition instead of an unrelated Supabase setting.
+- [x] **#51** Gemini daily circuit breaker undercounts real calls by up to 6x and leaks counts on
       retries — not a reliable budget control today.
-- [ ] **#52** Stripe webhook: bad signature returns 500 (Stripe retries for days), and events are
+      Fixed: confirmed the real worst-case multiplier is 6x (3 tenacity attempts × up to 2 calls
+      each for primary+fallback model). The agent now tracks real Gemini calls per request
+      (`gemini_call_count` in its response) and the backend reconciles the Redis daily counter to
+      that real count in `job_runner.py`/`redis_store.py` (new `JobStore.adjust_gemini_quota`),
+      releasing the reservation entirely on a lost claim-job race or network failure so a retry
+      doesn't inflate the counter for a call that may never have happened.
+- [x] **#52** Stripe webhook: bad signature returns 500 (Stripe retries for days), and events are
       not idempotent despite at-least-once delivery.
-- [ ] **#53** Frame upload endpoint has no size/count cap — unbounded body buffered in memory
+      Fixed: signature/secret failures now return 400 instead of an unhandled 500. Idempotency
+      added via a new Postgres table (`backend/migrations/010_stripe_webhook_events.sql`, written
+      but not applied to production — needs a manual `psql`/Supabase SQL Editor run) and
+      `UserAccountsStore.claim_stripe_event`/`release_stripe_event`, so a redelivered event id is
+      not re-dispatched.
+- [x] **#53** Frame upload endpoint has no size/count cap — unbounded body buffered in memory
       (the audio path got one, this didn't).
-- [ ] **#54** Container hardening: both images run as root, ship build tooling into the runtime
+      Fixed: `upload_frames` now does a manual capped read (`_read_request_capped`, mirroring the
+      audio path's `_read_capped`) with an immediate `Content-Length` pre-check, new
+      `MAX_FRAMES_UPLOAD_BYTES` setting (48MB, reasoned from the extension's real 20-frame batch
+      size), plus a `MAX_FRAMES_PER_BATCH` (50) ceiling on `FramesUploadBody` as defense-in-depth.
+- [x] **#54** Container hardening: both images run as root, ship build tooling into the runtime
       layer, and declare no `HEALTHCHECK`.
+      Fixed: both Dockerfiles converted to multi-stage builds (builder installs `uv`/runs
+      `uv sync`; runtime stage copies only the `.venv` + `src`, not `uv` itself), run as a non-root
+      `appuser`, and declare a stdlib-Python `HEALTHCHECK` against `/health`. Actually built and ran
+      both images locally to verify (non-root confirmed via `docker exec whoami`, `uv` absence
+      confirmed, healthcheck reaches `Status: healthy` — backend correctly 503s without a Redis
+      dependency present, confirmed as existing app behavior not a regression).
+
+**Not yet done, follow-up needed:** the new Stripe idempotency migration
+(`010_stripe_webhook_events.sql`) has not been applied to the live Supabase database — do that
+before relying on the dedup behavior in production. `scripts/gcp-deploy.sh backend all` will then
+pick up the new `MAX_FRAMES_UPLOAD_BYTES`/quota-reconciliation/webhook code on the next redeploy.
 
 ## Deferred from Phase 2 (tracked, deliberately not done)
 
@@ -227,6 +264,15 @@ those fresh every run, which is the whole point of #55's fix. — PR #70
 - Phase 1 via PR #58: #47.
 - Phase 2 via PRs #59 (#43, #48), #60 (#44, #45), #61 (#46, #49), #65 (follow-up gaps).
 - Phase 3 via PRs #66 (#64 timeout fix), #67 (`gcp-measure.sh` + infra-doc prep), #68 (`/health`
-  rename), #69 (`DATABASE_USE_TRANSACTION_POOLER`), #70 (Doppler wiring).
-- Test baseline on `dev`: backend 113 with Postgres / 105 without, agent 56, common 7,
-  extension 10 — plus `compile` and `build`.
+  rename), #69 (`DATABASE_USE_TRANSACTION_POOLER`), #70 (Doppler wiring); direct commits `59cf8eb`
+  (`pubsub.publisher` IAM fix), `3c96505` (`gcp-measure.sh` repair).
+- Phase 4 via direct merges (no PRs — five parallel worktrees merged straight to `dev`,
+  2026-09-07): #50 (`d1798fc`), #51 (`336e9d4`), #52 (`3a6cf41`), #53 (`fc24156`), #54 (`51590c1`).
+- Test baseline on `dev` (post-Phase-4): backend 125 passed / 8 skipped without a real Postgres
+  (`TEST_DATABASE_URL` unset — CI's `postgres:16-alpine` service covers those), agent 62, common 7,
+  extension 10 — plus `compile` and `build`. Note: backend tests must run with a real
+  `USER_DB_ENABLED` value (unset, or explicit `false`) — a local `backend/.env` with
+  `USER_DB_ENABLED=true` (gitignored, common for manual dev-server runs) will make
+  `_enforce_account_gates`-covered tests fail with 401 since pydantic-settings loads `.env` by
+  default; this is pre-existing and unrelated to any Phase 3/4 change, just a footgun worth knowing
+  about when running the suite locally.
