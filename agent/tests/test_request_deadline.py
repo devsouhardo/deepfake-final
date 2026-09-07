@@ -80,6 +80,38 @@ def test_deadline_blocks_fallback_once_it_has_passed(tmp_path: Path) -> None:
     assert tracker.count == 1
 
 
+def test_deadline_already_expired_is_not_retried_and_not_converted_to_fallback(tmp_path: Path) -> None:
+    """Companion to #88's retry classification: a deadline that has already
+    passed before the first attempt must surface as RequestDeadlineExceededError
+    with zero real calls -- not get treated as a retryable failure and not get a
+    fallback-model attempt, even though a fallback model is configured. #88's
+    exception classification runs entirely inside the except block of
+    _generate_content_with_fallback's primary attempt, which this deadline check
+    (deliberately placed before that try) must never reach."""
+    grid = _make_grid(tmp_path / "grid_001.png")
+    fake_client = _ScriptedClient([(0.0, "unused -- must never be called")])
+    tracker = GeminiCallTracker()
+    deadline = time.monotonic() - 1.0
+
+    with pytest.raises(RequestDeadlineExceededError):
+        analyze_grids_with_gemini(
+            [grid],
+            Settings(
+                gemini_api_key="test-key",
+                gemini_model="gemini-3.1-flash-lite-preview",
+                request_timeout_seconds=90,
+                gemini_fallback_model="gemini-3-flash-preview",
+            ),
+            client=fake_client,
+            frame_bounds=(1, 20),
+            call_tracker=tracker,
+            deadline=deadline,
+        )
+
+    assert fake_client.models.calls == 0
+    assert tracker.count == 0
+
+
 def test_deadline_blocks_second_tenacity_attempt_and_reports_real_call_count(tmp_path: Path) -> None:
     """Primary fails fast, fallback sleeps past the deadline before also
     failing -- tenacity must not start a second retry attempt once the
