@@ -150,6 +150,13 @@ jobs:
 
       - uses: google-github-actions/setup-gcloud@v2
 
+      # Audit trail: which identity actually deployed, plus an unsuppressed
+      # sanity check — gcp-deploy.sh's own preflight swallows the real gcloud
+      # error behind a generic "cannot access project" message.
+      - run: |
+          gcloud auth list
+          gcloud projects describe odin-deepfake
+
       - run: gcloud auth configure-docker us-central1-docker.pkg.dev --quiet
 
       - uses: dopplerhq/cli-action@v3
