@@ -236,10 +236,15 @@ ownership to guarantee conflict-free merges — confirmed: all five `git merge -
       confirmed, healthcheck reaches `Status: healthy` — backend correctly 503s without a Redis
       dependency present, confirmed as existing app behavior not a regression).
 
-**Not yet done, follow-up needed:** the new Stripe idempotency migration
-(`010_stripe_webhook_events.sql`) has not been applied to the live Supabase database — do that
-before relying on the dedup behavior in production. `scripts/gcp-deploy.sh backend all` will then
-pick up the new `MAX_FRAMES_UPLOAD_BYTES`/quota-reconciliation/webhook code on the next redeploy.
+**Follow-up applied 2026-09-07:** `010_stripe_webhook_events.sql` has been run against the live
+Supabase database (via `asyncpg` directly against the production `DATABASE_URL`, with
+`statement_cache_size=0` for Supavisor transaction-pooler mode — same handling as `db.py`'s
+`DATABASE_USE_TRANSACTION_POOLER` fix). Verified live: `public.stripe_webhook_events` exists with
+the expected columns (`event_id` PK, `event_type`, `processed_at`) and both indexes
+(`stripe_webhook_events_pkey`, `idx_stripe_webhook_events_processed_at`). Remaining step:
+`scripts/gcp-deploy.sh backend all` still needs to run to actually ship the
+`MAX_FRAMES_UPLOAD_BYTES`/quota-reconciliation/webhook code that depends on this table — the
+migration alone doesn't deploy the code that uses it.
 
 ## Deferred from Phase 2 (tracked, deliberately not done)
 
