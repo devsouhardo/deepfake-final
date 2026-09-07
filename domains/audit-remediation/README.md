@@ -32,6 +32,13 @@ it.
 
 ## Backlog
 
+- [ ] `gemini_call_count` is structurally unobservable via `GET /v1/jobs/{id}` for a
+      deadline-expiry (504) outcome — `job_runner.py` only ever writes `agent_response` on a
+      200; a failed/redelivered job's real call count only ever surfaces in the agent's own
+      Cloud Run logs. Found verifying #82 for #97 ([[97-wave1-verification-82]]); not a bug
+      (system still functions correctly), but worth a product decision on whether
+      deadline-expiry runs should persist their call count for audit/spend-tracking purposes.
+
 **Wave 1 — gates, parallel-safe — MERGED 2026-09-07**
 - [x] #92 migrations: dedupe `006`, add runner + `schema_migrations`, CI applies all
 - [x] #78 job status/stream auth + ownership check + per-user stream cap
@@ -70,6 +77,10 @@ filed as #100, worked around it to complete the actual adoption.
 [[97-wave1-verification-85]] — parallel Orca worker confirmed the startup validator crashes
 correctly, then proved item 1's live-200 scenario is structurally unreachable (same import-time
 Settings() call that crashes for item 3) rather than forcing an artificial pass.
+[[97-wave1-verification-82]] — parallel Orca worker confirmed a genuine cold start stays well
+inside the 35s deadline; could not force a live deadline trip (real Gemini calls are too fast
+at the product's own limits) and found gemini_call_count is structurally unobservable via the
+job API for a deadline-expiry outcome regardless.
 
 ## Metrics
 `metrics/` — TBD. The number that matters is children closed / 18 and whether Gemini daily
@@ -83,3 +94,4 @@ spend stays bounded through wave 3.
 2026-09-08 | #97 verification, #79 — realized the extension had only been run under `pnpm dev`, which doesn't exercise this fix at all (`debugLog()` is gated on `import.meta.env.DEV`, true in dev mode). Built production (`pnpm build`) instead: the build-time no-raw-console.log guard passed clean (a whole-codebase assertion, not a one-session sample), and a source+bundle audit confirmed no token or frame-data-URL reaches any `console.*` call — the two remaining `console.log`s in the bundle are the allowlisted `check-first-sync.ts` summaries (sizes/verdicts, no tokens) and vendored `@supabase/realtime-js` internals gated off by default. Sign-in/scan/history all independently confirmed already via #78's session; billing checkout/portal itself wasn't separately exercised. **Not verified**: a live screenshot of the actual console during a real OAuth round trip — the static coverage is broader (whole tree, guard-enforced) but isn't the same as watching it happen. Evidence: [[97-wave1-verification-79]].
 2026-09-08 | #97 verification, #92 — dispatched #82 and #85 to two parallel Orca/Claude workers (run `run_c7afe53c1760`) while handling #92 directly, since #97's own text flags production DB adoption as needing to be watched live rather than delegated unsupervised. Found the runner itself (`migrations/run.py`) can't connect to the real pooled `DATABASE_URL` at all — plain `asyncpg.connect()` hits `DuplicatePreparedStatementError` against Supabase's transaction-mode pgbouncer, a gap the app's own `db.py` already handles (`statement_cache_size=0`) but the standalone script never picked up. Filed as **#100** rather than patched inline. Completed the actual adoption with an out-of-band script mirroring the runner's exact logic plus that one connection flag: all 9 non-excluded migrations applied cleanly in one pass against production, `schema_migrations` now reflects the true set, spot-checked against real columns. Evidence: [[97-wave1-verification-92]].
 2026-09-08 | #97 verification, #85 (parallel worker) — worker-start dispatched a Claude worker for #85's items 1 and 3 while the coordinator ran #92 and a second worker ran #82. Confirmed item 3 (startup validator refuses to boot) with a real `--no-traffic` deploy attempt and Cloud Run logs showing the actual pydantic `ValidationError`. For item 1, rather than forcing a live 200-with-null-thumbnail, the worker proved it's structurally unreachable: `main.py` builds the app via the same import-time `Settings()` call that crashes for item 3, so no live revision can be both mismatched and serving traffic — confirmed empirically (curl against the mismatched revision's own URL returned 503, never reached the app), then verified the equivalent at the only reachable level (`test_thumbnail_url_gating.py`, 4/4 passing). Live traffic never moved off `odin-backend-00017-wlb` at any point (checked at every gcloud step); one harmless 0%-traffic revision remains, an artifact of Cloud Run's "can't delete the latest revision" rule, config-identical to the live one. Evidence: [[97-wave1-verification-85]].
+2026-09-08 | #97 verification, #82 (parallel worker) — confirmed the 35s deadline chain against live code+config (no override anywhere). Item 2 solidly verified with a genuinely observed cold start (Cloud Run "Starting new instance" log, 6.1s total, well under 35s). Item 1 only partially verified: real Gemini calls (gemini-3.5-flash-lite) stay 1–4s even at the product's own 50-frame/batch ceiling, so a live deadline trip couldn't be organically forced without malformed input or a code change (out of scope) — confirmed requests never hang, did not confirm the deadline itself firing live. Item 3 turned into a structural finding rather than a result: a 504 is never persisted to `agent_response` (job_runner.py reverts non-200s to `queued` for redelivery), so `gemini_call_count` is unobservable via the job API for a deadline-expiry outcome regardless of whether one occurs — added to the backlog above rather than filed as a bug, since the system still behaves correctly. Evidence: [[97-wave1-verification-82]].
