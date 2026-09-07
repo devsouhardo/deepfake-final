@@ -3,7 +3,7 @@ from __future__ import annotations
 from functools import lru_cache
 
 from dotenv import load_dotenv
-from pydantic import AliasChoices, Field, field_validator
+from pydantic import AliasChoices, Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 load_dotenv()
@@ -146,6 +146,21 @@ class Settings(BaseSettings):
                 return False
             return lo in {"1", "true", "yes", "on"}
         return bool(v)
+
+    @model_validator(mode="after")
+    def _require_thumbnail_cdn_base_with_bucket(self) -> Settings:
+        # Only enforced when GCS_THUMBNAILS_BUCKET is explicitly configured (env or
+        # kwarg) -- the field's own non-empty default must not crash-loop every
+        # environment that leaves both settings unconfigured (see #85).
+        if (
+            "gcs_thumbnails_bucket" in self.model_fields_set
+            and self.gcs_thumbnails_bucket.strip()
+            and not self.thumbnail_cdn_base.strip()
+        ):
+            raise ValueError(
+                "THUMBNAIL_CDN_BASE must be set when GCS_THUMBNAILS_BUCKET is set"
+            )
+        return self
 
     @property
     def parsed_cors_allow_origins(self) -> list[str]:

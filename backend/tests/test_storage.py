@@ -89,7 +89,11 @@ def test_upload_thumbnail_bytes_uses_thumbnails_bucket(monkeypatch: pytest.Monke
     create_s3_client.cache_clear()
     mock_client = MagicMock()
     monkeypatch.setattr("deepfake_common.s3_client.storage.Client", lambda: mock_client)
-    settings = Settings(gcs_bucket="frames", gcs_thumbnails_bucket="thumbnails")
+    settings = Settings(
+        gcs_bucket="frames",
+        gcs_thumbnails_bucket="thumbnails",
+        thumbnail_cdn_base="https://example.test",
+    )
 
     key = upload_thumbnail_bytes(
         video_uuid="youtube:abc123",
@@ -197,6 +201,10 @@ def test_thumbnail_public_url_ignores_supabase_url() -> None:
 
 
 def test_thumbnail_public_url_raises_without_cdn_base() -> None:
-    settings = Settings(gcs_thumbnails_bucket="thumbnails", supabase_url="")
+    # model_construct bypasses Settings' own validator (which now forbids this
+    # pairing at boot) so we can still exercise thumbnail_public_url's own
+    # guarantee -- it raises rather than building a broken URL (#50) -- as a
+    # guarantee distinct from and below the startup pairing check (#85).
+    settings = Settings.model_construct(gcs_thumbnails_bucket="thumbnails", supabase_url="")
     with pytest.raises(RuntimeError):
         thumbnail_public_url("videos/youtube_abc123.jpg", settings=settings)
