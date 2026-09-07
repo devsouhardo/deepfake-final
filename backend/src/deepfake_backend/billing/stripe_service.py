@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Any
+from typing import Any, Literal
 
 import stripe
 
@@ -10,6 +10,27 @@ from ..config import Settings
 from ..user_accounts_store import UserAccountsStore
 
 logger = logging.getLogger(__name__)
+
+BillingPeriod = Literal["monthly", "yearly", "testing"]
+
+_PRICE_SETTING_BY_PERIOD: dict[BillingPeriod, str] = {
+    "monthly": "stripe_price_id",
+    "yearly": "stripe_price_id_yearly",
+    "testing": "stripe_price_id_testing",
+}
+
+_PRICE_ENV_VAR_BY_PERIOD: dict[BillingPeriod, str] = {
+    "monthly": "STRIPE_PRICE_ID",
+    "yearly": "STRIPE_PRICE_ID_YEARLY",
+    "testing": "STRIPE_PRICE_ID_TESTING",
+}
+
+
+def _price_id_for_period(settings: Settings, period: BillingPeriod) -> str:
+    price_id = getattr(settings, _PRICE_SETTING_BY_PERIOD[period]).strip()
+    if not price_id:
+        raise ValueError(f"{_PRICE_ENV_VAR_BY_PERIOD[period]} is not configured")
+    return price_id
 
 
 def _configure_stripe(settings: Settings) -> None:
@@ -42,12 +63,11 @@ def _create_stripe_checkout_sync(
     email: str | None,
     customer_id: str | None,
     account_email: str | None,
+    period: BillingPeriod,
 ) -> tuple[str, str]:
     """Returns (checkout_url, stripe_customer_id)."""
     _configure_stripe(settings)
-    price_id = settings.stripe_price_id.strip()
-    if not price_id:
-        raise ValueError("STRIPE_PRICE_ID is not configured")
+    price_id = _price_id_for_period(settings, period)
 
     if not customer_id:
         customer = stripe.Customer.create(
@@ -122,7 +142,9 @@ class StripeService:
             return None
         return cls(settings, accounts)
 
-    async def create_checkout_session(self, *, user_id: str, email: str | None) -> str:
+    async def create_checkout_session(
+        self, *, user_id: str, email: str | None, period: BillingPeriod = "monthly"
+    ) -> str:
         account = await self._accounts.ensure_account(user_id)
         customer_id = account.get("stripe_customer_id")
 
@@ -133,6 +155,7 @@ class StripeService:
             email=email,
             customer_id=str(customer_id) if customer_id else None,
             account_email=account.get("email"),
+            period=period,
         )
         if not customer_id and new_customer_id:
             await self._accounts.set_stripe_customer_id(user_id, new_customer_id)

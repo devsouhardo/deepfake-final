@@ -91,6 +91,8 @@ class Settings(BaseSettings):
     stripe_secret_key: str = Field(default="", alias="STRIPE_SECRET_KEY")
     stripe_webhook_secret: str = Field(default="", alias="STRIPE_WEBHOOK_SECRET")
     stripe_price_id: str = Field(default="", alias="STRIPE_PRICE_ID")
+    stripe_price_id_yearly: str = Field(default="", alias="STRIPE_PRICE_ID_YEARLY")
+    stripe_price_id_testing: str = Field(default="", alias="STRIPE_PRICE_ID_TESTING")
     stripe_checkout_success_url: str = Field(
         default="http://127.0.0.1:8003/billing/return/success",
         alias="STRIPE_CHECKOUT_SUCCESS_URL",

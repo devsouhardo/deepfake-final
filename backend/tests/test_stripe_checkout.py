@@ -18,6 +18,8 @@ def checkout_client() -> TestClient:
         supabase_jwt_secret=secret,
         stripe_secret_key="sk_test_fake",
         stripe_price_id="price_test123",
+        stripe_price_id_yearly="price_test_yearly",
+        stripe_price_id_testing="price_test_testing",
         user_db_enabled=True,
         check_first_enabled=False,
         database_url="",
@@ -56,6 +58,55 @@ def test_checkout_session_returns_stripe_url(checkout_client: TestClient) -> Non
     assert response.status_code == 200
     body = response.json()
     assert body["url"] == "https://checkout.stripe.com/c/pay/cs_test_abc"
+
+
+def test_checkout_session_uses_yearly_price_for_yearly_period(checkout_client: TestClient) -> None:
+    mock_customer = MagicMock()
+    mock_customer.id = "cus_test123"
+    mock_session = MagicMock()
+    mock_session.url = "https://checkout.stripe.com/c/pay/cs_test_yearly"
+
+    with (
+        patch("deepfake_backend.billing.stripe_service.stripe.Customer.create", return_value=mock_customer),
+        patch(
+            "deepfake_backend.billing.stripe_service.stripe.checkout.Session.create",
+            return_value=mock_session,
+        ) as create_session,
+    ):
+        response = checkout_client.post(
+            "/v1/billing/checkout-session?period=yearly",
+            headers=checkout_client.auth_headers,  # type: ignore[attr-defined]
+        )
+
+    assert response.status_code == 200
+    assert response.json()["url"] == "https://checkout.stripe.com/c/pay/cs_test_yearly"
+    assert create_session.call_args.kwargs["line_items"] == [
+        {"price": "price_test_yearly", "quantity": 1}
+    ]
+
+
+def test_checkout_session_uses_testing_price_for_testing_period(checkout_client: TestClient) -> None:
+    mock_customer = MagicMock()
+    mock_customer.id = "cus_test123"
+    mock_session = MagicMock()
+    mock_session.url = "https://checkout.stripe.com/c/pay/cs_test_testing"
+
+    with (
+        patch("deepfake_backend.billing.stripe_service.stripe.Customer.create", return_value=mock_customer),
+        patch(
+            "deepfake_backend.billing.stripe_service.stripe.checkout.Session.create",
+            return_value=mock_session,
+        ) as create_session,
+    ):
+        response = checkout_client.post(
+            "/v1/billing/checkout-session?period=testing",
+            headers=checkout_client.auth_headers,  # type: ignore[attr-defined]
+        )
+
+    assert response.status_code == 200
+    assert create_session.call_args.kwargs["line_items"] == [
+        {"price": "price_test_testing", "quantity": 1}
+    ]
 
 
 def test_checkout_session_missing_price_id(checkout_client: TestClient) -> None:

@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from fastapi.responses import HTMLResponse
 
 from ..auth import AuthUser, get_current_user
-from ..billing.stripe_service import StripeService
+from ..billing.stripe_service import BillingPeriod, StripeService
 from ..contracts import CheckoutSessionResponse
 from ..deps import get_stripe_service
 
@@ -79,6 +79,7 @@ async def billing_return_portal() -> HTMLResponse:
 
 @router.post("/v1/billing/checkout-session", response_model=CheckoutSessionResponse)
 async def billing_checkout_session(
+    period: BillingPeriod = "monthly",
     user: AuthUser = Depends(get_current_user),
     stripe_svc: StripeService | None = Depends(get_stripe_service),
 ) -> CheckoutSessionResponse:
@@ -96,6 +97,7 @@ async def billing_checkout_session(
         url = await stripe_svc.create_checkout_session(
             user_id=user.user_id,
             email=email,
+            period=period,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
