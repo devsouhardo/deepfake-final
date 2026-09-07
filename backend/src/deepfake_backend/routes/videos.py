@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import binascii
 from collections.abc import AsyncIterator
 from typing import Any
 
@@ -78,7 +79,13 @@ async def upload_frames(
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail=f"Frame {frame.sequence_id} missing image_base64",
             )
-        raw = decode_image_base64(frame.image_base64)
+        try:
+            raw = decode_image_base64(frame.image_base64)
+        except (binascii.Error, UnicodeEncodeError, ValueError) as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail=f"Frame {frame.sequence_id} has invalid image_base64",
+            ) from exc
         if first_frame_bytes is None:
             first_frame_bytes = raw
             first_frame_mime = frame.mime_type

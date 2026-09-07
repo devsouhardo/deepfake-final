@@ -24,7 +24,7 @@ class FrameInBatch(BaseModel):
     timestamp_seconds: float = Field(..., ge=0)
     mime_type: str = Field(default="image/jpeg")
     image_base64: str | None = None
-    """Raw base64 without data URL prefix."""
+    """Raw base64, or a full `data:` URL with a base64-encoded payload."""
 
     @field_validator("mime_type")
     @classmethod
