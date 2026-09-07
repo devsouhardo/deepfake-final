@@ -20,7 +20,7 @@ def _payload() -> dict[str, object]:
 
 
 class _FakeAudioAnalyzer(AudioAnalyzer):
-    def analyze(self, request):  # type: ignore[override]
+    def analyze(self, request, *, call_tracker=None):  # type: ignore[override]
         return type(
             "Response",
             (),

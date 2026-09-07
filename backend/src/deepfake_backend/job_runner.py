@@ -28,6 +28,27 @@ logger = logging.getLogger(__name__)
 _AGENT_TIMEOUT_SECONDS = 130.0
 
 
+def _gemini_call_count_from_response_text(raw_text: str) -> int:
+    """Real Gemini calls the agent reports it made for one request (#51).
+
+    Falls back to 1 -- the provisional reservation try_acquire_gemini_quota
+    already took -- when the field is missing or malformed (an older agent
+    build, or a body that isn't the expected JSON shape), so a missing count
+    reconciles to a no-op rather than silently releasing a reservation that
+    may correspond to a real call.
+    """
+    try:
+        body = json.loads(raw_text)
+    except (json.JSONDecodeError, TypeError):
+        return 1
+    if not isinstance(body, dict):
+        return 1
+    value = body.get("gemini_call_count")
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return 1
+    return value
+
+
 async def process_job(
     job_store: JobStore,
     job_id: str,
@@ -55,6 +76,10 @@ async def process_job(
         return False
 
     if not await job_store.claim_job(job_id):
+        # Lost the claim race to a concurrent/redelivered handler of the same
+        # job id: no agent call happens on this path, so the reservation this
+        # call just took above corresponds to zero real Gemini calls.
+        await job_store.adjust_gemini_quota(-1)
         return True
 
     payload = json.loads(data["agent_payload"])
@@ -70,19 +95,29 @@ async def process_job(
     except Exception as exc:  # pragma: no cover - network
         logger.warning("agent call failed for job %s, will retry: %s", job_id, exc)
         await job_store.revert_job_to_queued(job_id)
+        # No HTTP response at all, so there is no reported call count to
+        # reconcile against; release the full reservation rather than let a
+        # transient network failure inflate the daily counter on redelivery.
+        await job_store.adjust_gemini_quota(-1)
         return False
 
     if resp.status_code == 429:
         await job_store.revert_job_to_queued(job_id)
+        await job_store.adjust_gemini_quota(_gemini_call_count_from_response_text(resp.text) - 1)
         return False
     if resp.status_code != 200:
         logger.warning(
             "agent HTTP %s for job %s, will retry: %s", resp.status_code, job_id, resp.text[:500]
         )
         await job_store.revert_job_to_queued(job_id)
+        # The agent still reports how many real Gemini calls it burned before
+        # failing (e.g. exhausting its own model/fallback retries), so a failed
+        # job that consumed real quota still counts toward the daily budget.
+        await job_store.adjust_gemini_quota(_gemini_call_count_from_response_text(resp.text) - 1)
         return False
 
     body = json.loads(resp.text)
+    await job_store.adjust_gemini_quota(_gemini_call_count_from_response_text(resp.text) - 1)
     await complete_agent_job_and_maybe_delete_frames(job_store, job_id, payload, body, settings)
     return True
 

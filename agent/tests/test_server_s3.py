@@ -92,6 +92,8 @@ def test_http_server_accepts_s3_batch_json(monkeypatch) -> None:
         assert body["status"] == "ok"
         assert body["batch_verdict"] == "authentic"
         assert body["request_id"] == "req_s3_1"
+        # The backend's daily quota counter (#51) reconciles against this field.
+        assert body["gemini_call_count"] == 1
     finally:
         server.shutdown()
         server.server_close()

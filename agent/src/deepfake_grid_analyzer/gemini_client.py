@@ -20,6 +20,23 @@ class GeminiResponseFormatError(Exception):
     pass
 
 
+class GeminiCallTracker:
+    """Counts real Gemini API calls made while servicing one request.
+
+    Passed by reference through the fallback/repair/retry call graph below so
+    a single analyze_grids_with_gemini/analyze_audio_with_gemini invocation
+    accumulates the true count across tenacity retries and primary/fallback
+    attempts -- the backend's daily quota counter reconciles against this
+    instead of assuming exactly one Gemini call per job (#51).
+    """
+
+    def __init__(self) -> None:
+        self.count = 0
+
+    def record(self) -> None:
+        self.count += 1
+
+
 AUDIO_VERDICT_PATTERN = re.compile(r"^(Yes|No) - Confidence: (100|[0-9]{1,2})%$")
 
 
@@ -63,8 +80,11 @@ def _generate_content_with_fallback(
     *,
     contents: list[types.Part | str],
     config: types.GenerateContentConfig,
+    call_tracker: GeminiCallTracker | None = None,
 ):
     try:
+        if call_tracker is not None:
+            call_tracker.record()
         return client.models.generate_content(
             model=settings.gemini_model,
             contents=contents,
@@ -74,6 +94,8 @@ def _generate_content_with_fallback(
         if not settings.gemini_fallback_model or settings.gemini_fallback_model == settings.gemini_model:
             raise
         try:
+            if call_tracker is not None:
+                call_tracker.record()
             return client.models.generate_content(
                 model=settings.gemini_fallback_model,
                 contents=contents,
@@ -93,6 +115,7 @@ def _repair_response_with_gemini(
     invalid_response: str,
     total_frames: int | None,
     frame_bounds: tuple[int, int] | None = None,
+    call_tracker: GeminiCallTracker | None = None,
 ) -> str:
     if frame_bounds is not None:
         lower, upper = frame_bounds
@@ -117,6 +140,7 @@ def _repair_response_with_gemini(
             temperature=0.0,
             max_output_tokens=64,
         ),
+        call_tracker=call_tracker,
     )
     return (repair_response.text or "").strip()
 
@@ -139,6 +163,7 @@ def _repair_audio_response_with_gemini(
     settings: Settings,
     *,
     invalid_response: str,
+    call_tracker: GeminiCallTracker | None = None,
 ) -> str:
     prompt = (
         "Your previous audio-analysis response violated the required format. "
@@ -153,6 +178,7 @@ def _repair_audio_response_with_gemini(
         settings,
         contents=[prompt],
         config=types.GenerateContentConfig(temperature=0.0, max_output_tokens=128),
+        call_tracker=call_tracker,
     )
     return (repair_response.text or "").strip()
 
@@ -170,6 +196,7 @@ def analyze_grids_with_gemini(
     client: genai.Client | None = None,
     total_frames: int | None = None,
     frame_bounds: tuple[int, int] | None = None,
+    call_tracker: GeminiCallTracker | None = None,
 ) -> AnalysisResult:
     if not settings.gemini_use_vertex and not settings.gemini_api_key:
         raise GeminiAnalysisError("GEMINI_API_KEY is empty")
@@ -190,6 +217,7 @@ def analyze_grids_with_gemini(
             temperature=0.0,
             max_output_tokens=64,
         ),
+        call_tracker=call_tracker,
     )
 
     text = (response.text or "").strip()
@@ -205,6 +233,7 @@ def analyze_grids_with_gemini(
             invalid_response=text,
             total_frames=total_frames,
             frame_bounds=frame_bounds,
+            call_tracker=call_tracker,
         )
         if not repaired_text:
             raise GeminiResponseFormatError("Gemini returned empty repaired response")
@@ -227,6 +256,7 @@ def analyze_audio_with_gemini(
     settings: Settings,
     *,
     client: genai.Client | None = None,
+    call_tracker: GeminiCallTracker | None = None,
 ) -> dict[str, object]:
     if not settings.gemini_use_vertex and not settings.gemini_api_key:
         raise GeminiAnalysisError("GEMINI_API_KEY is empty")
@@ -241,6 +271,7 @@ def analyze_audio_with_gemini(
             types.Part.from_bytes(data=audio_bytes, mime_type=base_mime),
         ],
         config=types.GenerateContentConfig(temperature=0.0, max_output_tokens=32),
+        call_tracker=call_tracker,
     )
     text = (response.text or "").strip()
     if not text:
@@ -253,6 +284,7 @@ def analyze_audio_with_gemini(
             client,
             settings,
             invalid_response=text,
+            call_tracker=call_tracker,
         )
         if not repaired:
             raise GeminiResponseFormatError("Gemini returned empty repaired audio response")

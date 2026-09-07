@@ -500,6 +500,33 @@ class JobStore:
 
         return True
 
+    async def adjust_gemini_quota(self, delta: int) -> None:
+        """Reconcile today's daily Gemini call counter by a signed delta.
+
+        try_acquire_gemini_quota reserves exactly 1 call up front, before the
+        real number of Gemini API calls a job triggers is known and before the
+        downstream call has even been attempted. Callers use this afterward to
+        true that reservation up to reality (#51):
+          - a negative delta releases some or all of the reservation when a job
+            is reverted to "queued" for retry without a confirmed real call
+            (network failure, lost claim race, non-2xx from the agent), so a
+            transient failure doesn't inflate the daily counter past real usage;
+          - a positive delta accounts for the extra real Gemini calls (model
+            fallback, response-repair round-trips, tenacity retries inside the
+            agent) that one reservation undercounted.
+        Uses the same day-keyed counter as try_acquire_gemini_quota so the two
+        stay consistent; a bare INCRBY is already atomic without WATCH/MULTI
+        since there is no dependent read.
+        """
+        if delta == 0:
+            return
+        day = datetime.now(tz=UTC).strftime("%Y-%m-%d")
+        rpd_key = KEY_RPD_DAY.format(day=day)
+        pipe = self._r.pipeline()
+        pipe.incrby(rpd_key, delta)
+        pipe.expire(rpd_key, 90000)
+        await pipe.execute()
+
 
 def agent_payload_frame_object_keys(payload: dict[str, Any]) -> list[str]:
     return [
