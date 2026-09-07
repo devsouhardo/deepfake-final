@@ -256,7 +256,8 @@ printf %s "$VALUE" | gcloud secrets create SUPABASE_JWT_SECRET --data-file=-
 ```
 
 Secrets to create: `SUPABASE_JWT_SECRET`, `DATABASE_URL`, `STRIPE_SECRET_KEY`,
-`STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID`, `SUPABASE_S3_ACCESS_KEY_ID`,
+`STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID`, `STRIPE_PRICE_ID_YEARLY`,
+`STRIPE_PRICE_ID_TESTING`, `SUPABASE_S3_ACCESS_KEY_ID`,
 `SUPABASE_S3_SECRET_ACCESS_KEY`. Non-secret config stays as plain `--set-env-vars`.
 
 `GEMINI_API_KEY` is **not** needed once `GEMINI_USE_VERTEX=true` — Agent Platform authenticates via the
