@@ -308,7 +308,7 @@ class UserAccountsStore:
                 access_status,
             )
 
-    async def set_stripe_customer_id(self, user_id: str, customer_id: str) -> None:
+    async def set_stripe_customer_id(self, user_id: str, customer_id: str | None) -> None:
         async with self._pool.acquire() as conn:
             await conn.execute(
                 """
