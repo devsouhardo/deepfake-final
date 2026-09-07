@@ -16,6 +16,7 @@ from .contracts import (
     parse_multipart_audio_request,
     parse_multipart_batch_request,
 )
+from .gemini_client import GeminiCallTracker
 from .s3_batch import parse_s3_batch_request
 
 logger = logging.getLogger(__name__)
@@ -113,6 +114,12 @@ class DeepfakeAgentRequestHandler(BaseHTTPRequestHandler):
             self.close_connection = True
             return
 
+        # Tracks real Gemini API calls made while servicing this request (including
+        # any made before a downstream failure) so the caller's daily quota counter
+        # can reconcile against actual usage instead of assuming one call per
+        # request (#51). Created outside the try block so its count survives an
+        # exception raised out of analyze().
+        call_tracker = GeminiCallTracker()
         try:
             if self.path == "/v1/analyze/batch":
                 content_type = self.headers.get("Content-Type", "")
@@ -121,12 +128,12 @@ class DeepfakeAgentRequestHandler(BaseHTTPRequestHandler):
                 else:
                     payload = json.loads(raw_body.decode("utf-8"))
                     request = parse_batch_request(payload)
-                response = self.server.analyzer.analyze(request)
+                response = self.server.analyzer.analyze(request, call_tracker=call_tracker)
                 response_payload = response.to_dict()
             elif self.path == "/v1/analyze/batch/s3":
                 payload = json.loads(raw_body.decode("utf-8"))
                 request = parse_s3_batch_request(payload, self.server.settings)
-                response = self.server.analyzer.analyze(request)
+                response = self.server.analyzer.analyze(request, call_tracker=call_tracker)
                 response_payload = response.to_dict()
             else:
                 content_type = self.headers.get("Content-Type", "")
@@ -135,7 +142,7 @@ class DeepfakeAgentRequestHandler(BaseHTTPRequestHandler):
                 else:
                     payload = json.loads(raw_body.decode("utf-8"))
                     request = parse_audio_request(payload)
-                response = self.server.audio_analyzer.analyze(request)
+                response = self.server.audio_analyzer.analyze(request, call_tracker=call_tracker)
                 response_payload = response.to_dict()
         except json.JSONDecodeError:
             self._send_json(HTTPStatus.BAD_REQUEST, {"status": "error", "error_code": "invalid_json"})
@@ -149,10 +156,16 @@ class DeepfakeAgentRequestHandler(BaseHTTPRequestHandler):
         except Exception as exc:  # pragma: no cover - defensive catch-all for server errors
             self._send_json(
                 HTTPStatus.INTERNAL_SERVER_ERROR,
-                {"status": "error", "error_code": "internal_error", "message": str(exc)},
+                {
+                    "status": "error",
+                    "error_code": "internal_error",
+                    "message": str(exc),
+                    "gemini_call_count": call_tracker.count,
+                },
             )
             return
 
+        response_payload["gemini_call_count"] = call_tracker.count
         self._send_json(HTTPStatus.OK, response_payload)
 
     def _read_body(self, content_length: int) -> bytes:
