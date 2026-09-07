@@ -116,12 +116,6 @@ export function AccountTab({ session }: { session: Session | null }) {
         await openStripeUrl(url);
         return;
       }
-      if (action === 'portal') {
-        const url = await createPortalSession(session.access_token);
-        await openStripeUrl(url);
-        setBillingUpdated(true);
-        return;
-      }
       try {
         const url = await createPortalSession(session.access_token);
         await openStripeUrl(url);

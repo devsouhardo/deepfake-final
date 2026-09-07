@@ -3,6 +3,7 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 import pytest
+import stripe
 from fastapi.testclient import TestClient
 
 from deepfake_backend.config import Settings
@@ -111,6 +112,54 @@ def test_portal_session_returns_stripe_url(portal_client: TestClient) -> None:
         customer="cus_portal123",
         return_url="http://127.0.0.1:8003/billing/return/portal",
     )
+
+
+def test_checkout_session_retries_with_new_customer_on_stale_id(
+    portal_client: TestClient,
+) -> None:
+    mock_new_customer = MagicMock()
+    mock_new_customer.id = "cus_fresh456"
+    mock_session = MagicMock()
+    mock_session.url = "https://checkout.stripe.com/c/pay/cs_test_retry"
+    stale_customer_error = stripe.InvalidRequestError(
+        "No such customer: 'cus_portal123'", param="customer"
+    )
+
+    with (
+        patch("deepfake_backend.billing.stripe_service.stripe.Customer.create", return_value=mock_new_customer),
+        patch(
+            "deepfake_backend.billing.stripe_service.stripe.checkout.Session.create",
+            side_effect=[stale_customer_error, mock_session],
+        ),
+    ):
+        response = portal_client.post(
+            "/v1/billing/checkout-session",
+            headers=portal_client.auth_headers,  # type: ignore[attr-defined]
+        )
+
+    assert response.status_code == 200
+    assert response.json()["url"] == "https://checkout.stripe.com/c/pay/cs_test_retry"
+
+
+def test_portal_session_stale_customer_clears_id_and_returns_400(
+    portal_client: TestClient,
+) -> None:
+    stale_customer_error = stripe.InvalidRequestError(
+        "No such customer: 'cus_portal123'", param="customer"
+    )
+
+    with patch(
+        "deepfake_backend.billing.stripe_service.stripe.billing_portal.Session.create",
+        side_effect=stale_customer_error,
+    ):
+        response = portal_client.post(
+            "/v1/billing/portal-session",
+            headers=portal_client.auth_headers,  # type: ignore[attr-defined]
+        )
+
+    assert response.status_code == 400
+    assert "checkout first" in response.json()["detail"]
+    assert portal_client.app.state.user_accounts_store.stripe_customer_id is None  # type: ignore[attr-defined]
 
 
 def test_portal_session_missing_customer(checkout_client: TestClient) -> None:

@@ -19,6 +19,10 @@ def _configure_stripe(settings: Settings) -> None:
     stripe.api_key = key
 
 
+def _is_no_such_customer_error(exc: stripe.InvalidRequestError) -> bool:
+    return "No such customer" in str(exc)
+
+
 def _map_subscription_status(status: str) -> tuple[str, str]:
     if status in ("active", "trialing"):
         access = "trial" if status == "trialing" else "paid"
@@ -56,16 +60,32 @@ def _create_stripe_checkout_sync(
     if settings.trial_period_days > 0:
         subscription_data["trial_period_days"] = settings.trial_period_days
 
-    session = stripe.checkout.Session.create(
-        mode="subscription",
-        customer=customer_id,
-        line_items=[{"price": price_id, "quantity": 1}],
-        success_url=settings.stripe_checkout_success_url,
-        cancel_url=settings.stripe_checkout_cancel_url,
-        client_reference_id=user_id,
-        metadata={"supabase_user_id": user_id},
-        subscription_data=subscription_data or None,
-    )
+    def _start_session(customer: str) -> Any:
+        return stripe.checkout.Session.create(
+            mode="subscription",
+            customer=customer,
+            line_items=[{"price": price_id, "quantity": 1}],
+            success_url=settings.stripe_checkout_success_url,
+            cancel_url=settings.stripe_checkout_cancel_url,
+            client_reference_id=user_id,
+            metadata={"supabase_user_id": user_id},
+            subscription_data=subscription_data or None,
+        )
+
+    try:
+        session = _start_session(customer_id)
+    except stripe.InvalidRequestError as exc:
+        # The stored customer id no longer exists on this Stripe account/mode
+        # (e.g. a key rotation) -- create a fresh one and retry instead of 500ing.
+        if not _is_no_such_customer_error(exc):
+            raise
+        customer = stripe.Customer.create(
+            email=email or account_email,
+            metadata={"supabase_user_id": user_id},
+        )
+        customer_id = customer.id
+        session = _start_session(customer_id)
+
     if not session.url:
         raise RuntimeError("Stripe Checkout session did not return a URL")
     return session.url, customer_id
@@ -126,12 +146,20 @@ class StripeService:
         return_url = self._settings.stripe_portal_return_url.strip()
         if not return_url:
             raise ValueError("STRIPE_PORTAL_RETURN_URL is not configured")
-        return await asyncio.to_thread(
-            _create_portal_session_sync,
-            settings=self._settings,
-            customer_id=str(customer_id),
-            return_url=return_url,
-        )
+        try:
+            return await asyncio.to_thread(
+                _create_portal_session_sync,
+                settings=self._settings,
+                customer_id=str(customer_id),
+                return_url=return_url,
+            )
+        except stripe.InvalidRequestError as exc:
+            if not _is_no_such_customer_error(exc):
+                raise
+            # Stale customer id (e.g. a Stripe key rotation) -- clear it so the
+            # next attempt goes through checkout instead of repeating this 500.
+            await self._accounts.set_stripe_customer_id(user_id, None)
+            raise ValueError("No Stripe customer on file; complete checkout first") from exc
 
     async def handle_webhook(
         self,
