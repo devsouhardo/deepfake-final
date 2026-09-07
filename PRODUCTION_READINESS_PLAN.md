@@ -1,12 +1,13 @@
 # Production readiness plan
 
 Status as of 2026-09-07. Tracks the open work after the GCP migration (#23) and Pub/Sub queue
-migration (#35) landed on `dev`. Phases 0–2 are complete; Phase 3 redeployed the live stack — `dev`
-is at `beef426`, all three Cloud Run services are on that tip, `gcp-verify.sh` is clean
-(33/33 on real infra checks), and a real end-to-end video scan through the extension now returns a
-verdict (after fixing a missing `pubsub.publisher` IAM grant found by that very test — see Phase 3).
-What's left of Phase 3 is only the post-traffic measurements, blocked on nothing but accumulating
-usage.
+migration (#35) landed on `dev`. Phases 0–3 are all complete. Phase 3 redeployed the live stack —
+`dev` is at `59cf8eb`, all three Cloud Run services are on that tip, `gcp-verify.sh` is clean
+(31/31 on real infra checks), a real end-to-end video scan through the extension returns a verdict
+(after fixing a missing `pubsub.publisher` IAM grant found by that very test), and the post-traffic
+measurements are collected (after fixing `scripts/gcp-measure.sh` itself, which never actually
+worked — see Phase 3). #63 (SSE vs polling) stays open under Phase 4/deferred: the measured sample
+is real but thin (one person's manual scans), not enough to close the question outright.
 
 ---
 
@@ -89,7 +90,7 @@ the initial `fetch` threw — so live updates would have gone silent every ~12 m
 same PR with an `onClosed` callback, backoff reset on successful connect, and jittered reconnects.
 Worth remembering: **bounding a stream is a client-side change too.**
 
-## Phase 3 — Redeploy live (closes the rest of #55) — **redeployed, final verification in progress**
+## Phase 3 — Redeploy live (closes the rest of #55) — **DONE**
 
 Phase 2 has landed. This phase spends real money and puts live traffic on the stack, so it needed
 a deliberate go-ahead rather than being picked up automatically — that go-ahead was given and the
@@ -124,14 +125,25 @@ redeploy is done.
         OAuth redirect URL fixed in Supabase; extension rebuilt against the live backend/agent
         URLs), history loads, and a real video scan through the extension now returns a verdict
         (confirmed 2026-09-07, after the `pubsub.publisher` IAM fix below).
-- [ ] Once traffic exists, collect the measurements Phase 2 could not: the latency checkboxes on
-      #44/#45, agent request logs reaching Cloud Logging (#46), and the SSE capacity numbers #63
-      needs. `scripts/gcp-measure.sh` (read-only, PR #67) is ready to pull these once there's
-      real usage.
+- [x] Collected the measurements Phase 2 could not, via `scripts/gcp-measure.sh` against ~180
+      minutes of real traffic from manual end-to-end scans (confirmed 2026-09-07, after fixing the
+      script itself — see below):
+  - **#44/#45 backend→agent latency**: p50 1858ms, p95 2282ms (`run.googleapis.com/request_latencies`
+    on `odin-agent`, whose only caller is the backend).
+  - **#46 agent logs reaching Cloud Logging**: confirmed — 178 `odin-agent` log entries in the
+    window, including per-request method/URL/status/latency.
+  - **#63 SSE vs polling**: max observed concurrent requests on `odin-backend` ≈5.9, or **0.7% of
+    the 800-request fleet ceiling** (`--concurrency=80 × --max-instances=10`); 9 check-history
+    stream-opens in the window. This sample is manual scans from one person, not organic traffic —
+    directionally it says the SSE approach has enormous headroom, but it's too thin to close #63
+    outright; revisit once real users generate the load.
+  - Also pulled while at it: Redis max connected clients 9 (`odin-redis`, BASIC/1GiB), and backend
+    billable instance-seconds 6382 (~12764 approx CPU-seconds at `--cpu=2`) over the window, as an
+    idle-stream cost eyeball.
 
 ### Unplanned fixes found during live verification
 
-Two real bugs only surfaced once traffic actually hit the redeployed stack — parked environments
+Four real bugs only surfaced once traffic actually hit the redeployed stack — parked environments
 don't catch this class of problem, which is itself the reason Phase 3 existed:
 
 - **`DATABASE_USE_TRANSACTION_POOLER`** was never set on `odin-backend`, even though `DATABASE_URL`
@@ -155,8 +167,21 @@ don't catch this class of problem, which is itself the reason Phase 3 existed:
   `docs/gcp-infra.md`'s service-account table. Now automated: `deploy_backend()` in
   `scripts/gcp-deploy.sh` re-grants the binding on every deploy (idempotent), and `gcp-verify.sh`
   checks it's present — both verified passing.
-
-Also added while wiring this up: **Doppler** (`odin-deepfake` project, `prd` config) now holds
+- **`scripts/gcp-measure.sh` never actually worked** — its `fetch_timeseries` called
+  `gcloud monitoring time-series list`, which does not exist in gcloud under any track (stable,
+  beta, or alpha checked directly) — `timeSeries.list` is only reachable via the raw Monitoring
+  REST API. The function's `2>/dev/null || echo "[]"` swallowed that failure completely, so every
+  run silently printed "no data" for all four Monitoring-backed measurements regardless of
+  whether traffic existed. Rewrote `fetch_timeseries` to call
+  `https://monitoring.googleapis.com/v3/projects/{project}/timeSeries` directly via `curl` with a
+  `gcloud auth print-access-token` bearer token, and surface real API errors instead of masking
+  them. Two more bugs then surfaced immediately once errors were visible: (1) `ALIGN_MAX` isn't a
+  legal aligner for `max_request_concurrencies` (DELTA/DISTRIBUTION-valued) — switched to
+  `ALIGN_PERCENTILE_99` filtered to `metric.labels.state="active"`; (2) the Redis
+  `clients/connected` filter compared `resource.labels.instance_id` against the bare instance name
+  `odin-redis`, but that label actually holds the full resource path
+  (`projects/{project}/locations/{region}/instances/odin-redis`) — never matched. Fixed both;
+  script now returns real numbers (see below). **Doppler** (`odin-deepfake` project, `prd` config) now holds
 `scripts/gcp-deploy.sh`'s stable inputs (`SUPABASE_URL`, `SITE_URL`, `CORS_ALLOW_ORIGINS`,
 `GCS_BUCKET`, `GCS_THUMBNAILS_BUCKET`, `THUMBNAIL_CDN_BASE`, `GOOGLE_CLOUD_LOCATION`) and the five
 backend secrets, replacing manual shell exports. Run as `doppler run --project odin-deepfake
@@ -185,9 +210,10 @@ those fresh every run, which is the whole point of #55's fix. — PR #70
       actual resource-exhaustion holes, so what remains is hygiene — two HTTP idioms, hand-rolled
       parsing, manual guards a mature server provides by default. Best folded into work already
       touching the agent's transport, not done standalone.
-- [ ] **#63** Measure whether check-history SSE should become polling. #49 said measure first —
-      Phase 3's redeploy is done and `scripts/gcp-measure.sh` is ready, just waiting on real usage
-      to accumulate before pulling numbers.
+- [ ] **#63** Measure whether check-history SSE should become polling. #49 said measure first — a
+      first pull (Phase 3, 2026-09-07) found peak concurrency at 0.7% of the fleet ceiling, but
+      that's one person's manual scans, not organic load. Still open: re-run
+      `scripts/gcp-measure.sh` once real user traffic accumulates before deciding.
 - [x] **#64** Reduce `--timeout=3600` (see Phase 3 above) — done in `scripts/gcp-deploy.sh`, effective on next redeploy.
 
 ---

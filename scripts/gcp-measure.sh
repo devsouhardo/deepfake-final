@@ -44,11 +44,18 @@ require_cmd() {
   command -v "$1" >/dev/null 2>&1 || err "$1 is required but not on PATH"
 }
 
+ACCESS_TOKEN=""
+
 preflight() {
   require_cmd gcloud
   require_cmd jq
+  require_cmd curl
   gcloud projects describe "$PROJECT" >/dev/null 2>&1 \
     || err "cannot access project '$PROJECT' — check 'gcloud auth login' and IAM permissions"
+  # gcloud has no `monitoring time-series list` command in any track (stable, beta, or
+  # alpha) — timeSeries.list is only reachable via the raw Monitoring REST API.
+  ACCESS_TOKEN="$(gcloud auth print-access-token 2>/dev/null)" \
+    || err "could not get an access token via 'gcloud auth print-access-token'"
 }
 
 # RFC3339 "N minutes ago", portable across GNU date (Linux / Cloud Shell) and
@@ -71,7 +78,8 @@ section() {
   echo "=== $* ==="
 }
 
-# Fetches a time series and prints it as JSON points, or a "no data" note.
+# Fetches a time series and prints it as a JSON points array, or "[]" on no
+# data / error (with a warning on stderr for the latter).
 # $1: metric type, $2: extra filter clause (ANDed in), $3: aligner (optional)
 fetch_timeseries() {
   local metric="$1" extra_filter="$2" aligner="${3:-}"
@@ -79,21 +87,30 @@ fetch_timeseries() {
   [[ -n "$extra_filter" ]] && filter="${filter} AND ${extra_filter}"
 
   local args=(
-    monitoring time-series list
-    --project="$PROJECT"
-    --filter="$filter"
-    --interval-start-time="$(minutes_ago "$WINDOW_MINUTES")"
-    --interval-end-time="$(now_iso)"
-    --format=json
+    -s -G "https://monitoring.googleapis.com/v3/projects/${PROJECT}/timeSeries"
+    -H "Authorization: Bearer ${ACCESS_TOKEN}"
+    --data-urlencode "filter=${filter}"
+    --data-urlencode "interval.startTime=$(minutes_ago "$WINDOW_MINUTES")"
+    --data-urlencode "interval.endTime=$(now_iso)"
+    --data-urlencode "view=FULL"
   )
   if [[ -n "$aligner" ]]; then
     args+=(
-      --aggregation-alignment-period="${WINDOW_MINUTES}m"
-      --aggregation-per-series-aligner="$aligner"
+      --data-urlencode "aggregation.alignmentPeriod=$((WINDOW_MINUTES * 60))s"
+      --data-urlencode "aggregation.perSeriesAligner=${aligner}"
+      --data-urlencode "aggregation.crossSeriesReducer=REDUCE_NONE"
     )
   fi
 
-  gcloud "${args[@]}" 2>/dev/null || echo "[]"
+  local response api_error
+  response="$(curl "${args[@]}" 2>/dev/null)" || { echo "[]"; return; }
+  api_error="$(echo "$response" | jq -r '.error.message // empty' 2>/dev/null || true)"
+  if [[ -n "$api_error" ]]; then
+    warn "Monitoring API error for ${metric}: ${api_error}"
+    echo "[]"
+    return
+  fi
+  echo "$response" | jq -c '.timeSeries // []' 2>/dev/null || echo "[]"
 }
 
 # --- measurements -----------------------------------------------------
@@ -105,8 +122,11 @@ measure_backend_concurrency() {
   echo " endpoint would also show up here. Cross-check with the stream-open count below.)"
 
   local ts max_val
+  # DELTA/DISTRIBUTION-valued metric — ALIGN_MAX isn't a legal aligner for it (the API
+  # rejects it outright); ALIGN_PERCENTILE_99 approximates peak concurrency instead.
+  # metric.labels.state=active excludes the "idle" series (spare capacity, not load).
   ts="$(fetch_timeseries "run.googleapis.com/container/max_request_concurrencies" \
-    'resource.labels.service_name="odin-backend"' "ALIGN_MAX")"
+    'resource.labels.service_name="odin-backend" AND metric.labels.state="active"' "ALIGN_PERCENTILE_99")"
   max_val="$(echo "$ts" | jq -r '[.[].points[]?.value.doubleValue // .[].points[]?.value.int64Value] | map(select(. != null)) | max // empty')"
 
   if [[ -z "$max_val" ]]; then
@@ -151,9 +171,12 @@ measure_redis_connections() {
   echo "(gcloud does not expose a max-clients field directly — cross-reference the"
   echo " connection limit for this tier/size against the Memorystore for Redis docs.)"
 
-  local ts max_val
+  local ts max_val redis_resource_id
+  # resource.labels.instance_id on redis_instance is the full resource path, not the
+  # bare instance name — an exact match on just "$REDIS_INSTANCE" never matches.
+  redis_resource_id="projects/${PROJECT}/locations/${REGION}/instances/${REDIS_INSTANCE}"
   ts="$(fetch_timeseries "redis.googleapis.com/clients/connected" \
-    "resource.labels.instance_id=\"${REDIS_INSTANCE}\"" "ALIGN_MAX")"
+    "resource.labels.instance_id=\"${redis_resource_id}\"" "ALIGN_MAX")"
   max_val="$(echo "$ts" | jq -r '[.[].points[]?.value.doubleValue // .[].points[]?.value.int64Value] | map(select(. != null)) | max // empty')"
 
   if [[ -z "$max_val" ]]; then
