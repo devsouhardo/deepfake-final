@@ -143,8 +143,26 @@ class StripeService:
             raise ValueError("STRIPE_WEBHOOK_SECRET is not configured")
         if not signature:
             raise ValueError("Missing Stripe-Signature header")
-        event = stripe.Webhook.construct_event(payload, signature, secret)
-        await self._dispatch_event(event)
+        try:
+            event = stripe.Webhook.construct_event(payload, signature, secret)
+        except stripe.SignatureVerificationError as exc:
+            raise ValueError(f"Invalid Stripe webhook signature: {exc}") from exc
+
+        if not await self._accounts.claim_stripe_event(event.id, event.type):
+            logger.info(
+                "Skipping already-processed Stripe webhook event %s (%s)",
+                event.id,
+                event.type,
+            )
+            return {"ok": "true"}
+
+        try:
+            await self._dispatch_event(event)
+        except Exception:
+            # Don't let a failed dispatch permanently consume the idempotency
+            # slot -- release it so Stripe's retry can reprocess this event.
+            await self._accounts.release_stripe_event(event.id)
+            raise
         return {"ok": "true"}
 
     async def _dispatch_event(self, event: stripe.Event) -> None:

@@ -131,4 +131,7 @@ async def stripe_webhook(
         )
     payload = await request.body()
     signature = request.headers.get("Stripe-Signature")
-    return await stripe_svc.handle_webhook(payload, signature)
+    try:
+        return await stripe_svc.handle_webhook(payload, signature)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
