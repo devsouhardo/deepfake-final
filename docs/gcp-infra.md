@@ -162,9 +162,28 @@ The workflow authenticates via `google-github-actions/auth@v2` (`workload_identi
 valid GitHub-issued OIDC token from `main` on this exact repo can exchange them for real
 credentials), then runs Doppler under a **service token** (`doppler configs tokens create
 github-actions-deploy --project odin-deepfake --config prd`) stored as the `DOPPLER_TOKEN` repo
-secret — added manually since the account driving this session has `admin: false` on this
-`ledgercross-team`-owned repo and cannot create Actions secrets itself (same gap Phase 1 hit trying
-to wire branch protection).
+secret. `admin: false` on the initially-used GitHub account blocked adding that secret (same gap
+Phase 1 hit trying to wire branch protection) — resolved by switching to an account with repo
+admin, which also revealed `main` already has a repository ruleset requiring PRs (Phase 1's branch
+protection gap turned out to be partially closed already, just invisible to the non-admin account).
+
+**First deploy (2026-09-07, PR #71 -> #72) hit two real gaps, both fixed:**
+- `cloudresourcemanager.googleapis.com` was not enabled on the project. `gcp-deploy.sh`'s
+  `preflight()` calls `gcloud projects describe` and swallows the real error behind a generic
+  "cannot access project" message — added an unsuppressed `gcloud auth list` +
+  `gcloud projects describe` debug step to the workflow (kept permanently; also useful as a
+  deploy-identity audit line) to find it. Notably this only surfaced for the WIF/service-account
+  credential path — an interactively-authenticated user session had been calling the same API all
+  session without issue, so don't assume "it works locally" proves the API is enabled for every
+  credential type. Fixed: `gcloud services enable cloudresourcemanager.googleapis.com
+  --project=odin-deepfake`.
+- `main`'s new repository ruleset ("Changes must be made through a pull request") rejected a direct
+  `git push origin main` for the debug-step fix itself — had to go through a second PR (#72). Worth
+  knowing: **any future direct push to `main` will now fail**, including from this same account;
+  all changes land via PR from here on.
+
+Once both were fixed, the PR #72 merge triggered a clean end-to-end deploy (`deploy (production)`
+job, 2m21s) and `gcp-verify.sh` confirmed 34/34 passing with zero drift immediately after.
 
 ## Memorystore (Redis)
 
