@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Path, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Path, Request, UploadFile, status
+from fastapi.exceptions import RequestValidationError
+from pydantic import ValidationError
 
+from ..account_gates import assert_account_gates
+from ..agent_auth import agent_auth_headers
 from ..auth import AuthUser, get_optional_auth_user, resolve_user_id
 from ..check_first_logic import video_uuid_from_job
 from ..check_first_store import CheckFirstStore
@@ -14,24 +19,56 @@ from ..redis_store import JobStore
 from ..storage import DecodedFrameUpload, decode_image_base64, upload_frames_parallel
 from ..user_accounts_store import UserAccountsStore
 from ..deps import get_check_first_store, get_job_store, get_user_accounts_store
-from ..helpers import maybe_save_scan_thumbnail, sync_phone_if_needed
+from ..helpers import maybe_save_scan_thumbnail, resolve_account_for_user, sync_phone_if_needed
 
 router = APIRouter()
 
 
+async def _enforce_account_gates(
+    auth_user: AuthUser | None,
+    accounts: UserAccountsStore | None,
+    settings: Settings,
+) -> None:
+    """Server-side account gate check for spend endpoints (frames/audio uploads).
+
+    Only enforced when USER_DB_ENABLED, matching resolve_user_id's existing
+    auth requirement so anonymous/local-dev mode is unaffected.
+    """
+    if not settings.user_db_enabled:
+        return
+    if auth_user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authorization Bearer token required",
+        )
+    if accounts is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="user database is not enabled",
+        )
+    account = await resolve_account_for_user(auth_user, accounts, settings)
+    assert_account_gates(account, settings)
+
+
 @router.post("/v1/videos/{video_id}/frames")
 async def upload_frames(
+    request: Request,
     video_id: str = Path(..., min_length=1, max_length=256),
-    body: FramesUploadBody = ...,
     auth_user: AuthUser | None = Depends(get_optional_auth_user),
     settings: Settings = Depends(get_settings),
     job_store: JobStore = Depends(get_job_store),
     cf_store: CheckFirstStore | None = Depends(get_check_first_store),
     accounts: UserAccountsStore | None = Depends(get_user_accounts_store),
 ) -> dict[str, Any]:
+    raw_body = await _read_request_capped(request, settings.max_frames_upload_bytes)
+    try:
+        body = FramesUploadBody.model_validate_json(raw_body)
+    except ValidationError as exc:
+        raise RequestValidationError(exc.errors()) from exc
     if auth_user is not None:
         await sync_phone_if_needed(auth_user, accounts)
     auth_user_id = await resolve_user_id(body.user_id, auth_user, settings=settings)
+    await _enforce_account_gates(auth_user, accounts, settings)
     decoded_frames: list[DecodedFrameUpload] = []
     first_frame_bytes: bytes | None = None
     first_frame_mime: str | None = None
@@ -130,6 +167,54 @@ async def upload_frames(
     }
 
 
+async def _read_chunks_capped(chunks: AsyncIterator[bytes], max_bytes: int, error_detail: str) -> bytes:
+    """Consume `chunks`, aborting with a 413 before buffering past `max_bytes`."""
+    buf: list[bytes] = []
+    total = 0
+    async for chunk in chunks:
+        total += len(chunk)
+        if total > max_bytes:
+            raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=error_detail)
+        buf.append(chunk)
+    return b"".join(buf)
+
+
+async def _read_capped(upload: UploadFile, max_bytes: int) -> bytes:
+    """Read `upload` in chunks, aborting with a 413 before buffering past `max_bytes`."""
+
+    async def _iter() -> AsyncIterator[bytes]:
+        while True:
+            chunk = await upload.read(1024 * 1024)
+            if not chunk:
+                break
+            yield chunk
+
+    detail = (
+        f"Audio upload exceeds the {max_bytes // (1024 * 1024)} MB limit. "
+        "Please record a shorter clip."
+    )
+    return await _read_chunks_capped(_iter(), max_bytes, detail)
+
+
+async def _read_request_capped(request: Request, max_bytes: int) -> bytes:
+    """Read a raw request body in chunks, aborting with a 413 before buffering past `max_bytes`.
+
+    Checks Content-Length up front (when the client sent one) for an immediate reject,
+    then double-checks by counting bytes while streaming -- mirrors `_read_capped`'s
+    pattern for the audio upload path.
+    """
+    detail = f"Frame batch upload exceeds the {max_bytes // (1024 * 1024)} MB limit."
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            declared = int(content_length)
+        except ValueError:
+            declared = None
+        if declared is not None and declared > max_bytes:
+            raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail=detail)
+    return await _read_chunks_capped(request.stream(), max_bytes, detail)
+
+
 @router.post("/v1/videos/{video_id}/audio")
 async def analyze_audio(
     video_id: str = Path(..., min_length=1, max_length=256),
@@ -141,8 +226,10 @@ async def analyze_audio(
     auth_user: AuthUser | None = Depends(get_optional_auth_user),
     settings: Settings = Depends(get_settings),
     cf_store: CheckFirstStore | None = Depends(get_check_first_store),
+    accounts: UserAccountsStore | None = Depends(get_user_accounts_store),
 ) -> dict[str, Any]:
-    audio_bytes = await audio.read()
+    await _enforce_account_gates(auth_user, accounts, settings)
+    audio_bytes = await _read_capped(audio, settings.max_audio_upload_bytes)
     video_uuid = video_uuid_from_job(video_id=video_id, uid=uid)
     async with httpx.AsyncClient(
         base_url=settings.agent_base_url.rstrip("/"), timeout=130.0
@@ -155,7 +242,11 @@ async def analyze_audio(
         }
         if duration_seconds is not None:
             data["duration_seconds"] = str(duration_seconds)
-        resp = await client.post("/v1/analyze/audio", files=files, data=data)
+        headers = await agent_auth_headers(settings)
+        post_kwargs: dict[str, Any] = {"files": files, "data": data}
+        if headers:
+            post_kwargs["headers"] = headers
+        resp = await client.post("/v1/analyze/audio", **post_kwargs)
     if not resp.is_success:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,

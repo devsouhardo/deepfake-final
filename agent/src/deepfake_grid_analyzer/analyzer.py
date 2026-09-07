@@ -9,7 +9,12 @@ from .contracts import (
     BatchAnalysisRequest,
     BatchAnalysisResponse,
 )
-from .gemini_client import analyze_audio_with_gemini, analyze_grids_with_gemini, create_gemini_client
+from .gemini_client import (
+    GeminiCallTracker,
+    analyze_audio_with_gemini,
+    analyze_grids_with_gemini,
+    create_gemini_client,
+)
 from .grids import GridFrame, GridImage, build_contact_sheets, write_debug_grids
 
 
@@ -26,7 +31,7 @@ class BatchAnalyzer:
         self._save_grid_dir = save_grid_dir
         self._gemini_client = (
             create_gemini_client(self._settings)
-            if self._settings.gemini_api_key
+            if (self._settings.gemini_use_vertex or self._settings.gemini_api_key)
             else None
         )
 
@@ -34,7 +39,12 @@ class BatchAnalyzer:
     def settings(self) -> Settings:
         return self._settings
 
-    def analyze(self, request: BatchAnalysisRequest) -> BatchAnalysisResponse:
+    def analyze(
+        self,
+        request: BatchAnalysisRequest,
+        *,
+        call_tracker: GeminiCallTracker | None = None,
+    ) -> BatchAnalysisResponse:
         grid_frames = [
             GridFrame(
                 frame_number=frame.frame_number,
@@ -51,6 +61,7 @@ class BatchAnalyzer:
             self._settings,
             client=self._gemini_client,
             frame_bounds=(request.batch_start_frame, request.batch_end_frame),
+            call_tracker=call_tracker,
         )
 
         return BatchAnalysisResponse(
@@ -83,12 +94,23 @@ class AudioAnalyzer:
         self._model_version = model_version
         self._gemini_client = (
             create_gemini_client(self._settings)
-            if self._settings.gemini_api_key
+            if (self._settings.gemini_use_vertex or self._settings.gemini_api_key)
             else None
         )
 
-    def analyze(self, request: AudioAnalysisRequest) -> AudioAnalysisResponse:
-        result = analyze_audio_with_gemini(request.audio_bytes, request.mime_type, self._settings, client=self._gemini_client)
+    def analyze(
+        self,
+        request: AudioAnalysisRequest,
+        *,
+        call_tracker: GeminiCallTracker | None = None,
+    ) -> AudioAnalysisResponse:
+        result = analyze_audio_with_gemini(
+            request.audio_bytes,
+            request.mime_type,
+            self._settings,
+            client=self._gemini_client,
+            call_tracker=call_tracker,
+        )
 
         return AudioAnalysisResponse(
             request_id=request.request_id,

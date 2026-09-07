@@ -38,7 +38,8 @@ def checks_client() -> TestClient:
     settings = Settings(
         supabase_jwt_secret=secret,
         supabase_url="https://example.supabase.co",
-        supabase_s3_thumbnails_bucket="thumbnails",
+        gcs_thumbnails_bucket="thumbnails",
+        thumbnail_cdn_base="https://storage.googleapis.com/odin-thumbnails",
         user_db_enabled=True,
         check_first_enabled=False,
         database_url="",
@@ -70,7 +71,7 @@ def test_get_my_checks_returns_history(checks_client: TestClient) -> None:
     assert body["checks"][0]["video_uuid"] == "youtube:abc1"
     assert body["checks"][0]["result_shown"] == "Real"
     assert body["checks"][0]["thumbnail_url"] == (
-        "https://example.supabase.co/storage/v1/object/public/thumbnails/videos/youtube_abc1.jpg"
+        "https://storage.googleapis.com/odin-thumbnails/videos/youtube_abc1.jpg"
     )
     assert body["checks"][1]["thumbnail_url"] is None
 

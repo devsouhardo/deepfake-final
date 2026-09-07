@@ -60,7 +60,7 @@ def history_row_to_item(row: dict[str, Any], *, settings: Settings) -> UserCheck
     data = dict(row)
     object_key = data.pop("thumbnail_object_key", None)
     thumbnail_url: str | None = None
-    if object_key and settings.supabase_url.strip():
+    if object_key and settings.gcs_thumbnails_bucket.strip():
         thumbnail_url = thumbnail_public_url(str(object_key), settings=settings)
     return UserCheckHistoryItem(**data, thumbnail_url=thumbnail_url)
 
@@ -96,10 +96,8 @@ async def maybe_save_scan_thumbnail(
 
     if body.batch_start_frame != 1 or not body.frames:
         return
-    if not settings.supabase_s3_thumbnails_bucket.strip():
-        logger.warning("SUPABASE_S3_THUMBNAILS_BUCKET not configured; skipping thumbnail upload")
-        return
-    if not settings.supabase_url.strip():
+    if not settings.gcs_thumbnails_bucket.strip():
+        logger.warning("GCS_THUMBNAILS_BUCKET not configured; skipping thumbnail upload")
         return
     video_uuid = video_uuid_from_job(video_id=video_id, uid=body.uid)
     try:

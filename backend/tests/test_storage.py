@@ -38,34 +38,30 @@ def test_frame_object_key_shape() -> None:
 
 
 def test_delete_objects_by_keys_calls_delete_object(monkeypatch: pytest.MonkeyPatch) -> None:
+    blobs_by_key: dict[str, MagicMock] = {}
     mock_client = MagicMock()
-    mock_client.delete_object = MagicMock()
+
+    def blob_for(key: str) -> MagicMock:
+        return blobs_by_key.setdefault(key, MagicMock())
+
+    mock_client.bucket.return_value.blob.side_effect = blob_for
     monkeypatch.setattr(
         "deepfake_backend.storage._s3_client",
         lambda _settings: mock_client,
     )
-    settings = Settings(
-        supabase_s3_endpoint="http://localhost:9000",
-        supabase_s3_bucket="mybucket",
-        supabase_s3_access_key_id="x",
-        supabase_s3_secret_access_key="y",
-    )
+    settings = Settings(gcs_bucket="mybucket")
     delete_objects_by_keys(["a.jpg", "a.jpg", "b.png"], settings=settings)
-    assert mock_client.delete_object.call_count == 2
-    keys_called = {c.kwargs["Key"] for c in mock_client.delete_object.call_args_list}
-    assert keys_called == {"a.jpg", "b.png"}
+
+    assert set(blobs_by_key) == {"a.jpg", "b.png"}
+    for blob in blobs_by_key.values():
+        blob.delete.assert_called_once()
 
 
 def test_upload_frame_bytes_accepts_unhashable_settings(monkeypatch: pytest.MonkeyPatch) -> None:
     create_s3_client.cache_clear()
     mock_client = MagicMock()
-    monkeypatch.setattr("deepfake_common.s3_client.boto3.client", lambda *_, **__: mock_client)
-    settings = Settings(
-        supabase_s3_endpoint="http://localhost:9000",
-        supabase_s3_bucket="mybucket",
-        supabase_s3_access_key_id="x",
-        supabase_s3_secret_access_key="y",
-    )
+    monkeypatch.setattr("deepfake_common.s3_client.storage.Client", lambda: mock_client)
+    settings = Settings(gcs_bucket="mybucket")
 
     key = upload_frame_bytes(
         user_id="user",
@@ -78,7 +74,10 @@ def test_upload_frame_bytes_accepts_unhashable_settings(monkeypatch: pytest.Monk
     )
 
     assert key.endswith("000001.jpg")
-    mock_client.put_object.assert_called_once()
+    mock_client.bucket.assert_called_with("mybucket")
+    mock_client.bucket.return_value.blob.return_value.upload_from_string.assert_called_once_with(
+        b"frame", content_type="image/jpeg"
+    )
 
 
 def test_thumbnail_object_key_shape() -> None:
@@ -89,14 +88,8 @@ def test_thumbnail_object_key_shape() -> None:
 def test_upload_thumbnail_bytes_uses_thumbnails_bucket(monkeypatch: pytest.MonkeyPatch) -> None:
     create_s3_client.cache_clear()
     mock_client = MagicMock()
-    monkeypatch.setattr("deepfake_common.s3_client.boto3.client", lambda *_, **__: mock_client)
-    settings = Settings(
-        supabase_s3_endpoint="http://localhost:9000",
-        supabase_s3_bucket="frames",
-        supabase_s3_thumbnails_bucket="thumbnails",
-        supabase_s3_access_key_id="x",
-        supabase_s3_secret_access_key="y",
-    )
+    monkeypatch.setattr("deepfake_common.s3_client.storage.Client", lambda: mock_client)
+    settings = Settings(gcs_bucket="frames", gcs_thumbnails_bucket="thumbnails")
 
     key = upload_thumbnail_bytes(
         video_uuid="youtube:abc123",
@@ -106,11 +99,9 @@ def test_upload_thumbnail_bytes_uses_thumbnails_bucket(monkeypatch: pytest.Monke
     )
 
     assert key == "videos/youtube_abc123.jpg"
-    mock_client.put_object.assert_called_once_with(
-        Bucket="thumbnails",
-        Key="videos/youtube_abc123.jpg",
-        Body=b"thumb",
-        ContentType="image/jpeg",
+    mock_client.bucket.assert_called_with("thumbnails")
+    mock_client.bucket.return_value.blob.return_value.upload_from_string.assert_called_once_with(
+        b"thumb", content_type="image/jpeg"
     )
 
 
@@ -132,11 +123,7 @@ async def test_upload_frames_parallel_runs_concurrently(monkeypatch: pytest.Monk
         return f"users/u/videos/v/scans/s/frames/{seq:06d}.jpg"
 
     monkeypatch.setattr("deepfake_backend.storage.upload_frame_bytes", slow_upload)
-    settings = Settings(
-        supabase_s3_endpoint="http://localhost:9000",
-        supabase_s3_bucket="mybucket",
-        s3_io_concurrency=4,
-    )
+    settings = Settings(gcs_bucket="mybucket", gcs_io_concurrency=4)
     frames = [
         DecodedFrameUpload(sequence_id=i, timestamp_seconds=float(i), mime_type="image/jpeg", body=b"x")
         for i in range(1, 5)
@@ -162,7 +149,7 @@ def test_delete_objects_by_keys_parallel_runs_concurrently(monkeypatch: pytest.M
     peak = 0
     lock = __import__("threading").Lock()
 
-    def slow_delete(**kwargs: object) -> None:
+    def slow_delete() -> None:
         nonlocal active, peak
         with lock:
             active += 1
@@ -172,30 +159,44 @@ def test_delete_objects_by_keys_parallel_runs_concurrently(monkeypatch: pytest.M
             active -= 1
 
     mock_client = MagicMock()
-    mock_client.delete_object = MagicMock(side_effect=slow_delete)
+    blob = MagicMock()
+    blob.delete = MagicMock(side_effect=slow_delete)
+    mock_client.bucket.return_value.blob.return_value = blob
     monkeypatch.setattr(
         "deepfake_backend.storage._s3_client",
         lambda _settings: mock_client,
     )
-    settings = Settings(
-        supabase_s3_endpoint="http://localhost:9000",
-        supabase_s3_bucket="mybucket",
-        s3_io_concurrency=4,
-    )
+    settings = Settings(gcs_bucket="mybucket", gcs_io_concurrency=4)
 
     started = time.monotonic()
     delete_objects_by_keys([f"k{i}.jpg" for i in range(4)], settings=settings)
     elapsed = time.monotonic() - started
 
-    assert mock_client.delete_object.call_count == 4
+    assert blob.delete.call_count == 4
     assert peak >= 2
     assert elapsed < 0.16
 
 
-def test_thumbnail_public_url() -> None:
+def test_thumbnail_public_url_uses_cdn_base() -> None:
     settings = Settings(
-        supabase_url="https://example.supabase.co",
-        supabase_s3_thumbnails_bucket="thumbnails",
+        thumbnail_cdn_base="https://storage.googleapis.com/odin-thumbnails",
+        gcs_thumbnails_bucket="thumbnails",
     )
     url = thumbnail_public_url("videos/youtube_abc123.jpg", settings=settings)
-    assert url == "https://example.supabase.co/storage/v1/object/public/thumbnails/videos/youtube_abc123.jpg"
+    assert url == "https://storage.googleapis.com/odin-thumbnails/videos/youtube_abc123.jpg"
+
+
+def test_thumbnail_public_url_ignores_supabase_url() -> None:
+    settings = Settings(
+        supabase_url="https://example.supabase.co",
+        thumbnail_cdn_base="https://storage.googleapis.com/odin-thumbnails",
+        gcs_thumbnails_bucket="thumbnails",
+    )
+    url = thumbnail_public_url("videos/youtube_abc123.jpg", settings=settings)
+    assert url == "https://storage.googleapis.com/odin-thumbnails/videos/youtube_abc123.jpg"
+
+
+def test_thumbnail_public_url_raises_without_cdn_base() -> None:
+    settings = Settings(gcs_thumbnails_bucket="thumbnails", supabase_url="")
+    with pytest.raises(RuntimeError):
+        thumbnail_public_url("videos/youtube_abc123.jpg", settings=settings)

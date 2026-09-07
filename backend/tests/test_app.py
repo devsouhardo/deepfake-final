@@ -104,7 +104,7 @@ def test_upload_frames_first_batch_stores_thumbnail(monkeypatch: pytest.MonkeyPa
     settings = Settings(
         supabase_jwt_secret="test-secret",
         supabase_url="https://example.supabase.co",
-        supabase_s3_thumbnails_bucket="thumbnails",
+        gcs_thumbnails_bucket="thumbnails",
     )
     cf_store = FakeCheckFirstStore()
     job_store = FakeUploadJobStore()
@@ -151,7 +151,7 @@ def test_upload_frames_later_batch_skips_thumbnail(monkeypatch: pytest.MonkeyPat
     settings = Settings(
         supabase_jwt_secret="test-secret",
         supabase_url="https://example.supabase.co",
-        supabase_s3_thumbnails_bucket="thumbnails",
+        gcs_thumbnails_bucket="thumbnails",
     )
     cf_store = FakeCheckFirstStore()
     app = create_app(settings)

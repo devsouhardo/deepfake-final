@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import time
 from concurrent.futures import ThreadPoolExecutor
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -14,7 +16,12 @@ from .contracts import (
     parse_multipart_audio_request,
     parse_multipart_batch_request,
 )
+from .gemini_client import GeminiCallTracker
 from .s3_batch import parse_s3_batch_request
+
+logger = logging.getLogger(__name__)
+
+_READ_CHUNK_SIZE = 64 * 1024
 
 
 class DeepfakeAgentHTTPServer(ThreadingHTTPServer):
@@ -46,29 +53,73 @@ class DeepfakeAgentHTTPServer(ThreadingHTTPServer):
 class DeepfakeAgentRequestHandler(BaseHTTPRequestHandler):
     server: DeepfakeAgentHTTPServer
     protocol_version: ClassVar[str] = "HTTP/1.1"
+    timeout: ClassVar[float] = 30.0
+
+    def setup(self) -> None:
+        # Applied to the underlying socket by StreamRequestHandler.setup(), so
+        # rfile/wfile reads and writes below all inherit this deadline.
+        self.timeout = self.server.settings.request_socket_timeout_seconds
+        super().setup()
 
     def do_GET(self) -> None:
-        if self.path == "/healthz":
+        self._request_start = time.monotonic()
+        if self.path == "/health":
             self._send_json(HTTPStatus.OK, {"status": "ok"})
             return
         self._send_json(HTTPStatus.NOT_FOUND, {"status": "error", "error_code": "not_found"})
 
     def do_POST(self) -> None:
+        self._request_start = time.monotonic()
         if self.path not in {"/v1/analyze/batch", "/v1/analyze/batch/s3", "/v1/analyze/audio"}:
             self._send_json(HTTPStatus.NOT_FOUND, {"status": "error", "error_code": "not_found"})
             return
 
-        content_length = self.headers.get("Content-Length")
-        if content_length is None:
+        content_length_header = self.headers.get("Content-Length")
+        if content_length_header is None:
             self._send_json(HTTPStatus.LENGTH_REQUIRED, {"status": "error", "error_code": "missing_content_length"})
             return
 
         try:
-            raw_body = self.rfile.read(int(content_length))
+            content_length = int(content_length_header)
         except ValueError:
             self._send_json(HTTPStatus.BAD_REQUEST, {"status": "error", "error_code": "invalid_content_length"})
             return
 
+        if content_length < 0:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"status": "error", "error_code": "invalid_content_length"})
+            return
+
+        max_request_bytes = self.server.settings.max_request_bytes
+        if content_length > max_request_bytes:
+            # Reject before touching rfile: nothing is read into memory, and the
+            # connection is dropped since the unread body would otherwise corrupt
+            # framing for the next keep-alive request on this socket.
+            self.close_connection = True
+            self._send_json(
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                {
+                    "status": "error",
+                    "error_code": "payload_too_large",
+                    "message": f"Content-Length {content_length} exceeds limit of {max_request_bytes} bytes",
+                },
+            )
+            return
+
+        try:
+            raw_body = self._read_body(content_length)
+        except OSError:
+            # Stalled or dropped connection mid-body; the socket timeout set in
+            # setup() already bounds how long this can take. Nothing to send to
+            # a peer that isn't reading, so just drop the connection.
+            self.close_connection = True
+            return
+
+        # Tracks real Gemini API calls made while servicing this request (including
+        # any made before a downstream failure) so the caller's daily quota counter
+        # can reconcile against actual usage instead of assuming one call per
+        # request (#51). Created outside the try block so its count survives an
+        # exception raised out of analyze().
+        call_tracker = GeminiCallTracker()
         try:
             if self.path == "/v1/analyze/batch":
                 content_type = self.headers.get("Content-Type", "")
@@ -77,12 +128,12 @@ class DeepfakeAgentRequestHandler(BaseHTTPRequestHandler):
                 else:
                     payload = json.loads(raw_body.decode("utf-8"))
                     request = parse_batch_request(payload)
-                response = self.server.analyzer.analyze(request)
+                response = self.server.analyzer.analyze(request, call_tracker=call_tracker)
                 response_payload = response.to_dict()
             elif self.path == "/v1/analyze/batch/s3":
                 payload = json.loads(raw_body.decode("utf-8"))
                 request = parse_s3_batch_request(payload, self.server.settings)
-                response = self.server.analyzer.analyze(request)
+                response = self.server.analyzer.analyze(request, call_tracker=call_tracker)
                 response_payload = response.to_dict()
             else:
                 content_type = self.headers.get("Content-Type", "")
@@ -91,7 +142,7 @@ class DeepfakeAgentRequestHandler(BaseHTTPRequestHandler):
                 else:
                     payload = json.loads(raw_body.decode("utf-8"))
                     request = parse_audio_request(payload)
-                response = self.server.audio_analyzer.analyze(request)
+                response = self.server.audio_analyzer.analyze(request, call_tracker=call_tracker)
                 response_payload = response.to_dict()
         except json.JSONDecodeError:
             self._send_json(HTTPStatus.BAD_REQUEST, {"status": "error", "error_code": "invalid_json"})
@@ -105,25 +156,50 @@ class DeepfakeAgentRequestHandler(BaseHTTPRequestHandler):
         except Exception as exc:  # pragma: no cover - defensive catch-all for server errors
             self._send_json(
                 HTTPStatus.INTERNAL_SERVER_ERROR,
-                {"status": "error", "error_code": "internal_error", "message": str(exc)},
+                {
+                    "status": "error",
+                    "error_code": "internal_error",
+                    "message": str(exc),
+                    "gemini_call_count": call_tracker.count,
+                },
             )
             return
 
+        response_payload["gemini_call_count"] = call_tracker.count
         self._send_json(HTTPStatus.OK, response_payload)
 
+    def _read_body(self, content_length: int) -> bytes:
+        remaining = content_length
+        chunks: list[bytes] = []
+        while remaining > 0:
+            chunk = self.rfile.read(min(_READ_CHUNK_SIZE, remaining))
+            if not chunk:
+                raise ConnectionError("Connection closed before the full request body was received")
+            chunks.append(chunk)
+            remaining -= len(chunk)
+        return b"".join(chunks)
+
     def log_message(self, format: str, *args) -> None:
-        return
+        logger.info("%s - %s", self.address_string(), format % args)
+
+    def log_request(self, code: int | str = "-", size: int | str = "-") -> None:
+        start = getattr(self, "_request_start", None)
+        duration_ms = (time.monotonic() - start) * 1000 if start is not None else -1.0
+        self.log_message('"%s" %s %.1fms', self.requestline, str(code), duration_ms)
 
     def _send_json(self, status: HTTPStatus, payload: dict[str, object]) -> None:
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        if self.close_connection:
+            self.send_header("Connection", "close")
         self.end_headers()
         self.wfile.write(body)
 
 
 def run_server(host: str, port: int, *, model_version: str = "gemini-v1") -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(name)s %(message)s")
     analyzer = BatchAnalyzer(model_version=model_version)
     audio_analyzer = AudioAnalyzer(model_version=model_version)
     with DeepfakeAgentHTTPServer((host, port), analyzer, audio_analyzer) as server:

@@ -39,9 +39,8 @@ def test_download_frames_parallel_preserves_order_and_overlaps(monkeypatch: pyte
         gemini_api_key="test-key",
         gemini_model="gemini-3.1-flash-lite-preview",
         request_timeout_seconds=90,
-        supabase_s3_endpoint="http://localhost:9000",
-        supabase_s3_bucket="test-bucket",
-        s3_io_concurrency=4,
+        gcs_bucket="test-bucket",
+        gcs_io_concurrency=4,
     )
     payload = {
         "request_id": "req_parallel",

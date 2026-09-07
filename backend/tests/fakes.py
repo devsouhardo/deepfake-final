@@ -54,6 +54,7 @@ class FakeJobStoreWithHistoryCache(FakeJobStore):
     def __init__(self) -> None:
         self.cache: dict[str, list[dict]] = {}
         self.published_events: list[tuple[str, dict]] = []
+        self.stream_counts: dict[str, int] = {}
 
     async def get_user_check_history_cache(self, user_id: str) -> list[dict] | None:
         return self.cache.get(user_id)
@@ -66,6 +67,20 @@ class FakeJobStoreWithHistoryCache(FakeJobStore):
 
     async def publish_check_history_event(self, user_id: str, item: dict) -> None:
         self.published_events.append((user_id, item))
+
+    async def acquire_check_history_stream_slot(self, user_id: str, max_streams: int) -> bool:
+        count = self.stream_counts.get(user_id, 0) + 1
+        if count > max_streams:
+            return False
+        self.stream_counts[user_id] = count
+        return True
+
+    async def release_check_history_stream_slot(self, user_id: str) -> None:
+        self.stream_counts[user_id] = max(0, self.stream_counts.get(user_id, 0) - 1)
+
+    async def iter_check_history_events(self, user_id: str):
+        return
+        yield  # pragma: no cover - makes this an async generator
 
 
 class FakeUploadJobStore:
@@ -100,11 +115,17 @@ class FakeUploadJobStore:
 
 
 class FakeAccountsStore:
-    def __init__(self, *, stripe_customer_id: str | None = None) -> None:
+    def __init__(
+        self,
+        *,
+        stripe_customer_id: str | None = None,
+        account_overrides: dict | None = None,
+    ) -> None:
         self.stripe_customer_id = stripe_customer_id
+        self.account_overrides = account_overrides or {}
 
     async def sync_phone_from_auth(self, auth_user: object) -> dict:
-        return {
+        account = {
             "user_id": getattr(auth_user, "user_id", "user"),
             "email": "user@example.com",
             "phone_number": "+15550001111",
@@ -116,6 +137,8 @@ class FakeAccountsStore:
             "usage_date": datetime.now(tz=UTC).date().isoformat(),
             "trial_ends_at": None,
         }
+        account.update(self.account_overrides)
+        return account
 
     async def advance_past_phone_if_disabled(self, user_id: str, settings: Settings) -> dict:
         return await self.sync_phone_from_auth(type("U", (), {"user_id": user_id})())

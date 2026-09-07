@@ -34,6 +34,12 @@ class FrameInBatch(BaseModel):
         return v.strip()
 
 
+# Real batches are 20 frames (extension/src/content/content-state.ts FRAME_BATCH_SIZE).
+# Defense-in-depth ceiling with generous headroom above that so legitimate traffic is
+# never rejected, while still bounding a well-formed-but-abusive batch.
+MAX_FRAMES_PER_BATCH = 50
+
+
 class FramesUploadBody(BaseModel):
     user_id: str = Field(..., min_length=1, max_length=256)
     scan_id: str = Field(..., min_length=1, max_length=256)
@@ -48,8 +54,8 @@ class FramesUploadBody(BaseModel):
     batch_start_frame: int = Field(..., ge=1)
     batch_end_frame: int = Field(..., ge=1)
     is_final_batch: bool
-    frame_count: int = Field(..., ge=1)
-    frames: list[FrameInBatch]
+    frame_count: int = Field(..., ge=1, le=MAX_FRAMES_PER_BATCH)
+    frames: list[FrameInBatch] = Field(..., max_length=MAX_FRAMES_PER_BATCH)
     platform_name: str | None = None
     channel_id: str | None = None
     channel_name: str | None = None
@@ -78,7 +84,7 @@ class FramesUploadBody(BaseModel):
 
 class JobStatusResponse(BaseModel):
     job_id: str
-    status: Literal["queued", "running", "completed", "failed", "rate_limited"]
+    status: Literal["queued", "running", "completed", "failed"]
     user_id: str | None = None
     video_id: str | None = None
     scan_id: str | None = None

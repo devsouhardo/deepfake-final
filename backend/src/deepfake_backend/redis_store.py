@@ -6,29 +6,20 @@ import json
 import logging
 import uuid
 import zlib
-from collections import OrderedDict
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any, Literal
 
 import redis.asyncio as redis
-import httpx
 
 from .check_first_store import sync_check_first_after_job
 from .config import Settings, get_settings
+from .pubsub_client import publish_job
 from .storage import delete_objects_by_keys
 
 logger = logging.getLogger(__name__)
 
-KEY_USERS_ACTIVE = "df:users:active"
-KEY_SCHEDULER_CURSOR = "df:scheduler:user_cursor"
-KEY_RPM_EVENTS = "df:quota:gemini:rpm_events"
-KEY_TPM_MINUTE = "df:quota:gemini:tpm:{minute}"
 KEY_RPD_DAY = "df:quota:gemini:rpd:{day}"
-
-
-def _user_jobs_key(user_id: str) -> str:
-    return f"df:user:{user_id}:jobs"
 
 
 def _job_key(job_id: str) -> str:
@@ -55,6 +46,10 @@ def _batch_job_ref_key(video_id: str, scan_id: str, batch_index: int) -> str:
     return f"df:scan:{video_id}:{scan_id}:job_for_batch:{batch_index}"
 
 
+def _scan_suspicious_frames_key(video_id: str, scan_id: str) -> str:
+    return f"df:scan:{video_id}:{scan_id}:suspicious_frames"
+
+
 def _user_history_cache_key(user_id: str) -> str:
     return f"df:user:{user_id}:check_history"
 
@@ -63,60 +58,14 @@ def _check_history_events_channel(user_id: str) -> str:
     return f"df:user:{user_id}:checks:events"
 
 
-_LOCK_DICT_MAX_SIZE = 5_000
-
-# Lua script: atomic round-robin dequeue across active users.
-# Eliminates N+1 Redis round-trips of the Python-side approach.
-_FAIR_DEQUEUE_LUA = """
-local KEY_ACTIVE = KEYS[1]
-local KEY_CURSOR = KEYS[2]
-local jobs_prefix = ARGV[1]
-local jobs_suffix = ARGV[2]
-
-local users = redis.call('SMEMBERS', KEY_ACTIVE)
-if #users == 0 then return false end
-table.sort(users)
-
-local cursor_raw = redis.call('GET', KEY_CURSOR)
-local cursor = cursor_raw and tonumber(cursor_raw) or 0
-local n = #users
-
-for i = 1, n do
-    local idx = ((cursor + i - 1) % n) + 1
-    local uid = users[idx]
-    local jobs_key = jobs_prefix .. uid .. jobs_suffix
-    local job_id = redis.call('LPOP', jobs_key)
-    if job_id then
-        redis.call('SET', KEY_CURSOR, tostring(idx % n))
-        if redis.call('LLEN', jobs_key) == 0 then
-            redis.call('SREM', KEY_ACTIVE, uid)
-        end
-        return job_id
-    end
-end
-
-redis.call('DEL', KEY_CURSOR)
-return false
-"""
+def _check_history_stream_count_key(user_id: str) -> str:
+    return f"df:user:{user_id}:checks:events:streams"
 
 
 class JobStore:
     def __init__(self, client: redis.Redis, settings: Settings) -> None:
         self._r = client
         self._settings = settings
-        # Bounded LRU: evicts oldest entry when full to prevent unbounded growth.
-        self._scan_progress_locks: OrderedDict[tuple[str, str], asyncio.Lock] = OrderedDict()
-
-    def _scan_lock(self, video_id: str, scan_id: str) -> asyncio.Lock:
-        key = (video_id, scan_id)
-        if key in self._scan_progress_locks:
-            self._scan_progress_locks.move_to_end(key)
-            return self._scan_progress_locks[key]
-        lock = asyncio.Lock()
-        if len(self._scan_progress_locks) >= _LOCK_DICT_MAX_SIZE:
-            self._scan_progress_locks.popitem(last=False)
-        self._scan_progress_locks[key] = lock
-        return lock
 
     @classmethod
     async def connect(cls, settings: Settings | None = None) -> JobStore:
@@ -176,12 +125,20 @@ class JobStore:
         self,
         user_id: str,
     ) -> AsyncIterator[tuple[Literal["event", "heartbeat"], dict[str, Any] | None]]:
+        # Bounded like stream_job's deadline pattern (routes/jobs.py): an open
+        # stream must not hold its Redis pub/sub connection and Cloud Run
+        # concurrency slot forever.
+        loop = asyncio.get_event_loop()
+        deadline = loop.time() + self._settings.check_history_stream_seconds
         pubsub = self._r.pubsub()
         channel = _check_history_events_channel(user_id)
         await pubsub.subscribe(channel)
         try:
             while True:
-                msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=30.0)
+                remaining = deadline - loop.time()
+                if remaining <= 0:
+                    return
+                msg = await pubsub.get_message(ignore_subscribe_messages=True, timeout=min(30.0, remaining))
                 if msg and msg.get("type") == "message":
                     raw = msg.get("data")
                     if raw:
@@ -194,6 +151,27 @@ class JobStore:
         finally:
             await pubsub.unsubscribe(channel)
             await pubsub.aclose()
+
+    async def acquire_check_history_stream_slot(self, user_id: str, max_streams: int) -> bool:
+        """Per-user concurrency cap for /v1/me/checks/events, enforced with a Redis counter.
+
+        Must be paired with release_check_history_stream_slot in a finally, including
+        on abrupt client disconnect, or the slot leaks until the safety-net TTL expires.
+        """
+        key = _check_history_stream_count_key(user_id)
+        count = await self._r.incr(key)
+        if count == 1:
+            await self._r.expire(key, 3600)
+        if count > max_streams:
+            await self._r.decr(key)
+            return False
+        return True
+
+    async def release_check_history_stream_slot(self, user_id: str) -> None:
+        key = _check_history_stream_count_key(user_id)
+        remaining = await self._r.decr(key)
+        if remaining <= 0:
+            await self._r.delete(key)
 
     async def register_batch_manifest(
         self,
@@ -263,8 +241,6 @@ class JobStore:
         pipe = self._r.pipeline()
         pipe.hset(_job_key(job_id), mapping=job_hash)
         pipe.expire(_job_key(job_id), ttl)
-        pipe.rpush(_user_jobs_key(user_id), job_id)
-        pipe.sadd(KEY_USERS_ACTIVE, user_id)
         pipe.rpush(_scan_job_ids_key(video_id, scan_id), job_id)
         pipe.expire(_scan_job_ids_key(video_id, scan_id), ttl)
         pipe.set(ref_key, job_id, ex=ttl)
@@ -272,10 +248,22 @@ class JobStore:
         pipe.hsetnx(pkey, "failed_jobs", "0")
         pipe.hsetnx(pkey, "verdict", "pending")
         pipe.hsetnx(pkey, "max_confidence", "0")
-        pipe.hsetnx(pkey, "suspicious_frame_numbers", json.dumps([]))
         pipe.hincrby(pkey, "total_jobs", 1)
         pipe.expire(pkey, ttl)
         await pipe.execute()
+        try:
+            await publish_job(job_id, self._settings)
+        except Exception:
+            # Publish failed after the Redis writes committed: roll back so a client
+            # retry (keyed on the now-absent ref key) genuinely re-enqueues instead of
+            # returning created=False for a job nothing will ever deliver.
+            rollback = self._r.pipeline()
+            rollback.delete(_job_key(job_id))
+            rollback.delete(ref_key)
+            rollback.lrem(_scan_job_ids_key(video_id, scan_id), 1, job_id)
+            rollback.hincrby(pkey, "total_jobs", -1)
+            await rollback.execute()
+            raise
         return job_id, True
 
     def _build_agent_s3_payload(
@@ -315,20 +303,37 @@ class JobStore:
         data = await self._r.hgetall(_job_key(job_id))
         return data if data else None
 
-    async def fair_dequeue_job_id(self) -> str | None:
-        """Round-robin across users with pending jobs (atomic Lua, single round-trip)."""
-        result = await self._r.eval(
-            _FAIR_DEQUEUE_LUA,
-            2,
-            KEY_USERS_ACTIVE,
-            KEY_SCHEDULER_CURSOR,
-            "df:user:",
-            ":jobs",
-        )
-        return result if result else None
-
     async def mark_job_running(self, job_id: str) -> None:
         await self._r.hset(_job_key(job_id), "status", "running")
+
+    async def claim_job(self, job_id: str) -> bool:
+        """Atomically flip a queued job to running; False if it's no longer queued.
+
+        Pub/Sub delivers at-least-once, so more than one push can race to handle
+        the same job id. This is the compare-and-set that makes only one of them
+        actually call the agent — the rest are a no-op. Uses WATCH/MULTI rather
+        than a Lua script because fakeredis (used across this test suite) doesn't
+        implement EVAL.
+        """
+        key = _job_key(job_id)
+        async with self._r.pipeline() as pipe:
+            while True:
+                await pipe.watch(key)
+                current = await pipe.hget(key, "status")
+                if current != "queued":
+                    await pipe.unwatch()
+                    return False
+                pipe.multi()
+                pipe.hset(key, "status", "running")
+                try:
+                    await pipe.execute()
+                    return True
+                except redis.WatchError:
+                    continue
+
+    async def revert_job_to_queued(self, job_id: str) -> None:
+        """Put a claimed job back to "queued" so a later Pub/Sub redelivery retries it."""
+        await self._r.hset(_job_key(job_id), "status", "queued")
 
     async def mark_job_completed(self, job_id: str, response: dict[str, Any]) -> None:
         data = await self._r.hgetall(_job_key(job_id))
@@ -360,53 +365,34 @@ class JobStore:
                 exc_info=True,
             )
 
-    async def mark_job_failed(
-        self,
-        job_id: str,
-        error: str,
-        *,
-        rate_limited: bool = False,
-        skip_scan_progress: bool = False,
-    ) -> None:
+    async def mark_job_failed(self, job_id: str, error: str) -> None:
         data = await self._r.hgetall(_job_key(job_id))
-        status = "rate_limited" if rate_limited else "failed"
         await self._r.hset(
             _job_key(job_id),
-            mapping={"status": status, "error": error[:4000]},
+            mapping={"status": "failed", "error": error[:4000]},
         )
-        if data and not skip_scan_progress:
+        if data:
             await self._increment_scan_progress(data["video_id"], data["scan_id"], success=False, response=None)
-            if not rate_limited:
-                try:
-                    history_item = await sync_check_first_after_job(
-                        self,
-                        job_id,
-                        failed=True,
-                        error_message=error,
+            try:
+                history_item = await sync_check_first_after_job(
+                    self,
+                    job_id,
+                    failed=True,
+                    error_message=error,
+                )
+                if history_item:
+                    await self._r.hset(
+                        _job_key(job_id),
+                        "history_item",
+                        json.dumps(history_item, default=str),
                     )
-                    if history_item:
-                        await self._r.hset(
-                            _job_key(job_id),
-                            "history_item",
-                            json.dumps(history_item, default=str),
-                        )
-                except Exception as exc:
-                    logger.warning(
-                        "check_first sync failed after job failure job_id=%s: %s",
-                        job_id,
-                        exc,
-                        exc_info=True,
-                    )
-
-    async def requeue_job_front(self, job_id: str) -> None:
-        """Put job back at tail of user's queue after rate limit wait."""
-        data = await self._r.hgetall(_job_key(job_id))
-        if not data:
-            return
-        user_id = data["user_id"]
-        await self._r.hset(_job_key(job_id), "status", "queued")
-        await self._r.rpush(_user_jobs_key(user_id), job_id)
-        await self._r.sadd(KEY_USERS_ACTIVE, user_id)
+            except Exception as exc:
+                logger.warning(
+                    "check_first sync failed after job failure job_id=%s: %s",
+                    job_id,
+                    exc,
+                    exc_info=True,
+                )
 
     async def _increment_scan_progress(
         self,
@@ -416,93 +402,130 @@ class JobStore:
         success: bool,
         response: dict[str, Any] | None,
     ) -> None:
+        """Atomically merge one batch's result into the scan's aggregate progress.
+
+        Pub/Sub push fans batches for the same scan across independently-scaled
+        Cloud Run instances, so concurrent completions are routine, not an edge
+        case (#43). This uses the same WATCH/MULTI compare-and-set shape as
+        claim_job rather than a Lua script, because fakeredis doesn't implement
+        EVAL. suspicious_frame_numbers lives in its own Redis SET (SADD is
+        naturally commutative) instead of a JSON list in the hash, so it merges
+        correctly under concurrent writers without extra bookkeeping.
+        """
         key = _scan_progress_key(video_id, scan_id)
-        lock = self._scan_lock(video_id, scan_id)
-        async with lock:
-            data = await self._r.hgetall(key)
-            if not data:
-                return
-            completed = int(data.get("completed_jobs", "0"))
-            failed = int(data.get("failed_jobs", "0"))
-            total = int(data.get("total_jobs", "0"))
-            verdict = data.get("verdict", "pending")
-            max_conf = int(data.get("max_confidence", "0"))
-            suspicious = json.loads(data.get("suspicious_frame_numbers", "[]"))
+        suspicious_key = _scan_suspicious_frames_key(video_id, scan_id)
+        ttl = self._settings.job_result_ttl_seconds
 
-            if success and response:
-                completed += 1
-                if response.get("batch_verdict") == "deepfake":
+        new_conf = 0
+        new_frames: set[int] = set()
+        batch_is_deepfake = False
+        if success and response:
+            new_conf = int(response.get("confidence", 0) or 0)
+            batch_is_deepfake = response.get("batch_verdict") == "deepfake"
+            new_frames = {fn for fn in response.get("suspicious_frame_numbers") or [] if isinstance(fn, int)}
+
+        async with self._r.pipeline() as pipe:
+            while True:
+                await pipe.watch(key)
+                data = await pipe.hgetall(key)
+                if not data:
+                    await pipe.unwatch()
+                    return
+
+                total = int(data.get("total_jobs", "0"))
+                completed = int(data.get("completed_jobs", "0")) + (1 if success and response else 0)
+                failed = int(data.get("failed_jobs", "0")) + (0 if success and response else 1)
+                max_conf = max(int(data.get("max_confidence", "0")), new_conf)
+                verdict = data.get("verdict", "pending")
+                if batch_is_deepfake:
                     verdict = "deepfake"
-                conf = int(response.get("confidence", 0) or 0)
-                max_conf = max(max_conf, conf)
-                for fn in response.get("suspicious_frame_numbers") or []:
-                    if isinstance(fn, int) and fn not in suspicious:
-                        suspicious.append(fn)
-            else:
-                failed += 1
+                if completed + failed >= total and total > 0 and verdict != "deepfake":
+                    verdict = "authentic" if failed == 0 else "error"
 
-            if completed + failed >= total and total > 0:
-                if verdict == "deepfake":
-                    pass
-                elif failed == 0:
-                    verdict = "authentic"
-                elif completed == 0:
-                    verdict = "error"
-                else:
-                    verdict = "error"
+                pipe.multi()
+                pipe.hset(
+                    key,
+                    mapping={
+                        "completed_jobs": str(completed),
+                        "failed_jobs": str(failed),
+                        "verdict": verdict,
+                        "max_confidence": str(max_conf),
+                    },
+                )
+                if new_frames:
+                    pipe.sadd(suspicious_key, *[str(fn) for fn in new_frames])
+                    pipe.expire(suspicious_key, ttl)
+                try:
+                    await pipe.execute()
+                    return
+                except redis.WatchError:
+                    continue
 
-            await self._r.hset(
-                key,
-                mapping={
-                    "completed_jobs": str(completed),
-                    "failed_jobs": str(failed),
-                    "verdict": verdict,
-                    "max_confidence": str(max_conf),
-                    "suspicious_frame_numbers": json.dumps(sorted(set(suspicious))),
-                },
-            )
+    async def get_scan_progress(self, video_id: str, scan_id: str) -> dict[str, Any] | None:
+        key = _scan_progress_key(video_id, scan_id)
+        data = await self._r.hgetall(key)
+        if not data:
+            return None
+        suspicious = await self._r.smembers(_scan_suspicious_frames_key(video_id, scan_id))
+        return {
+            "completed_jobs": int(data.get("completed_jobs", "0")),
+            "failed_jobs": int(data.get("failed_jobs", "0")),
+            "total_jobs": int(data.get("total_jobs", "0")),
+            "verdict": data.get("verdict", "pending"),
+            "max_confidence": int(data.get("max_confidence", "0")),
+            "suspicious_frame_numbers": sorted(int(fn) for fn in suspicious),
+        }
 
     async def try_acquire_gemini_quota(self) -> bool:
-        """Return True if quota reserved, False if should wait."""
-        now = datetime.now(tz=UTC).timestamp()
-        minute = int(now // 60)
+        """Return True if quota reserved, False if the daily budget is exhausted.
+
+        RPM/TPM pacing was removed: Gemini Enterprise Agent Platform uses Dynamic
+        Shared Quota with no fixed per-project RPM/TPM, so there is nothing to pace
+        against. The daily counter stays as a cheap global circuit breaker — do not
+        restore the RPM/TPM logic.
+        """
         day = datetime.now(tz=UTC).strftime("%Y-%m-%d")
-        rpm_limit = self._settings.gemini_rpm_limit
-        tpm_limit = self._settings.gemini_tpm_limit
         rpd_limit = self._settings.gemini_rpd_limit
-        est_tokens = self._settings.gemini_estimated_tokens_per_job
-
-        pipe = self._r.pipeline()
-        pipe.zremrangebyscore(KEY_RPM_EVENTS, 0, now - 60)
-        pipe.zcard(KEY_RPM_EVENTS)
-        results = await pipe.execute()
-        rpm_count = int(results[-1])
-        if rpm_count >= rpm_limit:
-            return False
-
-        tpm_key = KEY_TPM_MINUTE.format(minute=minute)
         rpd_key = KEY_RPD_DAY.format(day=day)
 
         pipe = self._r.pipeline()
-        pipe.incrby(tpm_key, est_tokens)
-        pipe.expire(tpm_key, 120)
         pipe.incr(rpd_key)
         pipe.expire(rpd_key, 90000)
-        tpm_result, _, rpd_result, _ = await pipe.execute()
-        tpm_val = int(tpm_result)
+        rpd_result, _ = await pipe.execute()
         rpd_val = int(rpd_result)
 
-        if tpm_val > tpm_limit:
-            await self._r.incrby(tpm_key, -est_tokens)
-            return False
         if rpd_val > rpd_limit:
-            await self._r.incrby(tpm_key, -est_tokens)
             await self._r.decr(rpd_key)
             return False
 
-        await self._r.zadd(KEY_RPM_EVENTS, {str(uuid.uuid4()): now})
-        await self._r.expire(KEY_RPM_EVENTS, 120)
         return True
+
+    async def adjust_gemini_quota(self, delta: int) -> None:
+        """Reconcile today's daily Gemini call counter by a signed delta.
+
+        try_acquire_gemini_quota reserves exactly 1 call up front, before the
+        real number of Gemini API calls a job triggers is known and before the
+        downstream call has even been attempted. Callers use this afterward to
+        true that reservation up to reality (#51):
+          - a negative delta releases some or all of the reservation when a job
+            is reverted to "queued" for retry without a confirmed real call
+            (network failure, lost claim race, non-2xx from the agent), so a
+            transient failure doesn't inflate the daily counter past real usage;
+          - a positive delta accounts for the extra real Gemini calls (model
+            fallback, response-repair round-trips, tenacity retries inside the
+            agent) that one reservation undercounted.
+        Uses the same day-keyed counter as try_acquire_gemini_quota so the two
+        stay consistent; a bare INCRBY is already atomic without WATCH/MULTI
+        since there is no dependent read.
+        """
+        if delta == 0:
+            return
+        day = datetime.now(tz=UTC).strftime("%Y-%m-%d")
+        rpd_key = KEY_RPD_DAY.format(day=day)
+        pipe = self._r.pipeline()
+        pipe.incrby(rpd_key, delta)
+        pipe.expire(rpd_key, 90000)
+        await pipe.execute()
 
 
 def agent_payload_frame_object_keys(payload: dict[str, Any]) -> list[str]:
@@ -524,51 +547,3 @@ async def complete_agent_job_and_maybe_delete_frames(
     if settings.delete_frames_after_success:
         keys = agent_payload_frame_object_keys(payload)
         await asyncio.to_thread(delete_objects_by_keys, keys, settings=settings)
-
-
-async def run_worker_loop(
-    job_store: JobStore,
-    *,
-    agent_base_url: str,
-    stop_event: asyncio.Event,
-) -> None:
-    settings = job_store._settings
-    async with httpx.AsyncClient(base_url=agent_base_url.rstrip("/"), timeout=130.0) as client:
-        while not stop_event.is_set():
-            job_id = await job_store.fair_dequeue_job_id()
-            if not job_id:
-                await asyncio.sleep(settings.worker_poll_interval_ms / 1000.0)
-                continue
-
-            data = await job_store.get_job(job_id)
-            if not data or data.get("status") not in {"queued", "rate_limited"}:
-                continue
-
-            reserved = await job_store.try_acquire_gemini_quota()
-            if not reserved:
-                await job_store.requeue_job_front(job_id)
-                await asyncio.sleep(0.05)
-                continue
-
-            await job_store.mark_job_running(job_id)
-            payload = json.loads(data["agent_payload"])
-            try:
-                resp = await client.post("/v1/analyze/batch/s3", json=payload)
-                text = resp.text
-                if resp.status_code == 429:
-                    await job_store.mark_job_failed(
-                        job_id,
-                        "agent or upstream rate limit",
-                        rate_limited=True,
-                        skip_scan_progress=True,
-                    )
-                    await job_store.requeue_job_front(job_id)
-                    await asyncio.sleep(1.0)
-                    continue
-                if resp.status_code != 200:
-                    await job_store.mark_job_failed(job_id, f"HTTP {resp.status_code}: {text[:2000]}")
-                    continue
-                body = json.loads(text)
-                await complete_agent_job_and_maybe_delete_frames(job_store, job_id, payload, body, settings)
-            except Exception as exc:  # pragma: no cover - network
-                await job_store.mark_job_failed(job_id, str(exc))

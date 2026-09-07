@@ -10,8 +10,8 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
-from botocore.client import BaseClient
 from deepfake_common import client_for_config, io_worker_count, s3_config_from_settings
+from google.cloud.storage import Client as GCSClient
 
 from .config import Settings, get_settings
 
@@ -61,7 +61,7 @@ def extension_for_mime(mime_type: str) -> str:
     return "jpg"
 
 
-def _s3_client(settings: Settings) -> BaseClient:
+def _s3_client(settings: Settings) -> GCSClient:
     return client_for_config(s3_config_from_settings(settings))
 
 
@@ -85,12 +85,7 @@ def upload_frame_bytes(
         ext=ext,
     )
     client = _s3_client(settings)
-    client.put_object(
-        Bucket=settings.supabase_s3_bucket,
-        Key=key,
-        Body=body,
-        ContentType=content_type,
-    )
+    client.bucket(settings.gcs_bucket).blob(key).upload_from_string(body, content_type=content_type)
     return key
 
 
@@ -113,7 +108,7 @@ async def upload_frames_parallel(
     if not frames:
         return []
 
-    executor = _get_s3_executor(settings.s3_io_concurrency)
+    executor = _get_s3_executor(settings.gcs_io_concurrency)
     loop = asyncio.get_running_loop()
 
     async def upload_one(frame: DecodedFrameUpload) -> dict[str, Any]:
@@ -152,12 +147,7 @@ def upload_thumbnail_bytes(
     ext = extension_for_mime(content_type)
     key = thumbnail_object_key(video_uuid, ext=ext)
     client = _s3_client(settings)
-    client.put_object(
-        Bucket=settings.supabase_s3_thumbnails_bucket,
-        Key=key,
-        Body=body,
-        ContentType=content_type,
-    )
+    client.bucket(settings.gcs_thumbnails_bucket).blob(key).upload_from_string(body, content_type=content_type)
     return key
 
 
@@ -170,7 +160,7 @@ async def upload_thumbnail_bytes_async(
 ) -> str:
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(
-        _get_s3_executor(settings.s3_io_concurrency),
+        _get_s3_executor(settings.gcs_io_concurrency),
         functools.partial(
             upload_thumbnail_bytes,
             video_uuid=video_uuid,
@@ -184,18 +174,18 @@ async def upload_thumbnail_bytes_async(
 def thumbnail_public_url(object_key: str, *, settings: Settings | None = None) -> str:
     settings = settings or get_settings()
     key = object_key.lstrip("/")
-    if settings.thumbnail_cdn_base:
-        return f"{settings.thumbnail_cdn_base.rstrip('/')}/{key}"
-    base = settings.supabase_url.rstrip("/")
-    bucket = settings.supabase_s3_thumbnails_bucket.strip()
-    return f"{base}/storage/v1/object/public/{bucket}/{key}"
+    if not settings.thumbnail_cdn_base.strip():
+        raise RuntimeError(
+            "THUMBNAIL_CDN_BASE is not configured; cannot build a public thumbnail URL"
+        )
+    return f"{settings.thumbnail_cdn_base.rstrip('/')}/{key}"
 
 
 def delete_objects_by_keys(keys: list[str], *, settings: Settings | None = None) -> None:
-    """Delete S3 objects by key. Logs per-key errors; does not raise (completed jobs stay valid in Redis)."""
+    """Delete GCS objects by key. Logs per-key errors; does not raise (completed jobs stay valid in Redis)."""
     settings = settings or get_settings()
-    if not settings.supabase_s3_endpoint or not settings.supabase_s3_bucket:
-        logger.warning("S3 not configured; skipping frame delete (%s keys)", len(keys))
+    if not settings.gcs_bucket:
+        logger.warning("GCS not configured; skipping frame delete (%s keys)", len(keys))
         return
     unique: list[str] = []
     seen: set[str] = set()
@@ -208,14 +198,14 @@ def delete_objects_by_keys(keys: list[str], *, settings: Settings | None = None)
     if not unique:
         return
     client = _s3_client(settings)
-    bucket = settings.supabase_s3_bucket
-    max_workers = io_worker_count(len(unique), settings.s3_io_concurrency)
+    bucket = settings.gcs_bucket
+    max_workers = io_worker_count(len(unique), settings.gcs_io_concurrency)
 
     def delete_one(key: str) -> None:
         try:
-            client.delete_object(Bucket=bucket, Key=key)
-        except Exception as exc:  # pragma: no cover - boto errors vary
-            logger.warning("Failed to delete s3://%s/%s: %s", bucket, key, exc)
+            client.bucket(bucket).blob(key).delete()
+        except Exception as exc:  # pragma: no cover - GCS errors vary
+            logger.warning("Failed to delete gs://%s/%s: %s", bucket, key, exc)
 
     with ThreadPoolExecutor(max_workers=max_workers) as executor:
         list(executor.map(delete_one, unique))

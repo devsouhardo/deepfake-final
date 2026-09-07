@@ -3,7 +3,7 @@ from __future__ import annotations
 from functools import lru_cache
 
 from dotenv import load_dotenv
-from pydantic import Field, field_validator
+from pydantic import AliasChoices, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 load_dotenv()
@@ -29,26 +29,49 @@ class Settings(BaseSettings):
     job_result_ttl_seconds: int = Field(default=86400, alias="JOB_RESULT_TTL_SECONDS")
     history_cache_ttl_seconds: int = Field(default=300, alias="HISTORY_CACHE_TTL_SECONDS")
     history_cache_max_rows: int = Field(default=500, alias="HISTORY_CACHE_MAX_ROWS")
+    check_history_stream_seconds: int = Field(default=720, ge=1, alias="CHECK_HISTORY_STREAM_SECONDS")
+    max_check_history_streams_per_user: int = Field(default=3, ge=1, alias="MAX_CHECK_HISTORY_STREAMS_PER_USER")
 
-    supabase_s3_endpoint: str = Field(default="", alias="SUPABASE_S3_ENDPOINT")
-    supabase_s3_region: str = Field(default="us-east-1", alias="SUPABASE_S3_REGION")
-    supabase_s3_bucket: str = Field(default="frames", alias="SUPABASE_S3_BUCKET")
-    supabase_s3_thumbnails_bucket: str = Field(default="thumbnails", alias="SUPABASE_S3_THUMBNAILS_BUCKET")
+    gcs_bucket: str = Field(default="frames", alias="GCS_BUCKET")
+    gcs_thumbnails_bucket: str = Field(default="thumbnails", alias="GCS_THUMBNAILS_BUCKET")
     thumbnail_cdn_base: str = Field(default="", alias="THUMBNAIL_CDN_BASE")
-    supabase_s3_access_key_id: str = Field(default="", alias="SUPABASE_S3_ACCESS_KEY_ID")
-    supabase_s3_secret_access_key: str = Field(default="", alias="SUPABASE_S3_SECRET_ACCESS_KEY")
-    supabase_s3_addressing_style: str = Field(default="auto", alias="SUPABASE_S3_ADDRESSING_STYLE")
-    s3_io_concurrency: int = Field(default=8, ge=1, le=20, alias="S3_IO_CONCURRENCY")
+    gcs_io_concurrency: int = Field(
+        default=8,
+        ge=1,
+        le=20,
+        validation_alias=AliasChoices("GCS_IO_CONCURRENCY", "S3_IO_CONCURRENCY"),
+    )
 
     agent_base_url: str = Field(default="http://127.0.0.1:8002", alias="AGENT_BASE_URL")
+    agent_auth_enabled: bool = Field(default=False, alias="AGENT_AUTH_ENABLED")
+    max_audio_upload_bytes: int = Field(default=24 * 1024 * 1024, ge=1, alias="MAX_AUDIO_UPLOAD_BYTES")
+    # A batch is 20 frames of 270x480 JPEG (extension/src/content/content-state.ts
+    # FRAME_BATCH_SIZE / FRAME_CAPTURE_WIDTH / FRAME_CAPTURE_HEIGHT), base64-encoded --
+    # typically well under 1 MB total. The client also caps each frame's base64 data URL
+    # at ~2M chars (MAX_FRAME_DATA_URL_CHARS) as its own safety ceiling, so a legitimate
+    # worst case (20 frames all hitting that per-frame cap) is ~40 MB of base64 text.
+    # 48 MB leaves headroom above that worst case without letting an unbounded/malicious
+    # body get buffered.
+    max_frames_upload_bytes: int = Field(default=48 * 1024 * 1024, ge=1, alias="MAX_FRAMES_UPLOAD_BYTES")
 
-    worker_concurrency: int = Field(default=8, ge=1, alias="WORKER_CONCURRENCY")
-    worker_poll_interval_ms: int = Field(default=50, ge=1, alias="WORKER_POLL_INTERVAL_MS")
+    # Pub/Sub job queue (replaces the old Redis poll loop — see docs/gcp-infra.md)
+    pubsub_project_id: str = Field(default="", alias="PUBSUB_PROJECT_ID")
+    pubsub_topic: str = Field(default="df-jobs", alias="PUBSUB_TOPIC")
+    # Audience + expected signer for the OIDC token Pub/Sub attaches to push requests.
+    # Both required for /v1/jobs/push to accept anything (see pubsub_client.verify_pubsub_push_request).
+    pubsub_push_audience: str = Field(default="", alias="PUBSUB_PUSH_AUDIENCE")
+    # Separate audience for /v1/jobs/push/dead-letter — Pub/Sub signs each push
+    # subscription's OIDC token with that subscription's own push-auth-token-audience,
+    # which is the dead-letter route's own URL, not the main route's (see docs/gcp-infra.md).
+    pubsub_push_dead_letter_audience: str = Field(default="", alias="PUBSUB_PUSH_DEAD_LETTER_AUDIENCE")
+    pubsub_push_service_account: str = Field(default="", alias="PUBSUB_PUSH_SERVICE_ACCOUNT")
+    # Local dev has no public URL for Pub/Sub to push to. When true, the backend instead
+    # streams a pull subscription in-process and runs messages through the same
+    # process_job() the push route uses. Needs PUBSUB_EMULATOR_HOST for a real local loop.
+    pubsub_local_pull: bool = Field(default=False, alias="PUBSUB_LOCAL_PULL")
+    pubsub_local_subscription: str = Field(default="df-jobs-local-pull", alias="PUBSUB_LOCAL_SUBSCRIPTION")
 
-    gemini_rpm_limit: int = Field(default=4000, ge=1, alias="GEMINI_RPM_LIMIT")
-    gemini_tpm_limit: int = Field(default=4_000_000, ge=1, alias="GEMINI_TPM_LIMIT")
     gemini_rpd_limit: int = Field(default=150_000, ge=1, alias="GEMINI_RPD_LIMIT")
-    gemini_estimated_tokens_per_job: int = Field(default=8000, ge=1, alias="GEMINI_ESTIMATED_TOKENS_PER_JOB")
 
     delete_frames_after_success: bool = Field(default=True, alias="DELETE_FRAMES_AFTER_SUCCESS")
 
@@ -94,6 +117,8 @@ class Settings(BaseSettings):
         "user_db_enabled",
         "database_use_transaction_pooler",
         "phone_verification_required",
+        "agent_auth_enabled",
+        "pubsub_local_pull",
         mode="before",
     )
     @classmethod
