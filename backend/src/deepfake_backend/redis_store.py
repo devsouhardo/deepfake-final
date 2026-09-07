@@ -62,6 +62,10 @@ def _check_history_stream_count_key(user_id: str) -> str:
     return f"df:user:{user_id}:checks:events:streams"
 
 
+def _job_stream_count_key(user_id: str) -> str:
+    return f"df:user:{user_id}:jobs:streams"
+
+
 class JobStore:
     def __init__(self, client: redis.Redis, settings: Settings) -> None:
         self._r = client
@@ -152,13 +156,12 @@ class JobStore:
             await pubsub.unsubscribe(channel)
             await pubsub.aclose()
 
-    async def acquire_check_history_stream_slot(self, user_id: str, max_streams: int) -> bool:
-        """Per-user concurrency cap for /v1/me/checks/events, enforced with a Redis counter.
+    async def _acquire_stream_slot(self, key: str, max_streams: int) -> bool:
+        """Per-user concurrency cap enforced with a Redis counter.
 
-        Must be paired with release_check_history_stream_slot in a finally, including
-        on abrupt client disconnect, or the slot leaks until the safety-net TTL expires.
+        Must be paired with _release_stream_slot in a finally, including on abrupt
+        client disconnect, or the slot leaks until the safety-net TTL expires.
         """
-        key = _check_history_stream_count_key(user_id)
         count = await self._r.incr(key)
         if count == 1:
             await self._r.expire(key, 3600)
@@ -167,11 +170,22 @@ class JobStore:
             return False
         return True
 
-    async def release_check_history_stream_slot(self, user_id: str) -> None:
-        key = _check_history_stream_count_key(user_id)
+    async def _release_stream_slot(self, key: str) -> None:
         remaining = await self._r.decr(key)
         if remaining <= 0:
             await self._r.delete(key)
+
+    async def acquire_check_history_stream_slot(self, user_id: str, max_streams: int) -> bool:
+        return await self._acquire_stream_slot(_check_history_stream_count_key(user_id), max_streams)
+
+    async def release_check_history_stream_slot(self, user_id: str) -> None:
+        await self._release_stream_slot(_check_history_stream_count_key(user_id))
+
+    async def acquire_job_stream_slot(self, user_id: str, max_streams: int) -> bool:
+        return await self._acquire_stream_slot(_job_stream_count_key(user_id), max_streams)
+
+    async def release_job_stream_slot(self, user_id: str) -> None:
+        await self._release_stream_slot(_job_stream_count_key(user_id))
 
     async def register_batch_manifest(
         self,
