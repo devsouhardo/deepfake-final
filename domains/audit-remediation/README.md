@@ -15,8 +15,10 @@ briefs got wrong or that needs a product decision. Each run takes the next wave,
 subagents in isolated worktrees, and merges back serially.
 
 ## Current focus
-Wave 1 is merged to `dev` but **not yet proven against a running stack** — see "Owed
-verification" below. Wave 2 (#81, #83, #86, #88, #94) is unblocked whenever that is settled.
+Waves 1 and 2 are merged to `dev` and CI is green, but **nothing is proven against a running
+stack** (#97). Wave 3 is the spend chain — #91 → #89 → #90, strictly serial — and it sits on
+top of #81, which sits on #78, neither of which has seen real traffic. Verifying #78 is worth
+more than starting wave 3.
 
 ## Owed verification — tracked in #97
 Wave 1 shipped with unit-test proof only; no acceptance criterion was exercised against a
@@ -37,16 +39,16 @@ it.
 - [x] #79 extension: stop console-logging Supabase tokens
 - [x] #85 thumbnail gate mismatch — ran after #78, as planned
 
-**Wave 2 — every dependency now satisfied**
-Run **#81, #88, #86, #94 in parallel, then #83**. The only real conflicts inside wave 2 are
-#83↔#86 on `contracts.py` and #83↔#94 on `ci.yml` — and the latter disappeared once #83 was
-corrected, since #92's runner discovers migrations without a workflow edit.
-- [ ] #81 stranded `running` jobs · #88 retry classification · #86 base64 422 · #94 landing CI
-- [ ] #83 `scan_id` — runs last; brief corrected on 2026-09-07 (migration is `012_`, not
-      `011_`, which #92's renumbering already took)
+**Wave 2 — MERGED 2026-09-07** (#81, #88, #86, #94 in parallel, then #83)
+- [x] #81 stranded `running` jobs · [x] #88 retry classification · [x] #86 base64 422 ·
+      [x] #94 landing CI
+- [~] #83 `scan_id` — **backend half only**, stays open. The extension generates its scan id
+      *after* `check/start` has already created the history row, so no client can send one
+      yet and every row is still `NULL`. The reordering is filed as **#98**.
 
-**Wave 3 — spend chain, STRICTLY SERIAL**
-- [ ] #91 → #89 → #90. Do not parallelize; all touch `job_runner.py` and the Gemini counter.
+**Wave 3 — spend chain, STRICTLY SERIAL — do not start before #78/#81 are verified**
+- [ ] #91 → #89 → #90. Do not parallelize; all touch `job_runner.py` and the Gemini counter,
+      and all build on #81's error-handling structure, which is itself unverified.
 
 **Wave 4 — cleanup, last**
 - [ ] #95 scan-progress · #96 rename sweep · #93 linters (touches every file)
@@ -65,3 +67,4 @@ spend stays bounded through wave 3.
 ## Timeline
 2026-09-07 | test run — bootstrapped the knowledge base, scoped wave 1, confirmed a clean test baseline (backend 129 passed / 8 skipped, agent 62 passed) once the local `.env` is ignored, and confirmed via Doppler `prd` that `THUMBNAIL_CDN_BASE` and `GCS_THUMBNAILS_BUCKET` are both non-empty, which unblocks #85's startup validator.
 2026-09-07 | wave 1 — all five gates merged to `dev` via Orca run `run_cad73a038ac7`: four Sonnet/high workers in parallel worktrees (#92, #78, #82, #79), then #85 serially once #78 freed `config.py`. Backend 129→146 passed, agent 62→65. Three deviations from the briefs, each deliberate: #92 adopts a hand-applied database by re-executing idempotent SQL rather than skipping (verified file-by-file, now enforced by a test); #79 uses a Vite guard plugin because esbuild `pure` and oxc `dropConsole` both failed in this pipeline; #85's startup validator fires only when the bucket is explicitly configured, so an unconfigured dev env does not crash-loop. #85 asked before editing three test files outside its allowlist; approved, since the other workers had already merged. Nothing verified against a running stack.
+2026-09-07 | wave 2 — #81, #88, #86, #94 merged in parallel via Orca run `run_7f1f860b2398`, then #83's backend half. Backend 146→154 passed, agent 65→72. Two things worth remembering. **#94's CI job failed on the first real push** (`No pnpm version is specified`) because `pnpm/action-setup` reads the version from `packageManager` and `landing/package.json` had none — invisible locally, caught only because a CI change can be proven by pushing it; pinned to `pnpm@10.33.0`. **#83 turned out to be half-doable**: the extension generates its scan id *after* `check/start` creates the history row, so no client can send one; the backend half landed and the reordering became #98. #81 also overrode its own brief's TDD text, marking jobs `failed` rather than reverting to `queued` after the agent has responded, since reverting would double-spend on redelivery.

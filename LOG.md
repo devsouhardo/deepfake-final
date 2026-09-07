@@ -44,3 +44,11 @@ moved to #97 rather than being lost on close. Corrected two wave-2 briefs that w
 invalidated: #83's migration number (`011` was taken by #92's renumbering, now `012`) and
 #88's hazard of classifying #82's deadline exception as retryable.
 Refs: domains/audit-remediation/README.md, issues #97 (new), #87, #83, #88.
+
+## 2026-09-07 · wave 2 of #87 merged; #83 split, #98 filed · #ops #cost
+What: #81, #88, #86, #94 merged and closed; #83's backend half merged but the issue stays
+open — the extension creates its scan id after `check/start` has already written the history
+row, so the binding is inert until #98 reorders that flow. #94's landing job failed on first
+real push (`packageManager` missing from landing/package.json) and was fixed. Owed real-stack
+verification for wave 2 appended to #97. Backend 146→154 passed, agent 65→72, CI green.
+Refs: domains/audit-remediation/README.md, issues #98 (new), #97, #83, #87.
