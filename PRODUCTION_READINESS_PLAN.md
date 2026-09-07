@@ -266,6 +266,16 @@ rather than duplicating data — `009_check_first_partitioning.sql` is the one f
 that is not written that way, which is exactly why it stays excluded and unapplied. Not run against
 production as part of this change.
 
+**Follow-up applied 2026-09-07 (#83/#92):** `012_user_video_checks_scan_id.sql` (adds nullable
+`user_video_checks.scan_id TEXT` plus two supporting indexes) was applied to production in the
+same out-of-band run as the #92 adoption above, via the same `asyncpg.connect(database_url,
+statement_cache_size=0)` method. Independently re-confirmed 2026-09-08 for #97's wave-2 follow-up:
+`public.schema_migrations` has `version='012'` (`applied_at` 2026-09-07T18:49:11Z),
+`information_schema.columns` shows `user_video_checks.scan_id` as nullable `text`, and both
+`idx_user_video_checks_user_vid_scan` / `idx_user_video_checks_user_vid_started` exist. All 34
+production rows currently have `scan_id IS NULL` — no extension build sends one yet (#98) — which
+is exactly the `find_latest_session` fallback path the column was designed to keep working.
+
 ## Deferred from Phase 2 (tracked, deliberately not done)
 
 - [ ] **#62** Move the agent off stdlib `http.server` to the backend's ASGI stack. #46 closed the
