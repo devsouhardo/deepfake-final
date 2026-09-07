@@ -97,7 +97,18 @@ async def process_job(
         await job_store.adjust_gemini_quota(-1)
         return True
 
-    payload = json.loads(data["agent_payload"])
+    try:
+        payload = json.loads(data["agent_payload"])
+    except (json.JSONDecodeError, KeyError) as exc:
+        # Poison job hash: no agent call was ever attempted, so the reservation
+        # corresponds to zero real Gemini calls, and retrying would just hit the
+        # same malformed data forever -- fail now instead of looping to the
+        # dead-letter backstop.
+        logger.error("malformed job payload for job %s, failing: %s", job_id, exc)
+        await job_store.adjust_gemini_quota(-1)
+        await job_store.mark_job_failed(job_id, f"malformed job payload: {exc}")
+        return True
+
     try:
         async with httpx.AsyncClient(
             base_url=agent_base_url.rstrip("/"), timeout=_AGENT_TIMEOUT_SECONDS
@@ -131,9 +142,23 @@ async def process_job(
         await job_store.adjust_gemini_quota(_gemini_call_count_from_response_text(resp.text) - 1)
         return False
 
-    body = json.loads(resp.text)
-    await job_store.adjust_gemini_quota(_gemini_call_count_from_response_text(resp.text) - 1)
-    await complete_agent_job_and_maybe_delete_frames(job_store, job_id, payload, body, settings)
+    # From here on the agent has already returned 200: a real Gemini call (or
+    # calls) already happened for this batch. Nothing past this point may
+    # revert_job_to_queued -- that would make Pub/Sub redelivery call the agent
+    # a second time for the same frames at full cost. Any failure here is
+    # terminal (mark_job_failed), never retryable.
+    try:
+        await job_store.adjust_gemini_quota(_gemini_call_count_from_response_text(resp.text) - 1)
+        body = json.loads(resp.text)
+        await complete_agent_job_and_maybe_delete_frames(job_store, job_id, payload, body, settings)
+    except Exception as exc:
+        logger.error(
+            "post-agent-call failure for job %s, marking failed (not requeuing -- "
+            "the agent already ran for this batch): %s",
+            job_id,
+            exc,
+        )
+        await job_store.mark_job_failed(job_id, f"post-processing error: {exc}")
     return True
 
 
