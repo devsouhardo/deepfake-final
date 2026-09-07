@@ -27,3 +27,12 @@ awk '/^## 20/{p=/^## 2026-06/} p' LOG.md
 ```
 
 ---
+
+## 2026-09-07 · audit-remediation loop created + wave 1 of #87 merged · #ops #security
+What: Opened the audit-remediation loop to work the #87 audit board wave by wave, and ran its
+first wave — all five gate issues merged to `dev` (#92 migration runner + duplicate 006,
+#78 job endpoint auth, #82 agent request deadline, #79 extension token logging, #85 thumbnail
+gate). Backend suite 129→146 passed, agent 62→65. Code-complete only: nothing is proven
+against a running stack yet, and the owed verification is listed in the loop README.
+Refs: domains/audit-remediation/README.md (new), docs/local-env-breaks-backend-tests.md (new),
+ARCHITECTURE.md + LOG.md + signals/ + docs/ + domains/ (knowledge base bootstrap).

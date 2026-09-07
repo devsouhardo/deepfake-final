@@ -15,16 +15,30 @@ briefs got wrong or that needs a product decision. Each run takes the next wave,
 subagents in isolated worktrees, and merges back serially.
 
 ## Current focus
-Wave 1 — the gates: #92, #78, #85, #82, #79.
+Wave 1 is merged to `dev` but **not yet proven against a running stack** — see "Owed
+verification" below. Wave 2 (#81, #83, #86, #88, #94) is unblocked whenever that is settled.
+
+## Owed verification — wave 1 is code-complete, not done
+No worker could load a Chrome extension, hold two real tokens, or make real Gemini calls, so
+every acceptance criterion below is still unproven. None of these are known failures; they
+are untested claims.
+- [ ] #78 — cross-user job id returns 404 against the running backend with two real tokens;
+      a real extension scan still completes end to end
+- [ ] #79 — service-worker console shows no token material across a real OAuth round trip,
+      and no frame data URLs during a real scan (screenshots)
+- [ ] #82 — wall-clock timing against the running agent, and confirmation that a normal scan
+      is not clipped (recorded p95 is 2282ms, warm; the agent scales to zero)
+- [ ] #85 — `curl -i` transcript of `/v1/me/checks`, thumbnails rendering in the extension
+- [ ] #92 — GitHub Actions has never run the new migration job; nothing was pushed
 
 ## Backlog
 
-**Wave 1 — gates, parallel-safe**
-- [ ] #92 migrations: dedupe `006`, add runner + `schema_migrations`, CI applies all
-- [ ] #78 job status/stream auth + ownership check + per-user stream cap
-- [ ] #82 agent per-request wall-clock deadline
-- [ ] #79 extension: stop console-logging Supabase tokens
-- [ ] #85 thumbnail gate mismatch — **runs after #78**, both claim `config.py`
+**Wave 1 — gates, parallel-safe — MERGED 2026-09-07**
+- [x] #92 migrations: dedupe `006`, add runner + `schema_migrations`, CI applies all
+- [x] #78 job status/stream auth + ownership check + per-user stream cap
+- [x] #82 agent per-request wall-clock deadline
+- [x] #79 extension: stop console-logging Supabase tokens
+- [x] #85 thumbnail gate mismatch — ran after #78, as planned
 
 **Wave 2 — unblocked by wave 1**
 - [ ] #81 stranded `running` jobs (needs #78) · #83 `scan_id` (needs #92) · #86 base64 422
@@ -49,3 +63,4 @@ spend stays bounded through wave 3.
 
 ## Timeline
 2026-09-07 | test run — bootstrapped the knowledge base, scoped wave 1, confirmed a clean test baseline (backend 129 passed / 8 skipped, agent 62 passed) once the local `.env` is ignored, and confirmed via Doppler `prd` that `THUMBNAIL_CDN_BASE` and `GCS_THUMBNAILS_BUCKET` are both non-empty, which unblocks #85's startup validator.
+2026-09-07 | wave 1 — all five gates merged to `dev` via Orca run `run_cad73a038ac7`: four Sonnet/high workers in parallel worktrees (#92, #78, #82, #79), then #85 serially once #78 freed `config.py`. Backend 129→146 passed, agent 62→65. Three deviations from the briefs, each deliberate: #92 adopts a hand-applied database by re-executing idempotent SQL rather than skipping (verified file-by-file, now enforced by a test); #79 uses a Vite guard plugin because esbuild `pure` and oxc `dropConsole` both failed in this pipeline; #85's startup validator fires only when the bucket is explicitly configured, so an unconfigured dev env does not crash-loop. #85 asked before editing three test files outside its allowlist; approved, since the other workers had already merged. Nothing verified against a running stack.
