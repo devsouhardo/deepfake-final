@@ -7,6 +7,10 @@
 --   004_auth_rls.sql
 --   005_auth_triggers.sql
 --
+-- Migrations 006 onward are applied in filename order by
+-- backend/migrations/run.py (`uv run python -m migrations.run`); this
+-- hand-maintained list predates the runner and isn't extended further (#92).
+--
 -- Requires 001_check_first and 002_user_accounts (FK to auth.users and check_first).
 
 CREATE TABLE IF NOT EXISTS public.user_video_checks (

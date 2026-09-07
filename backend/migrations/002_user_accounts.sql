@@ -7,6 +7,10 @@
 --   004_auth_rls.sql
 --   005_auth_triggers.sql
 --
+-- Migrations 006 onward are applied in filename order by
+-- backend/migrations/run.py (`uv run python -m migrations.run`); this
+-- hand-maintained list predates the runner and isn't extended further (#92).
+--
 -- Dashboard setup (before or after migrations):
 --   Authentication → Providers: enable Email, Google, and Phone
 --   Project Settings → API: copy Project URL and JWT Secret for backend env
