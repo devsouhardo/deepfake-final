@@ -45,6 +45,14 @@ class Settings(BaseSettings):
     agent_base_url: str = Field(default="http://127.0.0.1:8002", alias="AGENT_BASE_URL")
     agent_auth_enabled: bool = Field(default=False, alias="AGENT_AUTH_ENABLED")
     max_audio_upload_bytes: int = Field(default=24 * 1024 * 1024, ge=1, alias="MAX_AUDIO_UPLOAD_BYTES")
+    # A batch is 20 frames of 270x480 JPEG (extension/src/content/content-state.ts
+    # FRAME_BATCH_SIZE / FRAME_CAPTURE_WIDTH / FRAME_CAPTURE_HEIGHT), base64-encoded --
+    # typically well under 1 MB total. The client also caps each frame's base64 data URL
+    # at ~2M chars (MAX_FRAME_DATA_URL_CHARS) as its own safety ceiling, so a legitimate
+    # worst case (20 frames all hitting that per-frame cap) is ~40 MB of base64 text.
+    # 48 MB leaves headroom above that worst case without letting an unbounded/malicious
+    # body get buffered.
+    max_frames_upload_bytes: int = Field(default=48 * 1024 * 1024, ge=1, alias="MAX_FRAMES_UPLOAD_BYTES")
 
     # Pub/Sub job queue (replaces the old Redis poll loop — see docs/gcp-infra.md)
     pubsub_project_id: str = Field(default="", alias="PUBSUB_PROJECT_ID")
