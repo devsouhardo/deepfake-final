@@ -192,7 +192,7 @@ export async function authorizeShortsFrameSending(
   media: HTMLVideoElement
 ): Promise<boolean> {
   if (USE_BACKEND_ORCHESTRATOR) {
-    const startOutcome = await authorizeCheckStartWithCache(media, session.metadata, session.platform);
+    const startOutcome = await authorizeCheckStartWithCache(media, session.metadata, session.platform, session.scanId);
     if (startOutcome === 'gated') {
       const contentIdentity = session.contentIdentity;
       upsertIdentityState(contentIdentity, {
@@ -266,7 +266,7 @@ export async function authorizeRegularVideoFrameSending(
   metadata: VideoMetadataPayload
 ): Promise<boolean> {
   if (USE_BACKEND_ORCHESTRATOR) {
-    const startOutcome = await authorizeCheckStartWithCache(media, metadata, session.platform);
+    const startOutcome = await authorizeCheckStartWithCache(media, metadata, session.platform, session.scanId);
     if (startOutcome === 'gated') {
       const contentIdentity = session.contentIdentity;
       upsertIdentityState(contentIdentity, {
@@ -1417,7 +1417,7 @@ export async function captureFrameTick(session: FrameCaptureSession, tickStart =
 export function startFrameCaptureSession(
   media: HTMLVideoElement,
   metadata: VideoMetadataPayload,
-  options?: { sendAuthorized?: boolean }
+  options?: { sendAuthorized?: boolean; scanId?: string }
 ): FrameCaptureSession | null {
   if (isFrameCaptureAlreadyCompleted(metadata)) {
     debugLog('[ODIN] Not starting capture for completed video:', {
@@ -1437,7 +1437,7 @@ export function startFrameCaptureSession(
   removeDeepfakeSeekbarMarkers(metadata.video_id);
 
   const session: FrameCaptureSession = {
-    scanId: createFrameCaptureScanId(metadata),
+    scanId: options?.scanId ?? createFrameCaptureScanId(metadata),
     sessionKey,
     contentIdentity,
     platform: metadata.platform,

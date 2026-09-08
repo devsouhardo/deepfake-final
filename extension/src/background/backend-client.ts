@@ -156,6 +156,7 @@ export async function postCheckStart(payload: CheckStartPayload): Promise<CheckS
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 15000);
   try {
+    debugLog('[ODIN] check/start scan_id:', payload.scan_id ?? '(none, will use latest-session fallback)');
     const res = await authorizedBackendFetch(`${BACKEND_BASE}/v1/check/start`, {
       method: 'POST',
       body: JSON.stringify(payload),

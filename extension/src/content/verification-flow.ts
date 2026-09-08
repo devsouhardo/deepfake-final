@@ -28,6 +28,7 @@ import {
 } from './seekbar-markers';
 import {
   authorizeRegularVideoFrameSending,
+  createFrameCaptureScanId,
   getVideoTotalSeconds,
   isFrameCaptureAlreadyCompleted,
   markFrameCaptureCompleted,
@@ -224,9 +225,10 @@ export async function resolveCheckFirstForClick(
 export function requestCheckStartInBackground(
   media: HTMLVideoElement,
   metadata: VideoMetadataPayload,
-  platform: Platform
+  platform: Platform,
+  scanId?: string
 ): void {
-  void requestCheckStart(media, metadata, platform).catch((err) => {
+  void requestCheckStart(media, metadata, platform, scanId).catch((err) => {
     debugLog('[ODIN] background check/start failed:', err);
   });
 }
@@ -234,7 +236,8 @@ export function requestCheckStartInBackground(
 export async function authorizeCheckStartWithCache(
   media: HTMLVideoElement,
   metadata: VideoMetadataPayload,
-  platform: Platform
+  platform: Platform,
+  scanId?: string
 ): Promise<CheckStartOutcome> {
   if (!USE_BACKEND_ORCHESTRATOR) {
     const lookup = await resolveCheckFirstForClick(metadata, platform);
@@ -243,12 +246,12 @@ export async function authorizeCheckStartWithCache(
 
   const cachedLookup = await resolveCheckFirstForClick(metadata, platform);
   if (cachedLookup?.found && cachedLookup.verifyResult?.skipFrameCapture) {
-    requestCheckStartInBackground(media, metadata, platform);
+    requestCheckStartInBackground(media, metadata, platform, scanId);
     return cachedLookup;
   }
 
   markCheckFirstTiming('check-start');
-  const startOutcome = await requestCheckStart(media, metadata, platform);
+  const startOutcome = await requestCheckStart(media, metadata, platform, scanId);
   markCheckFirstTiming('check-start-done');
   measureCheckFirstTiming('check-start', 'check-start-done');
   return startOutcome;
@@ -540,7 +543,8 @@ export function responseVideoUuidMatches(
 export async function requestCheckStart(
   media: HTMLVideoElement,
   metadata: VideoMetadataPayload,
-  platform: Platform
+  platform: Platform,
+  scanId?: string
 ): Promise<CheckStartOutcome> {
   if (!hasChromeRuntimeApi()) {
     return null;
@@ -556,7 +560,8 @@ export async function requestCheckStart(
         channel_id: metadata.channel_name ?? undefined,
         platform_name: getAdapter(platform).displayName,
         video_length_seconds: getVideoTotalSeconds(metadata.duration_seconds),
-        current_timestamp_seconds: Number(media.currentTime.toFixed(3))
+        current_timestamp_seconds: Number(media.currentTime.toFixed(3)),
+        scan_id: scanId
       }
     })) as CheckStartServiceResponse & CheckFirstLookupResponse;
 
@@ -731,6 +736,7 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
 
       void sendVideoMetadataMessage(metadata);
 
+      let scanId: string | undefined;
       if (USE_BACKEND_ORCHESTRATOR) {
         const cachedLookup = await resolveCheckFirstForClick(metadata, adapter.key);
         if (cachedLookup?.found && cachedLookup.verifyResult) {
@@ -746,7 +752,8 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
         }
 
         markCheckFirstTiming('check-start');
-        const startOutcome = await requestCheckStart(media, metadata, adapter.key);
+        scanId = createFrameCaptureScanId(metadata);
+        const startOutcome = await requestCheckStart(media, metadata, adapter.key, scanId);
         markCheckFirstTiming('check-start-done');
         measureCheckFirstTiming('check-start', 'check-start-done');
         if (startOutcome === 'gated') {
@@ -797,7 +804,7 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
         ) {
           restartShortsVideoFromBeginning(media);
         }
-        startFrameCaptureSession(media, metadata);
+        startFrameCaptureSession(media, metadata, { scanId });
         if (force) {
           markCheckFirstTiming('scan-authorized');
           measureCheckFirstTiming('click', 'scan-authorized');
