@@ -26,6 +26,27 @@ class Settings(BaseSettings):
     redis_url: str = Field(default="redis://127.0.0.1:6379/0", alias="REDIS_URL")
     redis_socket_connect_timeout: float = Field(default=2.0, alias="REDIS_SOCKET_CONNECT_TIMEOUT")
     redis_socket_timeout: float = Field(default=5.0, alias="REDIS_SOCKET_TIMEOUT")
+    # Memorystore silently drops TCP connections that sit idle past its own idle
+    # timeout, and this fleet runs Cloud Run with --min-instances=0 (scale-to-zero),
+    # so an instance -- and every pooled connection it holds -- can go idle for
+    # arbitrarily long between invocations. 30s keeps redis-py's health check well
+    # under any idle window Memorystore actually enforces, so a dead connection is
+    # caught by a cheap PING on checkout rather than surfacing as a hard error on
+    # the next real command (see #91).
+    redis_health_check_interval: int = Field(default=30, ge=0, alias="REDIS_HEALTH_CHECK_INTERVAL")
+    # Bounded, fast retries so a stale/dropped connection is transparently
+    # re-established (health check races the drop; retry is the backstop), while a
+    # genuine outage still surfaces to /health quickly instead of hanging --
+    # 3 attempts with the library's default ExponentialBackoff (8ms-512ms) tops out
+    # well under a second of added worst-case latency.
+    redis_retry_attempts: int = Field(default=3, ge=0, alias="REDIS_RETRY_ATTEMPTS")
+    # Cloud Run's default concurrency is 80 in-flight requests per instance; most
+    # hold a pooled connection only for the duration of one Redis call, but the SSE
+    # endpoints (iter_check_history_events, stream_job) hold one for up to 720s.
+    # 100 leaves headroom above the 80-request ceiling for those long-lived
+    # pub/sub connections without letting a runaway instance open unbounded
+    # sockets against Memorystore.
+    redis_max_connections: int = Field(default=100, ge=1, alias="REDIS_MAX_CONNECTIONS")
     job_result_ttl_seconds: int = Field(default=86400, alias="JOB_RESULT_TTL_SECONDS")
     history_cache_ttl_seconds: int = Field(default=300, alias="HISTORY_CACHE_TTL_SECONDS")
     history_cache_max_rows: int = Field(default=500, alias="HISTORY_CACHE_MAX_ROWS")

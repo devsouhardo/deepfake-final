@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import httpx
@@ -87,14 +88,23 @@ async def process_job(
     if not data or data.get("status") != "queued":
         return True
 
-    if not await job_store.try_acquire_gemini_quota():
+    # Capture the day key once, at reservation time, and thread it through every
+    # adjust_gemini_quota call below instead of letting each one recompute "today"
+    # independently. A job that reserves right before the UTC day boundary and
+    # reconciles right after it must still true up the day it actually reserved
+    # against -- recomputing at reconcile time would touch the new day's counter
+    # instead, permanently inflating the reserving day by 1 and risking driving
+    # the fresh day's counter negative (#91).
+    quota_day = datetime.now(tz=UTC).strftime("%Y-%m-%d")
+
+    if not await job_store.try_acquire_gemini_quota(quota_day):
         return False
 
     if not await job_store.claim_job(job_id):
         # Lost the claim race to a concurrent/redelivered handler of the same
         # job id: no agent call happens on this path, so the reservation this
         # call just took above corresponds to zero real Gemini calls.
-        await job_store.adjust_gemini_quota(-1)
+        await job_store.adjust_gemini_quota(-1, quota_day)
         return True
 
     try:
@@ -105,7 +115,7 @@ async def process_job(
         # same malformed data forever -- fail now instead of looping to the
         # dead-letter backstop.
         logger.error("malformed job payload for job %s, failing: %s", job_id, exc)
-        await job_store.adjust_gemini_quota(-1)
+        await job_store.adjust_gemini_quota(-1, quota_day)
         await job_store.mark_job_failed(job_id, f"malformed job payload: {exc}")
         return True
 
@@ -124,12 +134,12 @@ async def process_job(
         # No HTTP response at all, so there is no reported call count to
         # reconcile against; release the full reservation rather than let a
         # transient network failure inflate the daily counter on redelivery.
-        await job_store.adjust_gemini_quota(-1)
+        await job_store.adjust_gemini_quota(-1, quota_day)
         return False
 
     if resp.status_code == 429:
         await job_store.revert_job_to_queued(job_id)
-        await job_store.adjust_gemini_quota(_gemini_call_count_from_response_text(resp.text) - 1)
+        await job_store.adjust_gemini_quota(_gemini_call_count_from_response_text(resp.text) - 1, quota_day)
         return False
     if resp.status_code != 200:
         logger.warning(
@@ -139,7 +149,7 @@ async def process_job(
         # The agent still reports how many real Gemini calls it burned before
         # failing (e.g. exhausting its own model/fallback retries), so a failed
         # job that consumed real quota still counts toward the daily budget.
-        await job_store.adjust_gemini_quota(_gemini_call_count_from_response_text(resp.text) - 1)
+        await job_store.adjust_gemini_quota(_gemini_call_count_from_response_text(resp.text) - 1, quota_day)
         return False
 
     # From here on the agent has already returned 200: a real Gemini call (or
@@ -148,7 +158,7 @@ async def process_job(
     # a second time for the same frames at full cost. Any failure here is
     # terminal (mark_job_failed), never retryable.
     try:
-        await job_store.adjust_gemini_quota(_gemini_call_count_from_response_text(resp.text) - 1)
+        await job_store.adjust_gemini_quota(_gemini_call_count_from_response_text(resp.text) - 1, quota_day)
         body = json.loads(resp.text)
         await complete_agent_job_and_maybe_delete_frames(job_store, job_id, payload, body, settings)
     except Exception as exc:

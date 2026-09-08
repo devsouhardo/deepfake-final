@@ -11,6 +11,8 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 import redis.asyncio as redis
+from redis.asyncio.retry import Retry
+from redis.backoff import ExponentialBackoff
 
 from .check_first_store import sync_check_first_after_job
 from .config import Settings, get_settings
@@ -66,6 +68,30 @@ def _job_stream_count_key(user_id: str) -> str:
     return f"df:user:{user_id}:jobs:streams"
 
 
+def _redis_resilience_kwargs(settings: Settings) -> dict[str, Any]:
+    """Health-check, retry and pool-size kwargs shared by JobStore.connect (the
+    real redis.from_url client) and test_redis_resilience.py (a FakeAsyncRedis
+    built with the identical kwargs, so the test exercises the exact
+    configuration production uses instead of a hand-rolled substitute).
+
+    See the REDIS_HEALTH_CHECK_INTERVAL / REDIS_RETRY_ATTEMPTS / REDIS_MAX_CONNECTIONS
+    fields in config.py for the Memorystore-idle-drop and --concurrency=80
+    reasoning behind these defaults (#91). retry_on_error covers both a
+    connection Memorystore already dropped and a socket that times out
+    mid-command; retry is bounded (redis_retry_attempts, default 3, with the
+    library's default fast exponential backoff) so a stale connection is
+    transparently re-established without a genuine outage taking long to
+    surface as a hard error on /health.
+    """
+    return {
+        "health_check_interval": settings.redis_health_check_interval,
+        "retry_on_timeout": True,
+        "retry_on_error": [redis.ConnectionError, redis.TimeoutError],
+        "retry": Retry(ExponentialBackoff(), settings.redis_retry_attempts),
+        "max_connections": settings.redis_max_connections,
+    }
+
+
 class JobStore:
     def __init__(self, client: redis.Redis, settings: Settings) -> None:
         self._r = client
@@ -80,6 +106,7 @@ class JobStore:
             decode_responses=True,
             socket_connect_timeout=settings.redis_socket_connect_timeout,
             socket_timeout=settings.redis_socket_timeout,
+            **_redis_resilience_kwargs(settings),
         )
         return cls(client, settings)
 
@@ -490,15 +517,24 @@ class JobStore:
             "suspicious_frame_numbers": sorted(int(fn) for fn in suspicious),
         }
 
-    async def try_acquire_gemini_quota(self) -> bool:
+    async def try_acquire_gemini_quota(self, day: str | None = None) -> bool:
         """Return True if quota reserved, False if the daily budget is exhausted.
 
         RPM/TPM pacing was removed: Gemini Enterprise Agent Platform uses Dynamic
         Shared Quota with no fixed per-project RPM/TPM, so there is nothing to pace
         against. The daily counter stays as a cheap global circuit breaker — do not
         restore the RPM/TPM logic.
+
+        `day` lets a caller pin the reservation to a specific UTC day key it
+        already computed; omitted (the default — also what every existing
+        caller/test that doesn't care about cross-call consistency uses), it is
+        computed here as "today". A caller that will later reconcile this exact
+        reservation via adjust_gemini_quota (job_runner.process_job) must capture
+        the day itself and pass the same string to both calls — see
+        adjust_gemini_quota's docstring for why (#91).
         """
-        day = datetime.now(tz=UTC).strftime("%Y-%m-%d")
+        if day is None:
+            day = datetime.now(tz=UTC).strftime("%Y-%m-%d")
         rpd_limit = self._settings.gemini_rpd_limit
         rpd_key = KEY_RPD_DAY.format(day=day)
 
@@ -514,8 +550,8 @@ class JobStore:
 
         return True
 
-    async def adjust_gemini_quota(self, delta: int) -> None:
-        """Reconcile today's daily Gemini call counter by a signed delta.
+    async def adjust_gemini_quota(self, delta: int, day: str | None = None) -> None:
+        """Reconcile a daily Gemini call counter by a signed delta.
 
         try_acquire_gemini_quota reserves exactly 1 call up front, before the
         real number of Gemini API calls a job triggers is known and before the
@@ -528,18 +564,41 @@ class JobStore:
           - a positive delta accounts for the extra real Gemini calls (model
             fallback, response-repair round-trips, tenacity retries inside the
             agent) that one reservation undercounted.
-        Uses the same day-keyed counter as try_acquire_gemini_quota so the two
-        stay consistent; a bare INCRBY is already atomic without WATCH/MULTI
-        since there is no dependent read.
+
+        `day` must be the exact string the paired try_acquire_gemini_quota call
+        used, not independently recomputed — a job that reserves at 23:59:59 UTC
+        and reconciles at 00:00:01 UTC crosses the day boundary mid-flight, and
+        recomputing "today" at reconcile time would adjust *tomorrow's* fresh
+        counter instead of the day that was actually reserved against, leaking
+        the reservation on the old day and potentially driving the new day's
+        counter negative (#91). Omitted only for a caller with no matching
+        reservation, in which case "today" is computed here same as before.
+
+        Uses WATCH/MULTI (no Lua/EVAL — fakeredis doesn't implement it, and this
+        repo bans it project-wide) rather than a bare INCRBY so the result can be
+        floored at zero: a signed increment with no floor could otherwise be
+        driven negative by a delta larger than the counter's current value
+        (e.g. a duplicate/racing reconciliation), which would grant free calls
+        above the limit once real usage catches back up to zero.
         """
         if delta == 0:
             return
-        day = datetime.now(tz=UTC).strftime("%Y-%m-%d")
+        if day is None:
+            day = datetime.now(tz=UTC).strftime("%Y-%m-%d")
         rpd_key = KEY_RPD_DAY.format(day=day)
-        pipe = self._r.pipeline()
-        pipe.incrby(rpd_key, delta)
-        pipe.expire(rpd_key, 90000)
-        await pipe.execute()
+        async with self._r.pipeline() as pipe:
+            while True:
+                await pipe.watch(rpd_key)
+                current_raw = await pipe.get(rpd_key)
+                current = int(current_raw) if current_raw is not None else 0
+                floored = max(0, current + delta)
+                pipe.multi()
+                pipe.set(rpd_key, floored, ex=90000)
+                try:
+                    await pipe.execute()
+                    return
+                except redis.WatchError:
+                    continue
 
 
 def agent_payload_frame_object_keys(payload: dict[str, Any]) -> list[str]:
