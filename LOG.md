@@ -76,3 +76,12 @@ and against a throwaway real Postgres container; zero regressions. Closes the la
 this audit produced.
 Refs: domains/audit-remediation/README.md, evidence/100-migrations-runner-pooler-verification.md,
 PR #110, issue #100.
+
+## 2026-09-08 · #111 filed and merged, audit-remediation loop fully closed · #ops
+What: The gemini_call_count-unobservable-on-failure backlog item (never a numbered issue) got
+a product decision (build it), filed as #111, implemented and merged directly. Job hash now
+accumulates total_gemini_call_count across every attempt via atomic HINCRBY, not just the
+last successful one. Verified live against a real Redis + real FastAPI app at both the
+function and HTTP-route level. Every issue this audit ever produced is now closed.
+Refs: domains/audit-remediation/README.md, evidence/111-total-gemini-call-count-verification.md,
+PR #112, issue #111.
