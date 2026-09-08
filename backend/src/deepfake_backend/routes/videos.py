@@ -5,7 +5,6 @@ from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from typing import Any
 
-import httpx
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Path, Request, UploadFile, status
 from fastapi.exceptions import RequestValidationError
 from pydantic import ValidationError
@@ -17,6 +16,7 @@ from ..check_first_logic import video_uuid_from_job
 from ..check_first_store import CheckFirstStore
 from ..config import Settings, get_settings
 from ..contracts import FramesUploadBody
+from ..job_runner import get_agent_client
 from ..redis_store import JobStore, _gemini_call_count_from_response_text
 from ..storage import DecodedFrameUpload, decode_image_base64, upload_frames_parallel
 from ..user_accounts_store import UserAccountsStore
@@ -258,22 +258,20 @@ async def analyze_audio(
         )
 
     try:
-        async with httpx.AsyncClient(
-            base_url=settings.agent_base_url.rstrip("/"), timeout=130.0
-        ) as client:
-            files = {"audio": ("audio.webm", audio_bytes, mime_type.split(";")[0].strip())}
-            data: dict[str, str] = {
-                "request_id": f"{scan_id}:audio",
-                "video_uuid": video_uuid,
-                "mime_type": mime_type,
-            }
-            if duration_seconds is not None:
-                data["duration_seconds"] = str(duration_seconds)
-            headers = await agent_auth_headers(settings)
-            post_kwargs: dict[str, Any] = {"files": files, "data": data}
-            if headers:
-                post_kwargs["headers"] = headers
-            resp = await client.post("/v1/analyze/audio", **post_kwargs)
+        client = await get_agent_client(settings.agent_base_url)
+        files = {"audio": ("audio.webm", audio_bytes, mime_type.split(";")[0].strip())}
+        data: dict[str, str] = {
+            "request_id": f"{scan_id}:audio",
+            "video_uuid": video_uuid,
+            "mime_type": mime_type,
+        }
+        if duration_seconds is not None:
+            data["duration_seconds"] = str(duration_seconds)
+        headers = await agent_auth_headers(settings)
+        post_kwargs: dict[str, Any] = {"files": files, "data": data, "timeout": 130.0}
+        if headers:
+            post_kwargs["headers"] = headers
+        resp = await client.post("/v1/analyze/audio", **post_kwargs)
     except Exception as exc:
         # No HTTP response at all, so there is no reported call count to
         # reconcile against; release the full reservation rather than let a

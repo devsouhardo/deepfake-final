@@ -18,6 +18,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
+import httpx
 import pytest
 from fakeredis import FakeAsyncRedis
 
@@ -132,17 +133,14 @@ async def test_process_job_captures_quota_day_once_and_reuses_it(
         status_code = 200
         text = '{"status": "ok", "batch_verdict": "authentic", "gemini_call_count": 1}'
 
-    class _Client:
-        async def __aenter__(self) -> "_Client":
-            return self
+    # #90: process_job now posts through a shared, process-wide httpx.AsyncClient
+    # rather than constructing (and entering/exiting) a fresh one per call, so
+    # this patches the .post *method* on the real class -- unaffected by
+    # whether the underlying instance is fresh or cached.
+    async def fake_post(self: httpx.AsyncClient, path: str, **kwargs: object) -> _Resp:
+        return _Resp()
 
-        async def __aexit__(self, *exc: object) -> None:
-            return None
-
-        async def post(self, *_a: object, **_k: object) -> _Resp:
-            return _Resp()
-
-    monkeypatch.setattr(job_runner.httpx, "AsyncClient", lambda *a, **k: _Client())
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
     monkeypatch.setattr("deepfake_backend.redis_store.delete_objects_by_keys", lambda *_a, **_k: None)
 
     handled = await process_job(store, "job-1", agent_base_url=settings.agent_base_url, settings=settings)

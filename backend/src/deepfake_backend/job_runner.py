@@ -47,6 +47,69 @@ logger = logging.getLogger(__name__)
 # backend give up before the agent's own deadline would have.
 _AGENT_TIMEOUT_SECONDS = 130.0
 
+# Explicit connection-pool sizing for the shared backend->agent client (#90) --
+# documented and intentional rather than httpx's implicit defaults. This is a
+# single Cloud Run backend instance's pool to its one agent service, so these
+# are generous but bounded; they are NOT a per-call timeout (each call site
+# passes its own `timeout=` explicitly, see _AGENT_TIMEOUT_SECONDS above and
+# the audio call site in routes/videos.py -- a shared client must never mean a
+# shared timeout).
+_AGENT_CLIENT_MAX_CONNECTIONS = 20
+_AGENT_CLIENT_MAX_KEEPALIVE_CONNECTIONS = 20
+_AGENT_CLIENT_KEEPALIVE_EXPIRY_SECONDS = 30.0
+
+_agent_client: httpx.AsyncClient | None = None
+_agent_client_lock = asyncio.Lock()
+
+
+async def get_agent_client(agent_base_url: str) -> httpx.AsyncClient:
+    """Return the process-wide backend->agent AsyncClient, creating it on first use.
+
+    One pooled client for the life of the process instead of a fresh
+    `httpx.AsyncClient` per job (#90): every backend->agent call reuses warm
+    TCP/TLS connections instead of paying a fresh handshake each time --
+    measured backend->agent latency (PRODUCTION_READINESS_PLAN.md Phase 3) is
+    p50 1858ms / p95 2282ms, and a handshake is a meaningful fraction of that.
+
+    Created lazily and idempotently under a lock rather than only in
+    `main.py`'s lifespan startup, so a caller that never went through the app
+    lifespan (direct `process_job` calls in tests, or the local Pub/Sub pull
+    loop) still gets a shared, working client rather than crashing or silently
+    falling back to a per-call client. `main.py` also calls this eagerly at
+    startup so the first real request pays no extra latency for it.
+
+    `base_url` is deliberately fixed at first construction and every call site
+    below posts a path relative to it -- matching the one real
+    `AGENT_BASE_URL` a given backend process talks to for its whole lifetime.
+    """
+    global _agent_client
+    if _agent_client is not None:
+        return _agent_client
+    async with _agent_client_lock:
+        if _agent_client is None:
+            _agent_client = httpx.AsyncClient(
+                base_url=agent_base_url.rstrip("/"),
+                limits=httpx.Limits(
+                    max_connections=_AGENT_CLIENT_MAX_CONNECTIONS,
+                    max_keepalive_connections=_AGENT_CLIENT_MAX_KEEPALIVE_CONNECTIONS,
+                    keepalive_expiry=_AGENT_CLIENT_KEEPALIVE_EXPIRY_SECONDS,
+                ),
+            )
+    return _agent_client
+
+
+async def close_agent_client() -> None:
+    """Close the shared client exactly once. Idempotent and safe to call even
+    if the client was never created (e.g. a lifespan shutdown after a process
+    that never handled a job). Resets the module global first so no other
+    coroutine can observe or reuse a closed client -- the classic "second scan
+    after startup fails" symptom of a prematurely/partially torn-down shared
+    client (#90's total-blast-radius risk)."""
+    global _agent_client
+    if _agent_client is not None:
+        client, _agent_client = _agent_client, None
+        await client.aclose()
+
 
 async def process_job(
     job_store: JobStore,
@@ -103,14 +166,12 @@ async def process_job(
         return True
 
     try:
-        async with httpx.AsyncClient(
-            base_url=agent_base_url.rstrip("/"), timeout=_AGENT_TIMEOUT_SECONDS
-        ) as client:
-            headers = await agent_auth_headers(settings)
-            post_kwargs: dict[str, Any] = {"json": payload}
-            if headers:
-                post_kwargs["headers"] = headers
-            resp = await client.post("/v1/analyze/batch/s3", **post_kwargs)
+        client = await get_agent_client(agent_base_url)
+        headers = await agent_auth_headers(settings)
+        post_kwargs: dict[str, Any] = {"json": payload, "timeout": _AGENT_TIMEOUT_SECONDS}
+        if headers:
+            post_kwargs["headers"] = headers
+        resp = await client.post("/v1/analyze/batch/s3", **post_kwargs)
     except Exception as exc:  # pragma: no cover - network
         logger.warning("agent call failed for job %s, will retry: %s", job_id, exc)
         await job_store.revert_job_to_queued(job_id)

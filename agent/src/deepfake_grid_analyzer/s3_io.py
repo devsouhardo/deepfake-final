@@ -1,12 +1,36 @@
 from __future__ import annotations
 
 import base64
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
 from deepfake_common import client_for_config, io_worker_count, s3_config_from_settings
 
 from .config import Settings
+
+_download_executor: ThreadPoolExecutor | None = None
+_download_executor_lock = threading.Lock()
+
+
+def _get_download_executor(max_workers: int) -> ThreadPoolExecutor:
+    """Return the process-wide frame-download pool, creating it on first use.
+
+    Mirrors the backend's storage._get_s3_executor pattern (#90): one cached
+    pool for the life of the process instead of a fresh ThreadPoolExecutor per
+    analysis request. `max_workers` only takes effect the first time this is
+    called -- later calls with a different batch size reuse the existing pool,
+    same as the backend's frame-upload path already does.
+    """
+    global _download_executor
+    if _download_executor is None:
+        with _download_executor_lock:
+            if _download_executor is None:
+                _download_executor = ThreadPoolExecutor(
+                    max_workers=max_workers,
+                    thread_name_prefix="agent-s3-io",
+                )
+    return _download_executor
 
 
 class S3DownloadError(Exception):
@@ -49,5 +73,5 @@ def download_frames_parallel(frames_raw: list[dict[str, Any]], settings: Setting
     if max_workers <= 1:
         return [frame_to_image_base64_part(frame, settings) for frame in frames_raw]
 
-    with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        return list(executor.map(lambda frame: frame_to_image_base64_part(frame, settings), frames_raw))
+    executor = _get_download_executor(max_workers)
+    return list(executor.map(lambda frame: frame_to_image_base64_part(frame, settings), frames_raw))

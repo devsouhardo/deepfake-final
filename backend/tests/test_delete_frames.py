@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from unittest.mock import AsyncMock, MagicMock
 
+import httpx
 import pytest
 
 from deepfake_backend.config import Settings
@@ -85,8 +86,6 @@ def _queued_job_store(agent_payload: dict) -> MagicMock:
 
 @pytest.mark.asyncio
 async def test_process_job_retries_on_429_without_deleting_frames(monkeypatch: pytest.MonkeyPatch) -> None:
-    import deepfake_backend.job_runner as job_runner
-
     delete_calls: list[bool] = []
     monkeypatch.setattr(
         "deepfake_backend.redis_store.delete_objects_by_keys",
@@ -100,20 +99,14 @@ async def test_process_job_retries_on_429_without_deleting_frames(monkeypatch: p
         status_code = 429
         text = "slow down"
 
-    mock_cm = MagicMock()
+    # #90: process_job now posts through a shared, process-wide httpx.AsyncClient
+    # rather than constructing (and entering/exiting) a fresh one per call, so
+    # tests patch the .post *method* on the real class -- this is unaffected by
+    # whether the underlying instance is fresh or cached.
+    async def fake_post(self: httpx.AsyncClient, path: str, **kwargs: object) -> Resp429:
+        return Resp429()
 
-    async def aenter(*_a, **_k):
-        m = MagicMock()
-
-        async def post(*a, **k):
-            return Resp429()
-
-        m.post = post
-        return m
-
-    mock_cm.__aenter__ = aenter
-    mock_cm.__aexit__ = AsyncMock(return_value=None)
-    monkeypatch.setattr(job_runner.httpx, "AsyncClient", lambda *a, **k: mock_cm)
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
 
     handled = await process_job(store, "j1", agent_base_url="http://127.0.0.1:9", settings=settings)
 
@@ -170,25 +163,20 @@ async def test_process_job_attaches_id_token_when_agent_auth_enabled(monkeypatch
         text = json.dumps({"status": "ok", "batch_verdict": "authentic"})
 
     post_kwargs_seen: list[dict] = []
-    mock_cm = MagicMock()
 
-    async def aenter(*_a, **_k):
-        m = MagicMock()
+    async def fake_post(self: httpx.AsyncClient, path: str, **kwargs: object) -> Resp200:
+        post_kwargs_seen.append(kwargs)
+        return Resp200()
 
-        async def post(path, **kwargs):
-            post_kwargs_seen.append(kwargs)
-            return Resp200()
-
-        m.post = post
-        return m
-
-    mock_cm.__aenter__ = aenter
-    mock_cm.__aexit__ = AsyncMock(return_value=None)
-    monkeypatch.setattr(job_runner.httpx, "AsyncClient", lambda *a, **k: mock_cm)
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
 
     handled = await process_job(store, "j1", agent_base_url="http://127.0.0.1:9", settings=settings)
 
     assert handled is True
     assert post_kwargs_seen == [
-        {"json": {"frames": [{"object_key": "k1"}]}, "headers": {"Authorization": "Bearer fake-token"}}
+        {
+            "json": {"frames": [{"object_key": "k1"}]},
+            "timeout": job_runner._AGENT_TIMEOUT_SECONDS,
+            "headers": {"Authorization": "Bearer fake-token"},
+        }
     ]

@@ -207,8 +207,14 @@ def delete_objects_by_keys(keys: list[str], *, settings: Settings | None = None)
         except Exception as exc:  # pragma: no cover - GCS errors vary
             logger.warning("Failed to delete gs://%s/%s: %s", bucket, key, exc)
 
-    with ThreadPoolExecutor(max_workers=max_workers) as executor:
-        list(executor.map(delete_one, unique))
+    # Reuse the same cached pool the frame *upload* path uses (#90) instead of
+    # building and tearing down a fresh ThreadPoolExecutor for every completed
+    # job's delete batch. This function itself already runs on a worker thread
+    # (dispatched via asyncio.to_thread by the caller), so there is no running
+    # event loop here to hand off to via loop.run_in_executor -- submit
+    # directly to the shared executor and block on the results instead.
+    executor = _get_s3_executor(max_workers)
+    list(executor.map(delete_one, unique))
 
 
 def decode_image_base64(b64: str) -> bytes:

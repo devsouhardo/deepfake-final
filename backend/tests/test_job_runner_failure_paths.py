@@ -4,6 +4,7 @@ import json
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from fakeredis import FakeAsyncRedis
 
@@ -53,23 +54,19 @@ class _FakeResponse:
 
 def _patch_agent_post(monkeypatch: pytest.MonkeyPatch, responses: list[_FakeResponse]) -> list[dict]:
     """Patch httpx.AsyncClient.post to return the given responses in order,
-    recording every call so a test can assert the agent was hit exactly once."""
-    import deepfake_backend.job_runner as job_runner
+    recording every call so a test can assert the agent was hit exactly once.
 
+    #90: process_job now posts through a shared, process-wide httpx.AsyncClient
+    rather than constructing (and entering/exiting) a fresh one per call, so
+    this patches the .post *method* on the real class -- unaffected by whether
+    the underlying instance is fresh or cached."""
     calls: list[dict] = []
 
-    class _Client:
-        async def __aenter__(self):
-            return self
+    async def fake_post(self: httpx.AsyncClient, path: str, **kwargs: object) -> _FakeResponse:
+        calls.append(kwargs)
+        return responses.pop(0)
 
-        async def __aexit__(self, *exc):
-            return None
-
-        async def post(self, path, **kwargs):
-            calls.append(kwargs)
-            return responses.pop(0)
-
-    monkeypatch.setattr(job_runner.httpx, "AsyncClient", lambda *a, **k: _Client())
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
     return calls
 
 
