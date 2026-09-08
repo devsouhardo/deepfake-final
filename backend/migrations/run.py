@@ -51,7 +51,13 @@ def pending_files() -> list[Path]:
 
 async def run(database_url: str) -> list[str]:
     """Apply pending migrations in order. Returns the filenames applied this call."""
-    conn = await asyncpg.connect(database_url)
+    # statement_cache_size=0 unconditionally: production's DATABASE_URL is Supabase's
+    # transaction-mode pgbouncer, which doesn't support asyncpg's prepared-statement
+    # caching (see #100). A migration runner doing a handful of one-off DDL statements
+    # gets no benefit from that caching regardless of pooler, so there's no tradeoff in
+    # disabling it for every target -- this mirrors db.py's pool, which does the same
+    # thing conditionally on DATABASE_USE_TRANSACTION_POOLER.
+    conn = await asyncpg.connect(database_url, statement_cache_size=0)
     try:
         await conn.execute(
             """
