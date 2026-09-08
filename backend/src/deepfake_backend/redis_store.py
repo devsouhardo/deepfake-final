@@ -24,6 +24,32 @@ logger = logging.getLogger(__name__)
 KEY_RPD_DAY = "df:quota:gemini:rpd:{day}"
 
 
+def _gemini_call_count_from_response_text(raw_text: str) -> int:
+    """Real Gemini calls the agent reports it made for one request (#51).
+
+    Falls back to 1 -- the provisional reservation try_acquire_gemini_quota
+    already took -- when the field is missing or malformed (an older agent
+    build, or a body that isn't the expected JSON shape), so a missing count
+    reconciles to a no-op rather than silently releasing a reservation that
+    may correspond to a real call.
+
+    Shared by every reserve-then-reconcile caller of try_acquire_gemini_quota
+    / adjust_gemini_quota (job_runner.process_job for frames, routes/videos.py's
+    analyze_audio for audio, #89) so there is exactly one parser for the
+    agent's gemini_call_count field, not one per caller.
+    """
+    try:
+        body = json.loads(raw_text)
+    except (json.JSONDecodeError, TypeError):
+        return 1
+    if not isinstance(body, dict):
+        return 1
+    value = body.get("gemini_call_count")
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return 1
+    return value
+
+
 def _job_key(job_id: str) -> str:
     return f"df:job:{job_id}"
 

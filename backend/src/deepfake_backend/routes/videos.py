@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import binascii
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -16,7 +17,7 @@ from ..check_first_logic import video_uuid_from_job
 from ..check_first_store import CheckFirstStore
 from ..config import Settings, get_settings
 from ..contracts import FramesUploadBody
-from ..redis_store import JobStore
+from ..redis_store import JobStore, _gemini_call_count_from_response_text
 from ..storage import DecodedFrameUpload, decode_image_base64, upload_frames_parallel
 from ..user_accounts_store import UserAccountsStore
 from ..deps import get_check_first_store, get_job_store, get_user_accounts_store
@@ -232,33 +233,69 @@ async def analyze_audio(
     uid: str | None = Form(None),
     auth_user: AuthUser | None = Depends(get_optional_auth_user),
     settings: Settings = Depends(get_settings),
+    job_store: JobStore = Depends(get_job_store),
     cf_store: CheckFirstStore | None = Depends(get_check_first_store),
     accounts: UserAccountsStore | None = Depends(get_user_accounts_store),
 ) -> dict[str, Any]:
     await _enforce_account_gates(auth_user, accounts, settings)
     audio_bytes = await _read_capped(audio, settings.max_audio_upload_bytes)
     video_uuid = video_uuid_from_job(video_id=video_id, uid=uid)
-    async with httpx.AsyncClient(
-        base_url=settings.agent_base_url.rstrip("/"), timeout=130.0
-    ) as client:
-        files = {"audio": ("audio.webm", audio_bytes, mime_type.split(";")[0].strip())}
-        data: dict[str, str] = {
-            "request_id": f"{scan_id}:audio",
-            "video_uuid": video_uuid,
-            "mime_type": mime_type,
-        }
-        if duration_seconds is not None:
-            data["duration_seconds"] = str(duration_seconds)
-        headers = await agent_auth_headers(settings)
-        post_kwargs: dict[str, Any] = {"files": files, "data": data}
-        if headers:
-            post_kwargs["headers"] = headers
-        resp = await client.post("/v1/analyze/audio", **post_kwargs)
+
+    # Audio shares the one global Gemini daily circuit breaker with frames
+    # (job_runner.process_job) -- it does not get a separate budget (#89).
+    # Capture the day key once, at reservation time, and thread it through
+    # every adjust_gemini_quota call below rather than letting each one
+    # recompute "today" independently, mirroring process_job's handling of
+    # the UTC day-boundary race (#91).
+    quota_day = datetime.now(tz=UTC).strftime("%Y-%m-%d")
+    if not await job_store.try_acquire_gemini_quota(quota_day):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail={
+                "code": "quota_exhausted",
+                "message": "Daily analysis budget reached. Try again tomorrow.",
+            },
+        )
+
+    try:
+        async with httpx.AsyncClient(
+            base_url=settings.agent_base_url.rstrip("/"), timeout=130.0
+        ) as client:
+            files = {"audio": ("audio.webm", audio_bytes, mime_type.split(";")[0].strip())}
+            data: dict[str, str] = {
+                "request_id": f"{scan_id}:audio",
+                "video_uuid": video_uuid,
+                "mime_type": mime_type,
+            }
+            if duration_seconds is not None:
+                data["duration_seconds"] = str(duration_seconds)
+            headers = await agent_auth_headers(settings)
+            post_kwargs: dict[str, Any] = {"files": files, "data": data}
+            if headers:
+                post_kwargs["headers"] = headers
+            resp = await client.post("/v1/analyze/audio", **post_kwargs)
+    except Exception as exc:
+        # No HTTP response at all, so there is no reported call count to
+        # reconcile against; release the full reservation rather than let a
+        # transient network failure inflate the daily counter (same reasoning
+        # as job_runner.py's handling of a failed agent call, #91).
+        await job_store.adjust_gemini_quota(-1, quota_day)
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail=f"Agent audio analysis failed: {exc}",
+        ) from exc
+
     if not resp.is_success:
+        # The agent still reports how many real Gemini calls it burned before
+        # failing (model fallback / repair retries), so a failed audio call
+        # still counts toward the shared daily budget.
+        await job_store.adjust_gemini_quota(_gemini_call_count_from_response_text(resp.text) - 1, quota_day)
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail=f"Agent audio analysis failed: {resp.text}",
         )
+
+    await job_store.adjust_gemini_quota(_gemini_call_count_from_response_text(resp.text) - 1, quota_day)
     data = resp.json()
     verdict: str = data.get("verdict", "authentic")
     confidence = data.get("confidence")

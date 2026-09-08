@@ -18,7 +18,11 @@ import httpx
 
 from .agent_auth import agent_auth_headers
 from .config import Settings
-from .redis_store import JobStore, complete_agent_job_and_maybe_delete_frames
+from .redis_store import (
+    JobStore,
+    _gemini_call_count_from_response_text,
+    complete_agent_job_and_maybe_delete_frames,
+)
 
 if TYPE_CHECKING:
     from google.cloud.pubsub_v1.subscriber.futures import StreamingPullFuture
@@ -42,27 +46,6 @@ logger = logging.getLogger(__name__)
 # agent more idle slack; lowering it without checking the agent's budget can make the
 # backend give up before the agent's own deadline would have.
 _AGENT_TIMEOUT_SECONDS = 130.0
-
-
-def _gemini_call_count_from_response_text(raw_text: str) -> int:
-    """Real Gemini calls the agent reports it made for one request (#51).
-
-    Falls back to 1 -- the provisional reservation try_acquire_gemini_quota
-    already took -- when the field is missing or malformed (an older agent
-    build, or a body that isn't the expected JSON shape), so a missing count
-    reconciles to a no-op rather than silently releasing a reservation that
-    may correspond to a real call.
-    """
-    try:
-        body = json.loads(raw_text)
-    except (json.JSONDecodeError, TypeError):
-        return 1
-    if not isinstance(body, dict):
-        return 1
-    value = body.get("gemini_call_count")
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        return 1
-    return value
 
 
 async def process_job(

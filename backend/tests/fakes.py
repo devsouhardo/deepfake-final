@@ -113,6 +113,18 @@ class FakeUploadJobStore:
     async def invalidate_user_check_history_cache(self, user_id: str) -> None:
         self.invalidated_user = user_id
 
+    # Gemini daily circuit breaker (#51/#89). This fake is a stand-in for
+    # tests that exercise the frames/audio upload endpoints without caring
+    # about quota bookkeeping -- always grant the reservation and no-op the
+    # reconciliation. Tests that DO care about quota (test_audio_quota.py,
+    # test_gemini_quota_reconciliation.py) use a real JobStore backed by
+    # fakeredis instead of this fake.
+    async def try_acquire_gemini_quota(self, day: str | None = None) -> bool:
+        return True
+
+    async def adjust_gemini_quota(self, delta: int, day: str | None = None) -> None:
+        pass
+
 
 class FakeAccountsStore:
     def __init__(

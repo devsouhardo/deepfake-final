@@ -26,6 +26,14 @@ export type BackendFrameBatchResult = {
   historyItem?: UserCheckHistoryItem;
 };
 
+// Surfaced when the backend's shared Gemini daily circuit breaker (#89) has
+// rejected an audio analysis request with 429. Callers (message-handlers.ts)
+// match on this exact message to log/report it as a quota skip rather than a
+// generic failure -- audio is supplementary, so this must never look like the
+// video scan itself failed.
+export const AUDIO_QUOTA_EXHAUSTED_MESSAGE =
+  "Audio analysis skipped: today's analysis budget is used up. Your video scan result is unaffected.";
+
 let refreshInFlight: Promise<string | null> | null = null;
 let cachedAccessToken: string | null = null;
 let cachedAccessTokenExpiresAtMs: number | null = null;
@@ -449,6 +457,11 @@ export async function postAudioThroughBackend(
     `${BACKEND_BASE}/v1/videos/${encodeURIComponent(videoId)}/audio`,
     { method: 'POST', body: form, signal }
   );
+  if (res.status === 429) {
+    // Daily Gemini circuit breaker tripped (shared with frame analysis, #89) --
+    // a clear, specific message instead of dumping the raw 429 body.
+    throw new Error(AUDIO_QUOTA_EXHAUSTED_MESSAGE);
+  }
   const text = await res.text();
   if (!res.ok) {
     throw new Error(`Backend audio status ${res.status}: ${text}`);

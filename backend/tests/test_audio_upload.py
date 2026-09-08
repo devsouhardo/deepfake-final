@@ -6,11 +6,13 @@ from fastapi.testclient import TestClient
 
 from deepfake_backend.config import Settings
 from deepfake_backend.main import create_app, get_settings
+from fakes import FakeUploadJobStore
 
 
 def test_audio_upload_over_cap_returns_413() -> None:
     settings = Settings(max_audio_upload_bytes=10)
     app = create_app(settings)
+    app.state.job_store = FakeUploadJobStore()
     app.dependency_overrides[get_settings] = lambda: settings
     client = TestClient(app)
 
@@ -27,6 +29,7 @@ def test_audio_upload_over_cap_returns_413() -> None:
 def test_audio_upload_under_cap_reaches_agent(monkeypatch: pytest.MonkeyPatch) -> None:
     settings = Settings(max_audio_upload_bytes=1000)
     app = create_app(settings)
+    app.state.job_store = FakeUploadJobStore()
     app.dependency_overrides[get_settings] = lambda: settings
 
     async def fake_post(self, path: str, **kwargs: object) -> httpx.Response:

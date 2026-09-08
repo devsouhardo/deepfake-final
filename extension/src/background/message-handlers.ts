@@ -12,7 +12,14 @@ import { AGENT_BATCH_TIMEOUT_MS, USE_BACKEND_ORCHESTRATOR } from '../shared/conf
 import { PENDING_ACCOUNT_FOCUS_KEY } from '../shared/storage-keys';
 import { checkFirstToVerifyResult } from '../shared/trust';
 import { debugLog } from '../shared/debug';
-import { postAudioThroughBackend, postCheckStart, fetchCheckFirst, clearSupabaseSession, storeSupabaseSession } from './backend-client';
+import {
+  AUDIO_QUOTA_EXHAUSTED_MESSAGE,
+  postAudioThroughBackend,
+  postCheckStart,
+  fetchCheckFirst,
+  clearSupabaseSession,
+  storeSupabaseSession
+} from './backend-client';
 import { postAudioToAgent } from './agent-client';
 import { handleVideoFramesBatch } from './check-first-sync';
 import { setTabIconTrust, updateTabIcon } from './tab-icons';
@@ -241,11 +248,16 @@ export function registerMessageHandlers(): void {
           const result = await handleAudioAnalysis(message.payload);
           sendResponse({ ok: true, ...result });
         } catch (err) {
-          console.warn('[ODIN] Audio analysis failed:', err);
-          sendResponse({
-            ok: false,
-            error: err instanceof Error ? err.message : String(err)
-          });
+          const errorMessage = err instanceof Error ? err.message : String(err);
+          if (errorMessage === AUDIO_QUOTA_EXHAUSTED_MESSAGE) {
+            // Expected, non-fatal condition (the shared Gemini daily circuit
+            // breaker tripped, #89) -- not a bug, so log at info rather than
+            // warn, and forward the clear message rather than a generic one.
+            console.info('[ODIN] Audio analysis skipped:', errorMessage);
+          } else {
+            console.warn('[ODIN] Audio analysis failed:', err);
+          }
+          sendResponse({ ok: false, error: errorMessage });
         }
       })();
       return true;
