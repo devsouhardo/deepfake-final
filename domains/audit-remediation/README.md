@@ -1,7 +1,7 @@
 ---
 kind: domain
 domain: audit-remediation
-status: active
+status: complete
 goal: Drive the #87 full-codebase audit to zero open children without breaking production.
 cadence: manual — one wave per run, waves are dependency-ordered
 ---
@@ -15,19 +15,12 @@ briefs got wrong or that needs a product decision. Each run takes the next wave,
 subagents in isolated worktrees, and merges back serially.
 
 ## Current focus
-Waves 1 through 4 are all merged to `dev`, CI is green, and **#97 is closed** — every wave now
-has real evidence against a running stack, not just unit tests (see Timeline below for the
-full trail). Wave 3 (the spend chain, #91 → #89 → #90, strictly serial) finished 2026-09-08
-(PR #101, #102, #103) with zero regressions across 18 net new tests. All three product-decision
-items are also resolved and merged 2026-09-08 via Orca orchestration (Sonnet/high, parallel
-workers, run `run_9c62aeadf16b`): #95 (PR #104, decision: delete), #80 (PR #105, decision:
-authenticated + full account gates, stricter than the issue's own default), #84 (PR #106,
-decision: re-fetch from Stripe API per event). Wave 4 finished 2026-09-08 too, dispatched
-serially (each via its own Orca worker, run `run_c5b4dbb07804`) since #93 explicitly depends on
-#96 landing first: #96 (PR #107, dead-code sweep + `s3_*`→`gcs_*` rename) merged, then #93
-(PR #108, ruff+mypy+eslint added repo-wide plus 5 named defect fixes) built on top and merged.
-**#87's board is now down to a single open child: #98** (the scan_id reordering deferred out of
-wave 2 — see #83 below).
+**#87 is closed. Every one of its 18 children is merged to `dev`**, each verified against a real
+running stack, not just unit tests (see Timeline below for the full trail). Waves 1-4 plus all
+three product-decision items (#95, #80, #84) and the final spinoff (#98, #83's extension half)
+are all done as of 2026-09-08. This domain has no more scheduled work; #100 remains open as a
+standalone follow-up outside #87's original scope (`migrations/run.py` can't connect to the
+pooled production `DATABASE_URL`) if anyone wants to pick it up next.
 
 ## Owed verification — tracked in #97
 Wave 1 shipped with unit-test proof only; no acceptance criterion was exercised against a
@@ -62,9 +55,8 @@ Dispatched via four parallel Orca/Claude workers 2026-09-08 (run `run_3a3c305bbb
 **Wave 2 — MERGED 2026-09-07** (#81, #88, #86, #94 in parallel, then #83)
 - [x] #81 stranded `running` jobs · [x] #88 retry classification · [x] #86 base64 422 ·
       [x] #94 landing CI
-- [~] #83 `scan_id` — **backend half only**, stays open. The extension generates its scan id
-      *after* `check/start` has already created the history row, so no client can send one
-      yet and every row is still `NULL`. The reordering is filed as **#98**.
+- [x] #83 `scan_id` — backend half merged here; extension half (the reordering) finished
+      separately as **#98**, merged 2026-09-08.
 
 **Wave 3 — spend chain, STRICTLY SERIAL — MERGED 2026-09-08**
 - [x] #91 Redis client resilience + quota day-boundary rollover — PR #101
@@ -74,6 +66,9 @@ Dispatched via four parallel Orca/Claude workers 2026-09-08 (run `run_3a3c305bbb
 **Wave 4 — cleanup — MERGED 2026-09-08** (#96 then #93, strictly serial)
 - [x] #96 dead-code sweep + `s3_*`→`gcs_*` rename — PR #107
 - [x] #93 ruff/mypy/eslint + 5 named defect fixes — PR #108
+
+**#98 — MERGED 2026-09-08, the board's last child**
+- [x] #98 extension mints `scan_id` before `check/start` — PR #109, finishes #83
 
 **Product decisions — MERGED 2026-09-08, dispatched via Orca orchestration (run `run_9c62aeadf16b`), Sonnet/high, parallel independent workers in top-level worktrees**
 - [x] #95 scan-progress: decision (b) delete — PR #104
@@ -126,3 +121,4 @@ spend stays bounded through wave 3.
 2026-09-08 | #84 merged (PR #106), closing out all three product decisions in one sitting. Decision: (b) re-fetch — `customer.subscription.updated`/`.deleted` and `invoice.payment_failed` all now call a new `_apply_live_subscription_state`, which fetches the subscription live from Stripe and applies *that* status via the unchanged `_map_subscription_status`, discarding whatever status the webhook payload itself claimed; a payload/live-fetch mismatch is logged at INFO so a stale event is a logged no-op, never silent. `invoice.payment_failed` no longer hardcodes `past_due`/`blocked` — it re-fetches the invoice's associated subscription like the other two event types, and is a no-op if the invoice has none (can't re-fetch what doesn't exist). #52's idempotency (`claim_stripe_event`) untouched. TDD confirmed failing-first (5/6 new tests failed against unmodified `dev`; the 6th incidentally already passed since it doesn't exercise the bug). Backend 171→177 passed, zero regressions. Live verification used the product owner's real Stripe test-mode credentials (see the #84-blocked entry above): a real test-mode `Customer`+`Subscription`, with webhook envelopes hand-built (since `stripe trigger` can't fabricate a stale/wrong payload status) but genuinely HMAC-signed with the real `STRIPE_WEBHOOK_SECRET`, proving all four required directions — a stale `past_due` can't downgrade a paying user, a stale `active` can't restore a cancelled subscription, an in-order genuine downgrade still applies, and duplicate delivery is still a no-op. CI green on all five jobs before merge. **This closes every child that was blocked on a product decision — #80, #84, #95 all merged, all three resolved in a single Orca orchestration run (`run_9c62aeadf16b`) with zero regressions across the three PRs. Only wave 4 (#96, #93) remains on the #87 board.**
 2026-09-08 | wave 4 — #96 merged (PR #107) via a single Orca/Claude worker (Sonnet/high, new top-level worktree, run `run_c5b4dbb07804`). Deleted the unreferenced `JobStore.mark_job_running`; collapsed the `S3Config`/`client_for_config` indirection (call sites now call `create_gcs_client()` directly); renamed the entire `s3_*` surface to `gcs_*` across `common/`, `agent/`, and `backend/storage.py` — modules, functions, exception classes (`S3DownloadError`→`GCSDownloadError`), private globals — while deliberately leaving the `/v1/analyze/batch/s3` wire path and the `S3_IO_CONCURRENCY` env alias untouched, exactly as scoped; fixed the agent's two disagreeing `gemini_fallback_model` defaults, confirming via Doppler across all 4 configs that production sets no override at all, so the real running value is the code's own `gemini-3-flash-preview` default. Test counts common 7→6 (one test deleted alongside the `client_for_config` it exclusively covered, coverage subsumed elsewhere, disclosed in the PR body), agent 75/75, backend 182/182 unchanged, extension clean. Verified live end-to-end (real GCS upload → agent download → Gemini call → post-success delete) against a temporary non-production GCS bucket + Pub/Sub topic, deleted after the run — evidence in `evidence/96-dead-code-sweep-verification.md`. Deviations: `s3_batch.py`'s filename/`parse_s3_batch_request` kept since out-of-scope `server.py` imports them by name; a few test files outside the literal allowlist got minimal monkeypatch-path string fixes (unavoidable — same class of silent-break the issue's "Ordering and safety" section warned about); `GCSConfig.io_concurrency` kept rather than deleted, to hold the test-count-identical criterion. CI green (5/5 checks) before merge.
 2026-09-08 | wave 4 closed — #93 merged (PR #108) via a second Orca/Claude worker, dispatched only after #96 landed (per the issue's own explicit ordering) and rebased onto the post-#96 `dev`. Added ruff+mypy (non-strict) to `common/`, `agent/`, `backend/` via a shared `ruff.toml` plus narrowly-scoped, individually-justified per-module mypy overrides (each disabling only the specific error code seen, never blanket `ignore_errors`); added eslint+typescript-eslint+react-hooks to `extension/` and `landing/`; wired all of it into CI as its own distinct `lint`/`lint-extension`/`lint-landing` job set so a lint failure reads differently from a test failure. Fixed all five defects the issue named, each as its own disclosed change: `get_my_checks`' `all`-shadowing query param renamed to `show_all`; `analyze_audio`'s `data` rebind (form fields → agent JSON) renamed to `response_data`; `routes/health.py` reaching into `job_store_._r` replaced with a new public `JobStore.ping()`; `require_auth_user`'s redundant guard clause removed; `streamBackendJob`'s fire-and-forget `reader.cancel()` now awaited and caught. Proved the tooling actually catches violations twice — a deliberately broken file failing every linter locally (`evidence/93-lint-tooling-catches-a-violation.md`), and a real CI run driven red-then-green by a temporary broken commit on the PR itself (`evidence/93-ci-lint-job-catches-a-violation.md`). All five mandatory Verify commands green in full (`evidence/93-verify-commands-full-output.md`), live-stack Verifier pass against a throwaway local Postgres with a real minted JWT (`evidence/93-verifier-live-stack.md`). Reviewed the diff by hand before merging since it touched several files outside the issue's literal allowlist — all confirmed to be either the `health.py` defect's supporting `JobStore.ping()` addition or trivial unused-import/`const`-over-`let` fixes the new linters themselves flagged, no hidden behavior change. Deviation: `ruff format --check` configured but not wired as a CI gate, since the codebase has never been run through a formatter and doing so would force the mass reformat the issue explicitly forbids. CI green (10/10 checks) before merge. **This closes wave 4 and the #87 audit board down to a single open child, #98.**
+2026-09-08 | **#87 closed — the audit board's last child, #98, merged (PR #109).** Single Orca/Claude worker (Sonnet/high, new top-level worktree, run `run_3bf4f649ae2f`). Fixed the ordering bug #83's backend half was blocked on: the scan id is now minted in `verification-flow.ts` (`createFrameCaptureScanId`) *before* `requestCheckStart` is called, and that exact same id is threaded into `startFrameCaptureSession`/`authorizeCheckStartWithCache` so the history row `check/start` creates and the frame batches that follow always carry the same `scan_id` — never fabricated, and the `NULL` fallback path for older extension builds/no-session callers stays intact (`options?.scanId ?? createFrameCaptureScanId(metadata)`). Verified live against a real local backend/Postgres/Redis/Pub-Sub-emulator/GCS-emulator stack (no interactive Chrome available, so the patched TS functions were driven directly): a real scan's `check/start` row `scan_id` matched its frame batch's; two overlapping scans of the same video produced two separate rows, each completing independently — the original #83 bug, now actually fixed in practice, not just in the schema; a no-`scan_id` `check/start` still resolved via the fallback with no error; `user_accounts` counters incremented exactly once per scan (14 check/starts → `total_videos_checked=14`). Both verify commands green (extension 16/16 tests, clean build; backend 182/182 unchanged), no deviations. Reviewed the diff by hand before merging (small, 7 files) — confirmed it was exactly the described scan-id threading, nothing extra. CI green (10/10 checks) before merge. Closed #98 and #83 (the original bug) individually, then closed **#87 itself** — every child on the board is now merged and verified against a real running stack. This domain (`audit-remediation`) is done; #100 remains open as a standalone follow-up outside #87's original scope.

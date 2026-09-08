@@ -58,3 +58,12 @@ What: #96 (dead-code sweep, s3_*->gcs_* rename) and #93 (ruff/mypy/eslint + 5 na
 fixes) both merged to dev via serial Orca-dispatched workers, each verified against a real
 (non-production) stack. Only #98 remains open on the #87 audit board.
 Refs: domains/audit-remediation/README.md, PR #107, PR #108, issues #96, #93, #87, #98.
+
+## 2026-09-08 · #98 merged, #87 audit board fully closed · #ops #security
+What: #98 (extension now mints scan_id before check/start, finishing #83) merged via an
+Orca-dispatched worker and verified live — two overlapping scans land on separate history
+rows, the NULL fallback still works, counters still increment once per scan. Closed #98, #83,
+and #87 itself: every one of #87's 18 children is now merged to dev and verified against a
+real running stack. The audit-remediation loop has no more scheduled work; #100 remains open
+as a standalone follow-up outside #87's original scope.
+Refs: domains/audit-remediation/README.md, PR #109, issues #98, #83, #87, #100.
