@@ -183,7 +183,12 @@ async def process_job(
 
     if resp.status_code == 429:
         await job_store.revert_job_to_queued(job_id)
-        await job_store.adjust_gemini_quota(_gemini_call_count_from_response_text(resp.text) - 1, quota_day)
+        call_count = _gemini_call_count_from_response_text(resp.text)
+        await job_store.adjust_gemini_quota(call_count - 1, quota_day)
+        # #111: accumulate into the job's own lifetime total too, not just the
+        # quota counter -- a failed/redelivered attempt's real calls must stay
+        # visible via GET /v1/jobs/{id}, not only in the agent's Cloud Run logs.
+        await job_store.record_gemini_calls(job_id, call_count)
         return False
     if resp.status_code != 200:
         logger.warning(
@@ -193,7 +198,9 @@ async def process_job(
         # The agent still reports how many real Gemini calls it burned before
         # failing (e.g. exhausting its own model/fallback retries), so a failed
         # job that consumed real quota still counts toward the daily budget.
-        await job_store.adjust_gemini_quota(_gemini_call_count_from_response_text(resp.text) - 1, quota_day)
+        call_count = _gemini_call_count_from_response_text(resp.text)
+        await job_store.adjust_gemini_quota(call_count - 1, quota_day)
+        await job_store.record_gemini_calls(job_id, call_count)
         return False
 
     # From here on the agent has already returned 200: a real Gemini call (or
@@ -202,7 +209,9 @@ async def process_job(
     # a second time for the same frames at full cost. Any failure here is
     # terminal (mark_job_failed), never retryable.
     try:
-        await job_store.adjust_gemini_quota(_gemini_call_count_from_response_text(resp.text) - 1, quota_day)
+        call_count = _gemini_call_count_from_response_text(resp.text)
+        await job_store.adjust_gemini_quota(call_count - 1, quota_day)
+        await job_store.record_gemini_calls(job_id, call_count)
         body = json.loads(resp.text)
         await complete_agent_job_and_maybe_delete_frames(job_store, job_id, payload, body, settings)
     except Exception as exc:

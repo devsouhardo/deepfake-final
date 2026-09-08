@@ -298,6 +298,7 @@ class JobStore:
             "agent_payload": json.dumps(agent_payload),
             "error": "",
             "agent_response": "",
+            "total_gemini_call_count": "0",
         }
         pipe = self._r.pipeline()
         pipe.hset(_job_key(job_id), mapping=job_hash)
@@ -388,6 +389,22 @@ class JobStore:
     async def revert_job_to_queued(self, job_id: str) -> None:
         """Put a claimed job back to "queued" so a later Pub/Sub redelivery retries it."""
         await self._r.hset(_job_key(job_id), "status", "queued")
+
+    async def record_gemini_calls(self, job_id: str, count: int) -> None:
+        """Add `count` real Gemini calls to the job's lifetime total (#111).
+
+        Distinct from `agent_response.gemini_call_count`, which reflects only the
+        most recent attempt: a job that fails/times out after burning N real calls
+        and later succeeds on redelivery must still show N+M via GET /v1/jobs/{id},
+        not just the successful attempt's M. Called from every job_runner.py branch
+        that computes a real per-attempt count (429, non-200, and success), so the
+        total accumulates regardless of how the job's status ends up. HINCRBY is
+        Redis's own atomic increment -- a pure additive counter with no read-modify-
+        write invariant to protect, unlike adjust_gemini_quota's WATCH/MULTI floor.
+        """
+        if count <= 0:
+            return
+        await self._r.hincrby(_job_key(job_id), "total_gemini_call_count", count)
 
     async def mark_job_completed(self, job_id: str, response: dict[str, Any]) -> None:
         data = await self._r.hgetall(_job_key(job_id))

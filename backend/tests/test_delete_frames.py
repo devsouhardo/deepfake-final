@@ -81,6 +81,7 @@ def _queued_job_store(agent_payload: dict) -> MagicMock:
     store.claim_job = AsyncMock(return_value=True)
     store.revert_job_to_queued = AsyncMock()
     store.adjust_gemini_quota = AsyncMock()
+    store.record_gemini_calls = AsyncMock()
     return store
 
 
