@@ -117,9 +117,9 @@ async def test_enqueue_job_publishes_only_when_created(
 async def test_enqueue_job_rolls_back_on_publish_failure(
     settings: Settings, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A failed publish must strand nothing: no job hash, no ref key, unchanged
-    total_jobs — so a client retry genuinely re-enqueues instead of getting
-    created=False for a job nothing will ever deliver."""
+    """A failed publish must strand nothing: no job hash, no ref key, no
+    orphaned job_ids entry — so a client retry genuinely re-enqueues instead
+    of getting created=False for a job nothing will ever deliver."""
     r = FakeAsyncRedis(decode_responses=True)
     store = JobStore(r, settings)
     manifest = {
@@ -147,10 +147,8 @@ async def test_enqueue_job_rolls_back_on_publish_failure(
             user_id="u1", video_id="v1", scan_id="s1", batch_index=0, uid=None
         )
 
-    pkey = "df:scan:v1:s1:progress"
     ref_key = "df:scan:v1:s1:job_for_batch:0"
     assert await r.exists(ref_key) == 0
-    assert await r.hget(pkey, "total_jobs") in (None, "0")
     assert await r.keys("df:job:*") == []
     assert await r.lrange("df:scan:v1:s1:job_ids", 0, -1) == []
 
@@ -160,4 +158,4 @@ async def test_enqueue_job_rolls_back_on_publish_failure(
     )
     assert created is True
     assert job_id
-    assert await r.hget(pkey, "total_jobs") == "1"
+    assert await r.lrange("df:scan:v1:s1:job_ids", 0, -1) == [job_id]

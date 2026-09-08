@@ -62,20 +62,12 @@ def _scan_batch_manifest_key(video_id: str, scan_id: str, batch_index: int) -> s
     return f"df:scan:{video_id}:{scan_id}:batch:{batch_index}"
 
 
-def _scan_progress_key(video_id: str, scan_id: str) -> str:
-    return f"df:scan:{video_id}:{scan_id}:progress"
-
-
 def _scan_job_ids_key(video_id: str, scan_id: str) -> str:
     return f"df:scan:{video_id}:{scan_id}:job_ids"
 
 
 def _batch_job_ref_key(video_id: str, scan_id: str, batch_index: int) -> str:
     return f"df:scan:{video_id}:{scan_id}:job_for_batch:{batch_index}"
-
-
-def _scan_suspicious_frames_key(video_id: str, scan_id: str) -> str:
-    return f"df:scan:{video_id}:{scan_id}:suspicious_frames"
 
 
 def _user_history_cache_key(user_id: str) -> str:
@@ -304,19 +296,12 @@ class JobStore:
             "error": "",
             "agent_response": "",
         }
-        pkey = _scan_progress_key(video_id, scan_id)
         pipe = self._r.pipeline()
         pipe.hset(_job_key(job_id), mapping=job_hash)
         pipe.expire(_job_key(job_id), ttl)
         pipe.rpush(_scan_job_ids_key(video_id, scan_id), job_id)
         pipe.expire(_scan_job_ids_key(video_id, scan_id), ttl)
         pipe.set(ref_key, job_id, ex=ttl)
-        pipe.hsetnx(pkey, "completed_jobs", "0")
-        pipe.hsetnx(pkey, "failed_jobs", "0")
-        pipe.hsetnx(pkey, "verdict", "pending")
-        pipe.hsetnx(pkey, "max_confidence", "0")
-        pipe.hincrby(pkey, "total_jobs", 1)
-        pipe.expire(pkey, ttl)
         await pipe.execute()
         try:
             await publish_job(job_id, self._settings)
@@ -328,7 +313,6 @@ class JobStore:
             rollback.delete(_job_key(job_id))
             rollback.delete(ref_key)
             rollback.lrem(_scan_job_ids_key(video_id, scan_id), 1, job_id)
-            rollback.hincrby(pkey, "total_jobs", -1)
             await rollback.execute()
             raise
         return job_id, True
@@ -380,7 +364,10 @@ class JobStore:
         the same job id. This is the compare-and-set that makes only one of them
         actually call the agent — the rest are a no-op. Uses WATCH/MULTI rather
         than a Lua script because fakeredis (used across this test suite) doesn't
-        implement EVAL.
+        implement EVAL — Lua/EVAL is not an option for *any* atomic Redis change
+        in this repo (backend or agent) as long as fakeredis backs the test
+        suite; reach for this WATCH/MULTI compare-and-set shape instead, as
+        adjust_gemini_quota also does.
         """
         key = _job_key(job_id)
         async with self._r.pipeline() as pipe:
@@ -415,7 +402,6 @@ class JobStore:
             },
         )
         await pipe.execute()
-        await self._increment_scan_progress(data["video_id"], data["scan_id"], success=True, response=response)
         try:
             history_item = await sync_check_first_after_job(self, job_id, agent_response=response)
             if history_item:
@@ -439,7 +425,6 @@ class JobStore:
             mapping={"status": "failed", "error": error[:4000]},
         )
         if data:
-            await self._increment_scan_progress(data["video_id"], data["scan_id"], success=False, response=None)
             try:
                 history_item = await sync_check_first_after_job(
                     self,
@@ -460,88 +445,6 @@ class JobStore:
                     exc,
                     exc_info=True,
                 )
-
-    async def _increment_scan_progress(
-        self,
-        video_id: str,
-        scan_id: str,
-        *,
-        success: bool,
-        response: dict[str, Any] | None,
-    ) -> None:
-        """Atomically merge one batch's result into the scan's aggregate progress.
-
-        Pub/Sub push fans batches for the same scan across independently-scaled
-        Cloud Run instances, so concurrent completions are routine, not an edge
-        case (#43). This uses the same WATCH/MULTI compare-and-set shape as
-        claim_job rather than a Lua script, because fakeredis doesn't implement
-        EVAL. suspicious_frame_numbers lives in its own Redis SET (SADD is
-        naturally commutative) instead of a JSON list in the hash, so it merges
-        correctly under concurrent writers without extra bookkeeping.
-        """
-        key = _scan_progress_key(video_id, scan_id)
-        suspicious_key = _scan_suspicious_frames_key(video_id, scan_id)
-        ttl = self._settings.job_result_ttl_seconds
-
-        new_conf = 0
-        new_frames: set[int] = set()
-        batch_is_deepfake = False
-        if success and response:
-            new_conf = int(response.get("confidence", 0) or 0)
-            batch_is_deepfake = response.get("batch_verdict") == "deepfake"
-            new_frames = {fn for fn in response.get("suspicious_frame_numbers") or [] if isinstance(fn, int)}
-
-        async with self._r.pipeline() as pipe:
-            while True:
-                await pipe.watch(key)
-                data = await pipe.hgetall(key)
-                if not data:
-                    await pipe.unwatch()
-                    return
-
-                total = int(data.get("total_jobs", "0"))
-                completed = int(data.get("completed_jobs", "0")) + (1 if success and response else 0)
-                failed = int(data.get("failed_jobs", "0")) + (0 if success and response else 1)
-                max_conf = max(int(data.get("max_confidence", "0")), new_conf)
-                verdict = data.get("verdict", "pending")
-                if batch_is_deepfake:
-                    verdict = "deepfake"
-                if completed + failed >= total and total > 0 and verdict != "deepfake":
-                    verdict = "authentic" if failed == 0 else "error"
-
-                pipe.multi()
-                pipe.hset(
-                    key,
-                    mapping={
-                        "completed_jobs": str(completed),
-                        "failed_jobs": str(failed),
-                        "verdict": verdict,
-                        "max_confidence": str(max_conf),
-                    },
-                )
-                if new_frames:
-                    pipe.sadd(suspicious_key, *[str(fn) for fn in new_frames])
-                    pipe.expire(suspicious_key, ttl)
-                try:
-                    await pipe.execute()
-                    return
-                except redis.WatchError:
-                    continue
-
-    async def get_scan_progress(self, video_id: str, scan_id: str) -> dict[str, Any] | None:
-        key = _scan_progress_key(video_id, scan_id)
-        data = await self._r.hgetall(key)
-        if not data:
-            return None
-        suspicious = await self._r.smembers(_scan_suspicious_frames_key(video_id, scan_id))
-        return {
-            "completed_jobs": int(data.get("completed_jobs", "0")),
-            "failed_jobs": int(data.get("failed_jobs", "0")),
-            "total_jobs": int(data.get("total_jobs", "0")),
-            "verdict": data.get("verdict", "pending"),
-            "max_confidence": int(data.get("max_confidence", "0")),
-            "suspicious_frame_numbers": sorted(int(fn) for fn in suspicious),
-        }
 
     async def try_acquire_gemini_quota(self, day: str | None = None) -> bool:
         """Return True if quota reserved, False if the daily budget is exhausted.
