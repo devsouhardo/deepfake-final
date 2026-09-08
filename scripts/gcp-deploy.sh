@@ -41,6 +41,7 @@ require_cmd() {
 preflight() {
   require_cmd gcloud
   require_cmd docker
+  require_cmd jq
   gcloud projects describe "$PROJECT" >/dev/null 2>&1 \
     || err "cannot access project '$PROJECT' — check 'gcloud auth login' and IAM permissions"
 }
@@ -125,6 +126,19 @@ lookup_project_number() {
     || err "could not look up the project number for '$PROJECT'"
 }
 
+# `gcloud run deploy` normally routes 100% traffic to the revision it just
+# created -- but if the service's traffic was ever pinned to a named revision
+# (e.g. a manual `update-traffic --to-revisions=...` during ad-hoc production
+# verification) instead of the LATEST tag, a later deploy can silently leave
+# live traffic on the old revision while still exiting 0. Caught this once on
+# odin-backend after a manual verification pass pinned it — see LOG.md.
+verify_traffic() {
+  local service="$1" on_latest
+  on_latest="$(gcloud run services describe "$service" --project="$PROJECT" --region="$REGION" \
+    --format='json(status.traffic)' | jq -r '[.status.traffic[]? | select(.percent == 100)][0].latestRevision // false')"
+  [[ "$on_latest" == "true" ]] || err "$service: deployed, but 100% live traffic is not tracking LATEST -- fix with: gcloud run services update-traffic $service --project=$PROJECT --region=$REGION --to-latest"
+}
+
 deploy_agent() {
   local flags=(
     --project="$PROJECT"
@@ -148,6 +162,7 @@ deploy_agent() {
     --set-env-vars="GEMINI_USE_VERTEX=true,GOOGLE_CLOUD_PROJECT=${PROJECT},GOOGLE_CLOUD_LOCATION=${GOOGLE_CLOUD_LOCATION:-global},GCS_BUCKET=${GCS_BUCKET}"
   )
   gcloud run deploy odin-agent "${flags[@]}"
+  verify_traffic odin-agent
 
   gcloud run services add-iam-policy-binding odin-agent \
     --project="$PROJECT" --region="$REGION" \
@@ -221,6 +236,7 @@ deploy_backend() {
     --set-secrets="SUPABASE_JWT_SECRET=SUPABASE_JWT_SECRET:latest,DATABASE_URL=DATABASE_URL:latest,STRIPE_SECRET_KEY=STRIPE_SECRET_KEY:latest,STRIPE_WEBHOOK_SECRET=STRIPE_WEBHOOK_SECRET:latest,STRIPE_PRICE_ID=STRIPE_PRICE_ID:latest,STRIPE_PRICE_ID_YEARLY=STRIPE_PRICE_ID_YEARLY:latest,STRIPE_PRICE_ID_TESTING=STRIPE_PRICE_ID_TESTING:latest"
   )
   gcloud run deploy odin-backend "${flags[@]}"
+  verify_traffic odin-backend
 
   # pubsub_client.publish_job needs this to enqueue at all — without it every
   # POST /v1/videos/{id}/frames 500s inside enqueue_job_if_absent. Idempotent;
@@ -244,6 +260,7 @@ deploy_landing() {
     --memory=512Mi
   )
   gcloud run deploy odin-landing "${flags[@]}"
+  verify_traffic odin-landing
 }
 
 # --- main -------------------------------------------------------------
