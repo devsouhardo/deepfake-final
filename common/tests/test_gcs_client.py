@@ -3,7 +3,7 @@ from __future__ import annotations
 import pytest
 
 from deepfake_common.gcs_client import create_gcs_client, io_worker_count
-from deepfake_common.gcs_config import GCSConfig, gcs_config_from_settings, load_gcs_config_from_env
+from deepfake_common.gcs_config import gcs_config_from_settings, load_gcs_config_from_env
 
 
 def test_io_worker_count() -> None:

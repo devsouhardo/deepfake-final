@@ -229,7 +229,7 @@ async def mark_dead_lettered(job_store: JobStore, job_id: str) -> None:
 
 
 def handle_local_pull_message(
-    message: "Message",
+    message: Message,
     job_store: JobStore,
     settings: Settings,
     loop: asyncio.AbstractEventLoop,
@@ -248,7 +248,7 @@ def handle_local_pull_message(
     message.ack() if handled else message.nack()
 
 
-def start_local_pull(job_store: JobStore, settings: Settings) -> "StreamingPullFuture":
+def start_local_pull(job_store: JobStore, settings: Settings) -> StreamingPullFuture:
     """Local-dev fallback: stream-pull instead of push.
 
     Pub/Sub push needs a publicly reachable URL, which a laptop doesn't have.
@@ -271,7 +271,7 @@ def start_local_pull(job_store: JobStore, settings: Settings) -> "StreamingPullF
     return future
 
 
-def stop_local_pull(future: "StreamingPullFuture") -> None:
+def stop_local_pull(future: StreamingPullFuture) -> None:
     future.cancel()
     try:
         future.result(timeout=5)

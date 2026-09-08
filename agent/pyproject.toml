@@ -19,7 +19,9 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
-  "pytest>=8.3,<9"
+  "pytest>=8.3,<9",
+  "ruff>=0.14,<1",
+  "mypy>=1.14,<2",
 ]
 
 [project.scripts]
@@ -33,3 +35,51 @@ package-dir = {"" = "src"}
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.ruff]
+extend = "../ruff.toml"
+
+[tool.ruff.lint.per-file-ignores]
+# log_message overrides http.server.BaseHTTPRequestHandler.log_message(self,
+# format, *args) -- the stdlib base class dictates the parameter name.
+"src/deepfake_grid_analyzer/server.py" = ["A002"]
+
+[tool.mypy]
+python_version = "3.11"
+files = ["src"]
+ignore_missing_imports = true
+
+# Non-strict baseline (#93): these four modules each hit a pre-existing class
+# of mypy noise that isn't a behavior bug, and fixing it is out of scope for
+# a tooling PR. Each is scoped to the narrowest error code(s) actually seen,
+# not `ignore_errors`, so the module still gets checked for everything else.
+[[tool.mypy.overrides]]
+# stdlib `email` message API types (get_param/get_payload) as `str | tuple |
+# None` / `Any`; parse_multipart_form already guards the empty/falsy cases.
+module = "deepfake_grid_analyzer.contracts"
+disable_error_code = ["arg-type"]
+
+[[tool.mypy.overrides]]
+# google-genai's `generate_content(contents=...)` stub takes an invariant
+# `list[...]`, so our `list[Part | str]` doesn't unify with it (a covariant
+# `Sequence` would); `_repair_response_with_gemini` also assigns an `int`
+# frame-count placeholder or the literal string "N" to the same local for an
+# f-string, which is deliberate, not a bug.
+module = "deepfake_grid_analyzer.gemini_client"
+disable_error_code = ["arg-type", "assignment"]
+
+[[tool.mypy.overrides]]
+# Gemini's JSON response is parsed into a loosely-typed dict; indexing it
+# yields `object` rather than the dataclass field's concrete type.
+module = "deepfake_grid_analyzer.analyzer"
+disable_error_code = ["arg-type"]
+
+[[tool.mypy.overrides]]
+# http.server/socketserver typeshed stubs: `server_address`/host component
+# are typed for the AF_INET6 case (4-tuple, possible bytes host), and
+# BaseHTTPRequestHandler.timeout/server are typeshed ClassVars this handler
+# legitimately sets per-instance (the stdlib's own documented pattern). The
+# request/response locals are narrowed by `self.path` branches at runtime,
+# which mypy can't follow across the shared `request`/`response` names.
+module = "deepfake_grid_analyzer.server"
+disable_error_code = ["misc", "assignment", "str-bytes-safe", "arg-type"]

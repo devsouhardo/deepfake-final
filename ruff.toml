@@ -1,0 +1,55 @@
+target-version = "py311"
+line-length = 100
+
+[lint]
+# Small, deliberate starting rule set so the initial PR is mechanical, not a
+# rewrite (#93). Each family is picked because it catches exactly the class
+# of defect this audit found by hand: shadowed builtins, unused
+# imports/variables, bare excepts, and similar real-bug patterns.
+#
+# "I" (isort/import-sorting) is deliberately NOT selected: this codebase's
+# import blocks were never sorted, so turning it on would flag dozens of
+# pre-existing files repo-wide and force either a wide auto-fix sweep (which
+# this PR's Do/Don't explicitly forbids: "DON'T enable a formatter that
+# rewrites every file") or a blanket ignore that hides real future
+# regressions. Follow-up: run `ruff check --fix --select I` as its own
+# reviewed PR.
+select = [
+  "E",   # pycodestyle errors
+  "F",   # pyflakes (unused imports/vars, undefined names, redefinitions)
+  "W",   # pycodestyle warnings
+  "B",   # flake8-bugbear (common real bugs: mutable defaults, bare except, etc.)
+  "A",   # flake8-builtins (shadowing builtins, e.g. #93's `all` param)
+  "UP",  # pyupgrade (modern syntax matching `from __future__ import annotations`)
+]
+
+ignore = [
+  # Line length is a formatting concern, not a bug class, and this codebase
+  # was never written to a fixed line-length convention. Enforcing it now
+  # would require reformatting ~250 pre-existing lines across all three
+  # workspaces -- exactly the "mass reformat buried inside a config PR" this
+  # issue's Do/Don't forbids. `ruff format --check` (also wired into CI)
+  # still catches structural formatting drift going forward.
+  "E501",
+  # FastAPI's dependency-injection pattern -- `Depends(...)`, `Query(...)`,
+  # `Path(...)`, `Body(...)`, `File(...)`, `Form(...)` as parameter defaults
+  # -- is a call in a default argument by design. It is used in essentially
+  # every route signature in backend/; B008 has no way to distinguish this
+  # from an actual mutable-default bug.
+  "B008",
+  # Two pre-existing sites in agent/gemini_client.py raise a *new* exception
+  # type inside an `except ValueError:` block to report a distinct condition
+  # (an empty repaired response), not to wrap the caught error. Whether the
+  # right fix is `from exc` or `from None` is a judgment call about traceback
+  # semantics on existing code outside this PR's named defects, not a
+  # mechanical fix -- deferred to a follow-up.
+  "B904",
+]
+
+[lint.isort]
+known-first-party = ["deepfake_common", "deepfake_grid_analyzer", "deepfake_backend"]
+
+[format]
+# Format-check only (`ruff format --check`) is used in CI; no auto-fix pass
+# is run as part of this PR.
+quote-style = "double"

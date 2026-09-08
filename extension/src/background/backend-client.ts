@@ -400,7 +400,7 @@ async function streamBackendJob(
       }
     }
   } finally {
-    reader.cancel();
+    await reader.cancel().catch(() => undefined);
   }
   throw new Error('Backend job stream ended without result.');
 }

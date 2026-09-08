@@ -476,7 +476,7 @@ export function hideStatusDot(): void {
 export function renderBadge(
   media: MediaElement,
   result: VerifyResult,
-  showCard = false,
+  _showCard = false,
   expectedContentIdentity?: string
 ): void {
   ensureUiElements();

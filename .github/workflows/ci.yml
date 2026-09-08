@@ -100,6 +100,78 @@ jobs:
         env:
           TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/testdb
 
+  lint:
+    # Its own job, separate from `python`/`backend` above, so a lint failure
+    # is distinguishable in the checks list from a test failure (#93).
+    name: lint (${{ matrix.package }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [common, agent, backend]
+    defaults:
+      run:
+        working-directory: ${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: astral-sh/setup-uv@v10.0.1
+        with:
+          enable-cache: true
+          cache-dependency-glob: "${{ matrix.package }}/uv.lock"
+
+      - run: uv sync --extra dev --frozen --python 3.11
+
+      - run: uv run ruff check .
+      - run: uv run mypy src
+
+  lint-extension:
+    name: lint (extension)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: extension
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: extension/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: extension/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+
+  lint-landing:
+    name: lint (landing)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: landing
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: landing/package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: pnpm
+          cache-dependency-path: landing/pnpm-lock.yaml
+
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint
+
   extension:
     name: extension
     runs-on: ubuntu-latest
@@ -158,7 +230,7 @@ jobs:
     # Only a push landing directly on main (a merge, or a direct push) deploys —
     # never a PR run, even one targeting main. Gated on every test job passing.
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [python, backend, extension, landing]
+    needs: [python, backend, lint, lint-extension, lint-landing, extension, landing]
     runs-on: ubuntu-latest
     timeout-minutes: 30
     environment: production

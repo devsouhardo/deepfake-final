@@ -3,7 +3,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from fastapi import HTTPException, status
+from fastapi import HTTPException
 
 from .auth import AuthUser
 from .config import Settings

@@ -6,7 +6,7 @@ import json
 import logging
 import uuid
 import zlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
 from typing import Any, Literal
 
@@ -131,6 +131,9 @@ class JobStore:
     async def close(self) -> None:
         await self._r.aclose()
 
+    async def ping(self) -> None:
+        await self._r.ping()
+
     async def get_user_check_history_cache(self, user_id: str) -> list[dict[str, Any]] | None:
         raw = await self._r.get(_user_history_cache_key(user_id))
         if not raw:
@@ -173,7 +176,7 @@ class JobStore:
     async def iter_check_history_events(
         self,
         user_id: str,
-    ) -> AsyncIterator[tuple[Literal["event", "heartbeat"], dict[str, Any] | None]]:
+    ) -> AsyncGenerator[tuple[Literal["event", "heartbeat"], dict[str, Any] | None]]:
         # Bounded like stream_job's deadline pattern (routes/jobs.py): an open
         # stream must not hold its Redis pub/sub connection and Cloud Run
         # concurrency slot forever.

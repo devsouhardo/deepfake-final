@@ -1,7 +1,5 @@
 import type {
   CapturedFrame,
-  Platform,
-  RuntimeMessage,
   VerifyResult,
   VideoFramesBatchMessage,
   VideoMetadataMessage,
@@ -12,9 +10,7 @@ import { debugLog } from '../shared/debug';
 import { buildVideoUuid, getActiveAdapter, getAdapter } from './platforms';
 import {
   addProcessingBatch,
-  clearAllSeekbarMarkers,
   mergeSeekbarMarkers,
-  mergeSeekbarRanges,
   removeDeepfakeSeekbarMarkers,
   removeProcessingBatch,
   setSeekbarHintElement,
@@ -28,13 +24,11 @@ import {
   odinPillRemembered,
   odinPillSamplingFrame,
   odinPillSendingBatch,
-  pushAnalysisPillFact,
-  resetAnalysisPillSession
+  pushAnalysisPillFact
 } from './analysis-status-pill';
 import {
   currentPageVideoId,
   getMediaContentIdentity,
-  hasChromeRuntimeApi,
   isFeedScrollPage,
   isMainVideoPage,
   isFeedScrollVideo
@@ -42,8 +36,7 @@ import {
 import {
   normalizeCardResult,
   updateAllButtonDisabledStates,
-  scheduleReposition,
-  clearAllBadges
+  scheduleReposition
 } from './overlay-ui';
 import {
   applyCheckFirstCachedState,
@@ -416,7 +409,6 @@ export async function startShortsScanForMedia(
     restartShortsVideoFromBeginning(media);
   }
 
-  const contentIdentity = getMediaContentIdentity(media);
   contentStore.hoveredMedia = media;
 
   const session = startFrameCaptureSession(media, metadata, {

@@ -294,9 +294,9 @@ async def analyze_audio(
         )
 
     await job_store.adjust_gemini_quota(_gemini_call_count_from_response_text(resp.text) - 1, quota_day)
-    data = resp.json()
-    verdict: str = data.get("verdict", "authentic")
-    confidence = data.get("confidence")
+    response_data = resp.json()
+    verdict: str = response_data.get("verdict", "authentic")
+    confidence = response_data.get("confidence")
     if cf_store is not None:
         await cf_store.update_audio_result(
             video_uuid=video_uuid,

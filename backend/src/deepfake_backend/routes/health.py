@@ -13,7 +13,7 @@ router = APIRouter()
 async def healthz(request: Request) -> JSONResponse:
     job_store_: JobStore = request.app.state.job_store
     try:
-        await job_store_._r.ping()
+        await job_store_.ping()
     except Exception as exc:
         return JSONResponse(
             status_code=503,

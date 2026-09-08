@@ -53,13 +53,12 @@ import {
   normalizeCardResult,
   updateAllButtonDisabledStates,
   scheduleReposition,
-  clearAllBadges,
   hideStatusDot,
   renderBadge,
   showStatusDot
 } from './overlay-ui';
 import { contentStore } from './content-state';
-import type { MediaElement, FrameCaptureSession, VerificationIdentityState, VideoFramesBatchRuntimeResponse } from './content-types';
+import type { MediaElement, VerificationIdentityState } from './content-types';
 
 type CheckFirstLookupResponse = {
   ok?: boolean;

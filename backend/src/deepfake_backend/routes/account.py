@@ -39,7 +39,7 @@ async def get_my_checks(
     limit: int = Query(default=10, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
     cursor: str | None = Query(default=None),
-    all: bool = Query(default=False, alias="all"),
+    show_all: bool = Query(default=False, alias="all"),
     refresh: bool = Query(default=False),
     sessions: UserVideoChecksStore | None = Depends(get_user_video_checks_store),
     job_store: JobStore = Depends(get_job_store),
@@ -51,7 +51,7 @@ async def get_my_checks(
             detail="user database is not enabled",
         )
 
-    if all:
+    if show_all:
         if refresh:
             await job_store.invalidate_user_check_history_cache(user.user_id)
         cached = await job_store.get_user_check_history_cache(user.user_id)

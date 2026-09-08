@@ -31,6 +31,8 @@ dev = [
   "pytest>=8.3,<9",
   "pytest-asyncio>=0.24,<1",
   "fakeredis>=2.35,<3",
+  "ruff>=0.14,<1",
+  "mypy>=1.14,<2",
 ]
 
 [project.scripts]
@@ -48,3 +50,37 @@ deepfake-common = { path = "../common", editable = true }
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+
+[tool.ruff]
+extend = "../ruff.toml"
+
+[tool.mypy]
+python_version = "3.11"
+files = ["src"]
+ignore_missing_imports = true
+
+# Non-strict baseline (#93): each override is scoped to the narrowest error
+# code(s) actually seen, not `ignore_errors`, so the module is still checked
+# for everything else. All three are third-party stub precision issues, not
+# behavior bugs.
+[[tool.mypy.overrides]]
+# PyJWT's `decode(options=...)` stub wants its `Options` TypedDict; a plain
+# `dict[str, list[str]]` literal (see `_DECODE_OPTIONS`) satisfies it at
+# runtime but not structurally under mypy.
+module = "deepfake_backend.auth"
+disable_error_code = ["arg-type"]
+
+[[tool.mypy.overrides]]
+# stripe-python's request-builder stubs want their own CreateParams* /
+# non-Optional types; this code already guards the Optional email/metadata
+# cases at the call sites (Stripe itself accepts `None` here).
+module = "deepfake_backend.billing.stripe_service"
+disable_error_code = ["arg-type"]
+
+[[tool.mypy.overrides]]
+# redis.asyncio's command stubs are typed as `Awaitable[T] | T` (they cover
+# both the sync and async client with one overload set), so `await` on a
+# pipeline command mypy-narrows to the non-async branch even though this
+# store always uses `redis.asyncio`.
+module = "deepfake_backend.redis_store"
+disable_error_code = ["misc"]
