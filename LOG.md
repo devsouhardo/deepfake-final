@@ -52,3 +52,9 @@ row, so the binding is inert until #98 reorders that flow. #94's landing job fai
 real push (`packageManager` missing from landing/package.json) and was fixed. Owed real-stack
 verification for wave 2 appended to #97. Backend 146→154 passed, agent 65→72, CI green.
 Refs: domains/audit-remediation/README.md, issues #98 (new), #97, #83, #87.
+
+## 2026-09-08 · wave 4 merged, #87 board down to #98 · #ops
+What: #96 (dead-code sweep, s3_*->gcs_* rename) and #93 (ruff/mypy/eslint + 5 named defect
+fixes) both merged to dev via serial Orca-dispatched workers, each verified against a real
+(non-production) stack. Only #98 remains open on the #87 audit board.
+Refs: domains/audit-remediation/README.md, PR #107, PR #108, issues #96, #93, #87, #98.
