@@ -240,7 +240,7 @@ export async function postCheckStart(payload: CheckStartPayload): Promise<CheckS
   }
 }
 
-export async function fetchCheckFirstPublic(
+export async function fetchCheckFirst(
   videoUuid: string,
   url?: string
 ): Promise<CheckFirstRecord | null> {
@@ -255,8 +255,12 @@ export async function fetchCheckFirstPublic(
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 15000);
   try {
-    const res = await fetch(endpoint, { signal: controller.signal });
-    if (res.status === 404) {
+    // Requires the same full account gates (signed in + payment method on file)
+    // as the write path: a signed-out or no-card caller gets 401/403 here, which
+    // is treated the same as "not found" so the badge simply stays unset rather
+    // than surfacing an error.
+    const res = await authorizedBackendFetch(endpoint, { signal: controller.signal });
+    if (res.status === 404 || res.status === 401 || res.status === 403) {
       return null;
     }
     if (!res.ok) {
@@ -267,13 +271,6 @@ export async function fetchCheckFirstPublic(
   } finally {
     clearTimeout(timeoutId);
   }
-}
-
-export async function fetchCheckFirst(
-  videoUuid: string,
-  url?: string
-): Promise<CheckFirstRecord | null> {
-  return fetchCheckFirstPublic(videoUuid, url);
 }
 
 export async function postFrameBatchThroughBackend(
