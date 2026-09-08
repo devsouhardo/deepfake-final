@@ -111,6 +111,16 @@ def _create_stripe_checkout_sync(
     return session.url, customer_id
 
 
+def _retrieve_subscription_sync(*, settings: Settings, subscription_id: str) -> Any:
+    """Fetch the current subscription state from Stripe, bypassing whatever an
+    individual webhook event's payload claims. Stripe does not guarantee webhook
+    delivery order, so the event is only a trigger to re-check state, never the
+    source of that state.
+    """
+    _configure_stripe(settings)
+    return stripe.Subscription.retrieve(subscription_id)
+
+
 def _create_portal_session_sync(
     *,
     settings: Settings,
@@ -239,30 +249,83 @@ class StripeService:
         if etype in ("customer.subscription.updated", "customer.subscription.deleted"):
             sub = data
             customer_id = sub.get("customer")
-            if not customer_id:
+            subscription_id = sub.get("id")
+            if not customer_id or not subscription_id:
                 return
-            sub_status = sub.get("status", "canceled")
+            payload_status = sub.get("status", "canceled")
             if etype == "customer.subscription.deleted":
-                sub_status = "canceled"
-            payment_status, access_status = _map_subscription_status(str(sub_status))
-            await self._accounts.apply_subscription_update(
-                stripe_customer_id=str(customer_id),
-                stripe_subscription_id=str(sub.get("id")) if sub.get("id") else None,
-                payment_status=payment_status,
-                access_status=access_status,
+                payload_status = "canceled"
+            await self._apply_live_subscription_state(
+                customer_id=str(customer_id),
+                subscription_id=str(subscription_id),
+                event_id=str(event.id),
+                event_type=etype,
+                payload_status=str(payload_status),
             )
             return
 
         if etype == "invoice.payment_failed":
             invoice = data
             customer_id = invoice.get("customer")
-            if customer_id:
-                await self._accounts.apply_subscription_update(
-                    stripe_customer_id=str(customer_id),
-                    stripe_subscription_id=None,
-                    payment_status="past_due",
-                    access_status="blocked",
+            subscription_id = invoice.get("subscription")
+            if not customer_id or not subscription_id:
+                logger.debug(
+                    "Stripe invoice.payment_failed %s for customer %s has no associated "
+                    "subscription; nothing to re-fetch",
+                    event.id,
+                    customer_id,
                 )
+                return
+            await self._apply_live_subscription_state(
+                customer_id=str(customer_id),
+                subscription_id=str(subscription_id),
+                event_id=str(event.id),
+                event_type=etype,
+                payload_status=None,
+            )
             return
 
         logger.debug("Unhandled Stripe event type: %s", etype)
+
+    async def _apply_live_subscription_state(
+        self,
+        *,
+        customer_id: str,
+        subscription_id: str,
+        event_id: str,
+        event_type: str,
+        payload_status: str | None,
+    ) -> None:
+        """Re-fetch the subscription from Stripe and apply that state.
+
+        This ignores the webhook event's own status/timestamp entirely (Stripe's
+        recommended approach to unordered delivery): whatever Stripe reports as the
+        subscription's *current* state right now is what gets applied, regardless of
+        what triggered this dispatch or in what order retries land. A stale event is
+        therefore never a silent no-op -- if the live state disagrees with what the
+        event payload claimed, that mismatch is logged.
+        """
+        fetched = await asyncio.to_thread(
+            _retrieve_subscription_sync,
+            settings=self._settings,
+            subscription_id=subscription_id,
+        )
+        fetched_status = str(fetched.get("status"))
+        if payload_status is not None and fetched_status != payload_status:
+            logger.info(
+                "Stripe event %s (%s) carried status=%s for subscription %s, but a live "
+                "fetch returned status=%s; applying the live status and discarding the "
+                "event payload's status as stale.",
+                event_id,
+                event_type,
+                payload_status,
+                subscription_id,
+                fetched_status,
+            )
+        payment_status, access_status = _map_subscription_status(fetched_status)
+        await self._accounts.apply_subscription_update(
+            stripe_customer_id=customer_id,
+            stripe_subscription_id=subscription_id,
+            payment_status=payment_status,
+            access_status=access_status,
+        )
