@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import base64
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from email import policy as email_policy
 from email.parser import BytesParser
-from typing import Any, Mapping
+from typing import Any
 
 
 class ValidationError(ValueError):
@@ -146,7 +147,7 @@ def parse_multipart_form(raw_body: bytes, content_type: str) -> tuple[MultipartP
         f"Content-Type: {content_type}\r\n"
         "MIME-Version: 1.0\r\n"
         "\r\n"
-    ).encode("utf-8") + raw_body
+    ).encode() + raw_body
     message = BytesParser(policy=email_policy.default).parsebytes(message_bytes)
     if not message.is_multipart():
         raise ValidationError("multipart request must contain form-data parts")

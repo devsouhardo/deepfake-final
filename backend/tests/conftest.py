@@ -20,15 +20,15 @@ def _no_real_gcs(monkeypatch: pytest.MonkeyPatch) -> None:
     Patched at the same seam the tests use, so a test's own monkeypatch of
     storage.Client overrides this and anything unpatched is a hard error.
     """
-    from deepfake_common.s3_client import create_s3_client
+    from deepfake_common.gcs_client import create_gcs_client
 
     def _forbidden(*_args: object, **_kwargs: object) -> object:
         raise AssertionError(
             "test attempted a real GCS call; patch "
-            "deepfake_common.s3_client.storage.Client in the test"
+            "deepfake_common.gcs_client.storage.Client in the test"
         )
 
-    create_s3_client.cache_clear()
-    monkeypatch.setattr("deepfake_common.s3_client.storage.Client", _forbidden)
+    create_gcs_client.cache_clear()
+    monkeypatch.setattr("deepfake_common.gcs_client.storage.Client", _forbidden)
     yield
-    create_s3_client.cache_clear()
+    create_gcs_client.cache_clear()

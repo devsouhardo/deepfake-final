@@ -4,6 +4,7 @@ import json
 from datetime import UTC, datetime
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from fakeredis import FakeAsyncRedis
 
@@ -53,23 +54,19 @@ class _FakeResponse:
 
 def _patch_agent_post(monkeypatch: pytest.MonkeyPatch, responses: list[_FakeResponse]) -> list[dict]:
     """Patch httpx.AsyncClient.post to return the given responses in order,
-    recording every call so a test can assert the agent was hit exactly once."""
-    import deepfake_backend.job_runner as job_runner
+    recording every call so a test can assert the agent was hit exactly once.
 
+    #90: process_job now posts through a shared, process-wide httpx.AsyncClient
+    rather than constructing (and entering/exiting) a fresh one per call, so
+    this patches the .post *method* on the real class -- unaffected by whether
+    the underlying instance is fresh or cached."""
     calls: list[dict] = []
 
-    class _Client:
-        async def __aenter__(self):
-            return self
+    async def fake_post(self: httpx.AsyncClient, path: str, **kwargs: object) -> _FakeResponse:
+        calls.append(kwargs)
+        return responses.pop(0)
 
-        async def __aexit__(self, *exc):
-            return None
-
-        async def post(self, path, **kwargs):
-            calls.append(kwargs)
-            return responses.pop(0)
-
-    monkeypatch.setattr(job_runner.httpx, "AsyncClient", lambda *a, **k: _Client())
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
     return calls
 
 
@@ -139,6 +136,67 @@ async def test_completion_failure_after_agent_success_fails_job_not_requeue(
     assert handled_again is True
     assert len(calls) == 1
     assert await r.get(_today_rpd_key()) == "1"
+
+
+@pytest.mark.asyncio
+async def test_gemini_call_count_accumulates_across_a_failed_then_successful_attempt(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#111: the Redis quota counter already reconciles real Gemini calls correctly
+    on every outcome (see the other tests in this file), but the job's own record
+    used to only ever reflect the *last* attempt's agent_response.gemini_call_count
+    -- calls burned by an earlier failed/redelivered attempt were invisible via
+    GET /v1/jobs/{id}, only recoverable from the agent's own Cloud Run logs.
+    total_gemini_call_count must accumulate across every attempt, not just the
+    final one."""
+    r = FakeAsyncRedis(decode_responses=True)
+    store = JobStore(r, settings)
+    await _queued_job(store, "job-1", agent_payload=json.dumps({"frames": []}))
+
+    # First attempt: a non-200 that still reports 2 real Gemini calls burned
+    # before failing (e.g. exhausting model/fallback retries) -- job_runner
+    # already reconciles this into the quota counter; it must also accumulate
+    # into the job's own total.
+    responses = [_FakeResponse(500, json.dumps({"gemini_call_count": 2}))]
+    _patch_agent_post(monkeypatch, responses)
+    handled = await process_job(store, "job-1", agent_base_url=settings.agent_base_url, settings=settings)
+    assert handled is False
+    status = await r.hget("df:job:job-1", "status")
+    assert status == "queued"
+    assert await r.hget("df:job:job-1", "total_gemini_call_count") == "2"
+
+    # Second attempt (simulating Pub/Sub redelivery): succeeds with 1 more real call.
+    responses.append(
+        _FakeResponse(200, json.dumps({"status": "ok", "batch_verdict": "authentic", "gemini_call_count": 1}))
+    )
+    handled_again = await process_job(store, "job-1", agent_base_url=settings.agent_base_url, settings=settings)
+    assert handled_again is True
+    status = await r.hget("df:job:job-1", "status")
+    assert status == "completed"
+
+    # The total must be the SUM across both attempts (2 + 1 = 3), not just the
+    # last successful attempt's count (1) that agent_response alone would show.
+    assert await r.hget("df:job:job-1", "total_gemini_call_count") == "3"
+    agent_response = json.loads(await r.hget("df:job:job-1", "agent_response"))
+    assert agent_response["gemini_call_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_gemini_call_count_stays_zero_when_no_real_agent_call_happens(
+    settings: Settings, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A job that never reaches the agent (poison payload here; the claim-race
+    and network-failure paths are the same code shape) must report 0, never
+    negative and never fabricated."""
+    r = FakeAsyncRedis(decode_responses=True)
+    store = JobStore(r, settings)
+    await _queued_job(store, "job-1", agent_payload=None)
+
+    _patch_agent_post(monkeypatch, [])
+
+    await process_job(store, "job-1", agent_base_url=settings.agent_base_url, settings=settings)
+
+    assert await r.hget("df:job:job-1", "total_gemini_call_count") in (None, "0")
 
 
 @pytest.mark.asyncio

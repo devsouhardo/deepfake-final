@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from fakeredis import FakeAsyncRedis
 
@@ -53,23 +54,19 @@ class _FakeResponse:
 
 
 def _patch_agent_post(monkeypatch: pytest.MonkeyPatch, responses: list[_FakeResponse]) -> list[dict]:
-    """Patch httpx.AsyncClient.post to return the given responses in order."""
-    import deepfake_backend.job_runner as job_runner
+    """Patch httpx.AsyncClient.post to return the given responses in order.
 
+    #90: process_job now posts through a shared, process-wide httpx.AsyncClient
+    rather than constructing (and entering/exiting) a fresh one per call, so
+    this patches the .post *method* on the real class -- unaffected by whether
+    the underlying instance is fresh or cached."""
     calls: list[dict] = []
 
-    class _Client:
-        async def __aenter__(self):
-            return self
+    async def fake_post(self: httpx.AsyncClient, path: str, **kwargs: object) -> _FakeResponse:
+        calls.append(kwargs)
+        return responses.pop(0)
 
-        async def __aexit__(self, *exc):
-            return None
-
-        async def post(self, path, **kwargs):
-            calls.append(kwargs)
-            return responses.pop(0)
-
-    monkeypatch.setattr(job_runner.httpx, "AsyncClient", lambda *a, **k: _Client())
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
     monkeypatch.setattr("deepfake_backend.redis_store.delete_objects_by_keys", lambda *_a, **_k: None)
     return calls
 
@@ -85,21 +82,10 @@ async def test_quota_not_leaked_on_downstream_failure_retry(
     store = JobStore(r, settings)
     await _queued_job(store, "job-1")
 
-    import deepfake_backend.job_runner as job_runner
-
-    async def _boom(*_a, **_k):
+    async def _boom(self: httpx.AsyncClient, path: str, **kwargs: object) -> None:
         raise ConnectionError("agent unreachable")
 
-    class _Client:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *exc):
-            return None
-
-        post = staticmethod(_boom)
-
-    monkeypatch.setattr(job_runner.httpx, "AsyncClient", lambda *a, **k: _Client())
+    monkeypatch.setattr(httpx.AsyncClient, "post", _boom)
 
     handled = await process_job(store, "job-1", agent_base_url=settings.agent_base_url, settings=settings)
 
@@ -118,21 +104,10 @@ async def test_quota_not_leaked_across_multiple_retries(
     r = FakeAsyncRedis(decode_responses=True)
     store = JobStore(r, settings)
 
-    import deepfake_backend.job_runner as job_runner
-
-    async def _fail(*_a, **_k):
+    async def _fail(self: httpx.AsyncClient, path: str, **kwargs: object) -> None:
         raise TimeoutError("agent timed out")
 
-    class _Client:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *exc):
-            return None
-
-        post = staticmethod(_fail)
-
-    monkeypatch.setattr(job_runner.httpx, "AsyncClient", lambda *a, **k: _Client())
+    monkeypatch.setattr(httpx.AsyncClient, "post", _fail)
 
     for _ in range(5):
         await _queued_job(store, "job-retry")

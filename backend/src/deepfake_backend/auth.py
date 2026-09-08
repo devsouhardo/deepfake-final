@@ -147,7 +147,7 @@ async def require_auth_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
     settings: Settings = Depends(get_settings),
 ) -> AuthUser:
-    if settings.user_db_enabled and not settings.auth_enabled and not settings.supabase_url.strip():
+    if settings.user_db_enabled and not settings.auth_enabled:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="USER_DB_ENABLED requires SUPABASE_JWT_SECRET or SUPABASE_URL",

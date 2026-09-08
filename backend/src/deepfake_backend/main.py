@@ -11,7 +11,7 @@ from .billing.stripe_service import StripeService
 from .check_first_store import CheckFirstStore
 from .config import Settings, get_settings
 from .db import close_pool, init_pool
-from .job_runner import start_local_pull, stop_local_pull
+from .job_runner import close_agent_client, get_agent_client, start_local_pull, stop_local_pull
 from .redis_store import JobStore
 from .routes import account, billing, check, health, jobs, videos
 from .user_accounts_store import UserAccountsStore
@@ -28,6 +28,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     app.state.user_video_checks_store = None
     app.state.stripe_service = None
     app.state.pubsub_local_pull_future = None
+    # One pooled backend->agent client for the process's whole lifetime (#90),
+    # created here so the first real request pays no extra connect/TLS
+    # latency for it -- see job_runner.get_agent_client for the lazy fallback
+    # used by callers (tests, the local pull loop) that bypass this lifespan.
+    app.state.agent_client = await get_agent_client(settings.agent_base_url)
     if settings.check_first_enabled or settings.user_db_enabled:
         await init_pool(settings)
     if settings.check_first_enabled:
@@ -48,6 +53,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     yield
     if app.state.pubsub_local_pull_future is not None:
         stop_local_pull(app.state.pubsub_local_pull_future)
+    # Close the shared agent client exactly once, alongside job_store.close() --
+    # a leaked client holds sockets across Cloud Run instance shutdown, and a
+    # client closed anywhere else would fail every backend->agent call at once
+    # (#90's total blast radius).
+    await close_agent_client()
     await app.state.job_store.close()
     await close_pool()
 

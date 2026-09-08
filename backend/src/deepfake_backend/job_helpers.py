@@ -44,4 +44,5 @@ def job_status_from_redis_hash(data: dict[str, Any]) -> JobStatusResponse:
         error=data.get("error") or None,
         agent_response=agent_response,
         history_item=history_item,
+        total_gemini_call_count=int(data["total_gemini_call_count"]) if data.get("total_gemini_call_count") else 0,
     )

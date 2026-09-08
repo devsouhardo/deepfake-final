@@ -33,7 +33,7 @@ def test_download_frames_parallel_preserves_order_and_overlaps(monkeypatch: pyte
             active -= 1
         return b"frame-bytes"
 
-    monkeypatch.setattr("deepfake_grid_analyzer.s3_io.download_object_bytes", slow_download)
+    monkeypatch.setattr("deepfake_grid_analyzer.gcs_io.download_object_bytes", slow_download)
 
     settings = Settings(
         gemini_api_key="test-key",

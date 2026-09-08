@@ -6,7 +6,7 @@ import time
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Path, Query, status
 
 from ..account_gates import assert_account_gates
-from ..auth import AuthUser, get_current_user
+from ..auth import AuthUser, get_current_user, get_optional_auth_user
 from ..check_first_store import CheckFirstStore
 from ..check_start_service import execute_check_start
 from ..config import Settings, get_settings
@@ -141,11 +141,44 @@ async def check_start(
     return response
 
 
+async def _enforce_check_first_read_gates(
+    auth_user: AuthUser | None,
+    accounts: UserAccountsStore | None,
+    settings: Settings,
+) -> None:
+    """Server-side account gate check for check-first reads.
+
+    Mirrors `_enforce_account_gates` in routes/videos.py exactly (same 401/503/403
+    shape), applied here because the cached verdict is the expensive artifact this
+    service produces — reading it must clear the same bar as spending to produce it.
+    Only enforced when USER_DB_ENABLED, matching every other gated endpoint so
+    anonymous/local-dev mode is unaffected.
+    """
+    if not settings.user_db_enabled:
+        return
+    if auth_user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authorization Bearer token required",
+        )
+    if accounts is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="user database is not enabled",
+        )
+    account = await resolve_account_for_user(auth_user, accounts, settings)
+    assert_account_gates(account, settings)
+
+
 @router.get("/v1/check-first/{video_uuid:path}")
 async def get_check_first_by_uuid(
     video_uuid: str = Path(..., min_length=1),
+    auth_user: AuthUser | None = Depends(get_optional_auth_user),
+    settings: Settings = Depends(get_settings),
+    accounts: UserAccountsStore | None = Depends(get_user_accounts_store),
     cf_store: CheckFirstStore | None = Depends(get_check_first_store),
 ) -> CheckFirstResponse:
+    await _enforce_check_first_read_gates(auth_user, accounts, settings)
     if cf_store is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -160,8 +193,12 @@ async def get_check_first_by_uuid(
 @router.get("/v1/check-first")
 async def get_check_first_by_url(
     url: str = Query(..., min_length=1),
+    auth_user: AuthUser | None = Depends(get_optional_auth_user),
+    settings: Settings = Depends(get_settings),
+    accounts: UserAccountsStore | None = Depends(get_user_accounts_store),
     cf_store: CheckFirstStore | None = Depends(get_check_first_store),
 ) -> CheckFirstResponse:
+    await _enforce_check_first_read_gates(auth_user, accounts, settings)
     if cf_store is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

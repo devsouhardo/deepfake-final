@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import MagicMock
 
 import httpx
 import pytest
@@ -269,7 +269,7 @@ async def test_push_route_accepts_only_push_audience(
 
 
 class _FakePublisherClient:
-    instances: list["_FakePublisherClient"] = []
+    instances: list[_FakePublisherClient] = []
 
     def __init__(self) -> None:
         _FakePublisherClient.instances.append(self)

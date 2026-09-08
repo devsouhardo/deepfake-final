@@ -86,7 +86,7 @@ async def test_frames_upload_worker_syncs_check_first(
 
     agent_body = {"batch_verdict": "real", "confidence": 88, "status": "ok"}
 
-    async def fake_post(self, path: str, json: dict | None = None) -> MagicMock:
+    async def fake_post(self, path: str, json: dict | None = None, **_kwargs: object) -> MagicMock:
         response = MagicMock()
         response.status_code = 200
         response.text = json_module_dumps(agent_body)

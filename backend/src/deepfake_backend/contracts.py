@@ -92,6 +92,10 @@ class JobStatusResponse(BaseModel):
     error: str | None = None
     agent_response: dict[str, Any] | None = None
     history_item: UserCheckHistoryItem | None = None
+    # #111: lifetime sum of real Gemini calls across every attempt (success and
+    # failure/redelivery alike), distinct from agent_response.gemini_call_count,
+    # which reflects only the most recent attempt.
+    total_gemini_call_count: int = 0
 
 
 class CheckFirstResponse(BaseModel):

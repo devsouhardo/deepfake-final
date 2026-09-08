@@ -4,7 +4,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from deepfake_backend.config import Settings
-from deepfake_common import create_s3_client
+from deepfake_common import create_gcs_client
 
 from deepfake_backend.storage import (
     DecodedFrameUpload,
@@ -46,7 +46,7 @@ def test_delete_objects_by_keys_calls_delete_object(monkeypatch: pytest.MonkeyPa
 
     mock_client.bucket.return_value.blob.side_effect = blob_for
     monkeypatch.setattr(
-        "deepfake_backend.storage._s3_client",
+        "deepfake_backend.storage._gcs_client",
         lambda _settings: mock_client,
     )
     settings = Settings(gcs_bucket="mybucket")
@@ -58,9 +58,9 @@ def test_delete_objects_by_keys_calls_delete_object(monkeypatch: pytest.MonkeyPa
 
 
 def test_upload_frame_bytes_accepts_unhashable_settings(monkeypatch: pytest.MonkeyPatch) -> None:
-    create_s3_client.cache_clear()
+    create_gcs_client.cache_clear()
     mock_client = MagicMock()
-    monkeypatch.setattr("deepfake_common.s3_client.storage.Client", lambda: mock_client)
+    monkeypatch.setattr("deepfake_common.gcs_client.storage.Client", lambda: mock_client)
     settings = Settings(gcs_bucket="mybucket")
 
     key = upload_frame_bytes(
@@ -86,9 +86,9 @@ def test_thumbnail_object_key_shape() -> None:
 
 
 def test_upload_thumbnail_bytes_uses_thumbnails_bucket(monkeypatch: pytest.MonkeyPatch) -> None:
-    create_s3_client.cache_clear()
+    create_gcs_client.cache_clear()
     mock_client = MagicMock()
-    monkeypatch.setattr("deepfake_common.s3_client.storage.Client", lambda: mock_client)
+    monkeypatch.setattr("deepfake_common.gcs_client.storage.Client", lambda: mock_client)
     settings = Settings(
         gcs_bucket="frames",
         gcs_thumbnails_bucket="thumbnails",
@@ -167,7 +167,7 @@ def test_delete_objects_by_keys_parallel_runs_concurrently(monkeypatch: pytest.M
     blob.delete = MagicMock(side_effect=slow_delete)
     mock_client.bucket.return_value.blob.return_value = blob
     monkeypatch.setattr(
-        "deepfake_backend.storage._s3_client",
+        "deepfake_backend.storage._gcs_client",
         lambda _settings: mock_client,
     )
     settings = Settings(gcs_bucket="mybucket", gcs_io_concurrency=4)

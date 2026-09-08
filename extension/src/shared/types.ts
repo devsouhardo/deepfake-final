@@ -128,6 +128,12 @@ export interface CheckStartPayload {
   platform_name: string;
   video_length_seconds: number;
   current_timestamp_seconds: number;
+  /**
+   * The frame-capture session's scan id, when one already exists for this
+   * check/start call. Omitted (never fabricated) when no scan has actually
+   * been started yet; the backend falls back to its latest-session guess.
+   */
+  scan_id?: string;
 }
 
 export interface CheckStartMessage {

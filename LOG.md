@@ -52,3 +52,36 @@ row, so the binding is inert until #98 reorders that flow. #94's landing job fai
 real push (`packageManager` missing from landing/package.json) and was fixed. Owed real-stack
 verification for wave 2 appended to #97. Backend 146→154 passed, agent 65→72, CI green.
 Refs: domains/audit-remediation/README.md, issues #98 (new), #97, #83, #87.
+
+## 2026-09-08 · wave 4 merged, #87 board down to #98 · #ops
+What: #96 (dead-code sweep, s3_*->gcs_* rename) and #93 (ruff/mypy/eslint + 5 named defect
+fixes) both merged to dev via serial Orca-dispatched workers, each verified against a real
+(non-production) stack. Only #98 remains open on the #87 audit board.
+Refs: domains/audit-remediation/README.md, PR #107, PR #108, issues #96, #93, #87, #98.
+
+## 2026-09-08 · #98 merged, #87 audit board fully closed · #ops #security
+What: #98 (extension now mints scan_id before check/start, finishing #83) merged via an
+Orca-dispatched worker and verified live — two overlapping scans land on separate history
+rows, the NULL fallback still works, counters still increment once per scan. Closed #98, #83,
+and #87 itself: every one of #87's 18 children is now merged to dev and verified against a
+real running stack. The audit-remediation loop has no more scheduled work; #100 remains open
+as a standalone follow-up outside #87's original scope.
+Refs: domains/audit-remediation/README.md, PR #109, issues #98, #83, #87, #100.
+
+## 2026-09-08 · #100 merged, audit-remediation domain fully done · #ops
+What: Implemented #100 directly (migrations/run.py's asyncpg.connect now passes
+statement_cache_size=0 unconditionally, fixing DuplicatePreparedStatementError against
+Supabase's transaction-mode pgbouncer). Verified live against real production via Doppler prd
+and against a throwaway real Postgres container; zero regressions. Closes the last open issue
+this audit produced.
+Refs: domains/audit-remediation/README.md, evidence/100-migrations-runner-pooler-verification.md,
+PR #110, issue #100.
+
+## 2026-09-08 · #111 filed and merged, audit-remediation loop fully closed · #ops
+What: The gemini_call_count-unobservable-on-failure backlog item (never a numbered issue) got
+a product decision (build it), filed as #111, implemented and merged directly. Job hash now
+accumulates total_gemini_call_count across every attempt via atomic HINCRBY, not just the
+last successful one. Verified live against a real Redis + real FastAPI app at both the
+function and HTTP-route level. Every issue this audit ever produced is now closed.
+Refs: domains/audit-remediation/README.md, evidence/111-total-gemini-call-count-verification.md,
+PR #112, issue #111.

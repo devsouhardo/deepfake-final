@@ -30,7 +30,7 @@ class Settings:
     gemini_api_key: str
     gemini_model: str
     request_timeout_seconds: int
-    gemini_fallback_model: str = "gemini-3.1-flash-lite"
+    gemini_fallback_model: str = "gemini-3-flash-preview"
     gemini_use_vertex: bool = False
     gcp_project: str = ""
     gcp_location: str = "global"
@@ -66,7 +66,7 @@ def _get_settings_impl() -> Settings:
         gcp_project=os.getenv("GOOGLE_CLOUD_PROJECT", "").strip(),
         gcp_location=os.getenv("GOOGLE_CLOUD_LOCATION", "global").strip(),
         gcs_bucket=os.getenv("GCS_BUCKET", "").strip(),
-        gcs_io_concurrency=_parse_s3_io_concurrency(),
+        gcs_io_concurrency=_parse_gcs_io_concurrency(),
         max_concurrent_requests=_parse_max_concurrent_requests(),
         max_request_bytes=_parse_max_request_bytes(),
         request_socket_timeout_seconds=_parse_request_socket_timeout_seconds(),
@@ -119,7 +119,7 @@ def _parse_request_deadline_seconds(request_timeout_seconds: int) -> float:
     return value
 
 
-def _parse_s3_io_concurrency() -> int:
+def _parse_gcs_io_concurrency() -> int:
     raw = os.getenv("GCS_IO_CONCURRENCY", os.getenv("S3_IO_CONCURRENCY", "8")).strip()
     try:
         value = int(raw)

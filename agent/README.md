@@ -113,7 +113,7 @@ Browser Extension (YouTube)
   → captures frames at constant 4 fps (270×480 JPEG), 20-frame batches
 
 Backend API
-  → checks check_first cache; on miss stores frames in S3, enqueues Redis jobs
+  → checks check_first cache; on miss stores frames in GCS, enqueues Redis jobs
 
 Agent Service  (this service)
   → receives batch of raw frames via multipart/form-data
@@ -141,7 +141,7 @@ Backend API
 | What | How |
 |------|-----|
 | Cache check | Lookup check_first for uid; return immediately on hit |
-| Frame storage | Upload frames to Supabase S3 |
+| Frame storage | Upload frames to GCS |
 | Job dispatch | Enqueue Redis jobs; call agent for each batch |
 | Finalization | Aggregate batch verdicts; write final result to check_first |
 
@@ -166,7 +166,7 @@ Backend API
     ├─ HIT: Return immediately
     └─ MISS: Continue
     ↓
-3️⃣  Backend stores batch frames in Supabase S3, enqueues Redis job
+3️⃣  Backend stores batch frames in GCS, enqueues Redis job
     ↓
 4️⃣  Backend worker sends batch to Agent Service
     ↓
@@ -213,7 +213,7 @@ See also [`../BATCH_CONTRACT.md`](../BATCH_CONTRACT.md) for the shared contract 
 
 This is the single source of truth shared by the extension, backend, and agent. All producers must map their internal frame ids to `frame_number` before calling the agent.
 
-**Naming alignment:** upstream code may use `sequence_id` (extension) or `frame_number` (backend S3 manifest). The agent contract always uses `frame_number` — a continuous, 1-based global index across the video. Map `sequence_id → frame_number` at the producer boundary.
+**Naming alignment:** upstream code may use `sequence_id` (extension) or `frame_number` (backend GCS manifest). The agent contract always uses `frame_number` — a continuous, 1-based global index across the video. Map `sequence_id → frame_number` at the producer boundary.
 
 Preferred transport is `multipart/form-data`:
 

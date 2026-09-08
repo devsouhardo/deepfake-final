@@ -11,13 +11,18 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import httpx
 
 from .agent_auth import agent_auth_headers
 from .config import Settings
-from .redis_store import JobStore, complete_agent_job_and_maybe_delete_frames
+from .redis_store import (
+    JobStore,
+    _gemini_call_count_from_response_text,
+    complete_agent_job_and_maybe_delete_frames,
+)
 
 if TYPE_CHECKING:
     from google.cloud.pubsub_v1.subscriber.futures import StreamingPullFuture
@@ -42,26 +47,68 @@ logger = logging.getLogger(__name__)
 # backend give up before the agent's own deadline would have.
 _AGENT_TIMEOUT_SECONDS = 130.0
 
+# Explicit connection-pool sizing for the shared backend->agent client (#90) --
+# documented and intentional rather than httpx's implicit defaults. This is a
+# single Cloud Run backend instance's pool to its one agent service, so these
+# are generous but bounded; they are NOT a per-call timeout (each call site
+# passes its own `timeout=` explicitly, see _AGENT_TIMEOUT_SECONDS above and
+# the audio call site in routes/videos.py -- a shared client must never mean a
+# shared timeout).
+_AGENT_CLIENT_MAX_CONNECTIONS = 20
+_AGENT_CLIENT_MAX_KEEPALIVE_CONNECTIONS = 20
+_AGENT_CLIENT_KEEPALIVE_EXPIRY_SECONDS = 30.0
 
-def _gemini_call_count_from_response_text(raw_text: str) -> int:
-    """Real Gemini calls the agent reports it made for one request (#51).
+_agent_client: httpx.AsyncClient | None = None
+_agent_client_lock = asyncio.Lock()
 
-    Falls back to 1 -- the provisional reservation try_acquire_gemini_quota
-    already took -- when the field is missing or malformed (an older agent
-    build, or a body that isn't the expected JSON shape), so a missing count
-    reconciles to a no-op rather than silently releasing a reservation that
-    may correspond to a real call.
+
+async def get_agent_client(agent_base_url: str) -> httpx.AsyncClient:
+    """Return the process-wide backend->agent AsyncClient, creating it on first use.
+
+    One pooled client for the life of the process instead of a fresh
+    `httpx.AsyncClient` per job (#90): every backend->agent call reuses warm
+    TCP/TLS connections instead of paying a fresh handshake each time --
+    measured backend->agent latency (PRODUCTION_READINESS_PLAN.md Phase 3) is
+    p50 1858ms / p95 2282ms, and a handshake is a meaningful fraction of that.
+
+    Created lazily and idempotently under a lock rather than only in
+    `main.py`'s lifespan startup, so a caller that never went through the app
+    lifespan (direct `process_job` calls in tests, or the local Pub/Sub pull
+    loop) still gets a shared, working client rather than crashing or silently
+    falling back to a per-call client. `main.py` also calls this eagerly at
+    startup so the first real request pays no extra latency for it.
+
+    `base_url` is deliberately fixed at first construction and every call site
+    below posts a path relative to it -- matching the one real
+    `AGENT_BASE_URL` a given backend process talks to for its whole lifetime.
     """
-    try:
-        body = json.loads(raw_text)
-    except (json.JSONDecodeError, TypeError):
-        return 1
-    if not isinstance(body, dict):
-        return 1
-    value = body.get("gemini_call_count")
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        return 1
-    return value
+    global _agent_client
+    if _agent_client is not None:
+        return _agent_client
+    async with _agent_client_lock:
+        if _agent_client is None:
+            _agent_client = httpx.AsyncClient(
+                base_url=agent_base_url.rstrip("/"),
+                limits=httpx.Limits(
+                    max_connections=_AGENT_CLIENT_MAX_CONNECTIONS,
+                    max_keepalive_connections=_AGENT_CLIENT_MAX_KEEPALIVE_CONNECTIONS,
+                    keepalive_expiry=_AGENT_CLIENT_KEEPALIVE_EXPIRY_SECONDS,
+                ),
+            )
+    return _agent_client
+
+
+async def close_agent_client() -> None:
+    """Close the shared client exactly once. Idempotent and safe to call even
+    if the client was never created (e.g. a lifespan shutdown after a process
+    that never handled a job). Resets the module global first so no other
+    coroutine can observe or reuse a closed client -- the classic "second scan
+    after startup fails" symptom of a prematurely/partially torn-down shared
+    client (#90's total-blast-radius risk)."""
+    global _agent_client
+    if _agent_client is not None:
+        client, _agent_client = _agent_client, None
+        await client.aclose()
 
 
 async def process_job(
@@ -87,14 +134,23 @@ async def process_job(
     if not data or data.get("status") != "queued":
         return True
 
-    if not await job_store.try_acquire_gemini_quota():
+    # Capture the day key once, at reservation time, and thread it through every
+    # adjust_gemini_quota call below instead of letting each one recompute "today"
+    # independently. A job that reserves right before the UTC day boundary and
+    # reconciles right after it must still true up the day it actually reserved
+    # against -- recomputing at reconcile time would touch the new day's counter
+    # instead, permanently inflating the reserving day by 1 and risking driving
+    # the fresh day's counter negative (#91).
+    quota_day = datetime.now(tz=UTC).strftime("%Y-%m-%d")
+
+    if not await job_store.try_acquire_gemini_quota(quota_day):
         return False
 
     if not await job_store.claim_job(job_id):
         # Lost the claim race to a concurrent/redelivered handler of the same
         # job id: no agent call happens on this path, so the reservation this
         # call just took above corresponds to zero real Gemini calls.
-        await job_store.adjust_gemini_quota(-1)
+        await job_store.adjust_gemini_quota(-1, quota_day)
         return True
 
     try:
@@ -105,31 +161,34 @@ async def process_job(
         # same malformed data forever -- fail now instead of looping to the
         # dead-letter backstop.
         logger.error("malformed job payload for job %s, failing: %s", job_id, exc)
-        await job_store.adjust_gemini_quota(-1)
+        await job_store.adjust_gemini_quota(-1, quota_day)
         await job_store.mark_job_failed(job_id, f"malformed job payload: {exc}")
         return True
 
     try:
-        async with httpx.AsyncClient(
-            base_url=agent_base_url.rstrip("/"), timeout=_AGENT_TIMEOUT_SECONDS
-        ) as client:
-            headers = await agent_auth_headers(settings)
-            post_kwargs: dict[str, Any] = {"json": payload}
-            if headers:
-                post_kwargs["headers"] = headers
-            resp = await client.post("/v1/analyze/batch/s3", **post_kwargs)
+        client = await get_agent_client(agent_base_url)
+        headers = await agent_auth_headers(settings)
+        post_kwargs: dict[str, Any] = {"json": payload, "timeout": _AGENT_TIMEOUT_SECONDS}
+        if headers:
+            post_kwargs["headers"] = headers
+        resp = await client.post("/v1/analyze/batch/s3", **post_kwargs)
     except Exception as exc:  # pragma: no cover - network
         logger.warning("agent call failed for job %s, will retry: %s", job_id, exc)
         await job_store.revert_job_to_queued(job_id)
         # No HTTP response at all, so there is no reported call count to
         # reconcile against; release the full reservation rather than let a
         # transient network failure inflate the daily counter on redelivery.
-        await job_store.adjust_gemini_quota(-1)
+        await job_store.adjust_gemini_quota(-1, quota_day)
         return False
 
     if resp.status_code == 429:
         await job_store.revert_job_to_queued(job_id)
-        await job_store.adjust_gemini_quota(_gemini_call_count_from_response_text(resp.text) - 1)
+        call_count = _gemini_call_count_from_response_text(resp.text)
+        await job_store.adjust_gemini_quota(call_count - 1, quota_day)
+        # #111: accumulate into the job's own lifetime total too, not just the
+        # quota counter -- a failed/redelivered attempt's real calls must stay
+        # visible via GET /v1/jobs/{id}, not only in the agent's Cloud Run logs.
+        await job_store.record_gemini_calls(job_id, call_count)
         return False
     if resp.status_code != 200:
         logger.warning(
@@ -139,7 +198,9 @@ async def process_job(
         # The agent still reports how many real Gemini calls it burned before
         # failing (e.g. exhausting its own model/fallback retries), so a failed
         # job that consumed real quota still counts toward the daily budget.
-        await job_store.adjust_gemini_quota(_gemini_call_count_from_response_text(resp.text) - 1)
+        call_count = _gemini_call_count_from_response_text(resp.text)
+        await job_store.adjust_gemini_quota(call_count - 1, quota_day)
+        await job_store.record_gemini_calls(job_id, call_count)
         return False
 
     # From here on the agent has already returned 200: a real Gemini call (or
@@ -148,7 +209,9 @@ async def process_job(
     # a second time for the same frames at full cost. Any failure here is
     # terminal (mark_job_failed), never retryable.
     try:
-        await job_store.adjust_gemini_quota(_gemini_call_count_from_response_text(resp.text) - 1)
+        call_count = _gemini_call_count_from_response_text(resp.text)
+        await job_store.adjust_gemini_quota(call_count - 1, quota_day)
+        await job_store.record_gemini_calls(job_id, call_count)
         body = json.loads(resp.text)
         await complete_agent_job_and_maybe_delete_frames(job_store, job_id, payload, body, settings)
     except Exception as exc:
@@ -175,7 +238,7 @@ async def mark_dead_lettered(job_store: JobStore, job_id: str) -> None:
 
 
 def handle_local_pull_message(
-    message: "Message",
+    message: Message,
     job_store: JobStore,
     settings: Settings,
     loop: asyncio.AbstractEventLoop,
@@ -194,7 +257,7 @@ def handle_local_pull_message(
     message.ack() if handled else message.nack()
 
 
-def start_local_pull(job_store: JobStore, settings: Settings) -> "StreamingPullFuture":
+def start_local_pull(job_store: JobStore, settings: Settings) -> StreamingPullFuture:
     """Local-dev fallback: stream-pull instead of push.
 
     Pub/Sub push needs a publicly reachable URL, which a laptop doesn't have.
@@ -217,7 +280,7 @@ def start_local_pull(job_store: JobStore, settings: Settings) -> "StreamingPullF
     return future
 
 
-def stop_local_pull(future: "StreamingPullFuture") -> None:
+def stop_local_pull(future: StreamingPullFuture) -> None:
     future.cancel()
     try:
         future.result(timeout=5)

@@ -65,6 +65,49 @@ def test_applied_migrations_are_idempotency_guarded() -> None:
         )
 
 
+class _FakeTransaction:
+    async def __aenter__(self) -> None:
+        return None
+
+    async def __aexit__(self, *exc_info: object) -> None:
+        return None
+
+
+class _FakeConnection:
+    async def execute(self, *args: object, **kwargs: object) -> None:
+        return None
+
+    async def fetch(self, *args: object, **kwargs: object) -> list:
+        return []
+
+    async def close(self) -> None:
+        return None
+
+    def transaction(self) -> _FakeTransaction:
+        return _FakeTransaction()
+
+
+@pytest.mark.asyncio
+async def test_runner_connects_with_statement_caching_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    """#100: production's DATABASE_URL is Supabase's transaction-mode pgbouncer, which
+    doesn't support asyncpg's default prepared-statement caching (DuplicatePreparedStatementError
+    on the very first query). db.py already disables it for the app's pool; the standalone
+    runner must too, unconditionally -- a handful of one-off DDL statements gets no benefit
+    from statement caching regardless of pooler.
+    """
+    captured_kwargs: dict[str, object] = {}
+
+    async def fake_connect(dsn: str, **kwargs: object) -> _FakeConnection:
+        captured_kwargs.update(kwargs)
+        return _FakeConnection()
+
+    monkeypatch.setattr("migrations.run.asyncpg.connect", fake_connect)
+
+    await run("postgresql://fake-dsn-not-actually-connected-to")
+
+    assert captured_kwargs.get("statement_cache_size") == 0
+
+
 @pytest.fixture
 async def pg_conn():
     conn = await asyncpg.connect(TEST_DATABASE_URL)

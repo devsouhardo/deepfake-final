@@ -26,6 +26,14 @@ export type BackendFrameBatchResult = {
   historyItem?: UserCheckHistoryItem;
 };
 
+// Surfaced when the backend's shared Gemini daily circuit breaker (#89) has
+// rejected an audio analysis request with 429. Callers (message-handlers.ts)
+// match on this exact message to log/report it as a quota skip rather than a
+// generic failure -- audio is supplementary, so this must never look like the
+// video scan itself failed.
+export const AUDIO_QUOTA_EXHAUSTED_MESSAGE =
+  "Audio analysis skipped: today's analysis budget is used up. Your video scan result is unaffected.";
+
 let refreshInFlight: Promise<string | null> | null = null;
 let cachedAccessToken: string | null = null;
 let cachedAccessTokenExpiresAtMs: number | null = null;
@@ -148,6 +156,7 @@ export async function postCheckStart(payload: CheckStartPayload): Promise<CheckS
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 15000);
   try {
+    debugLog('[ODIN] check/start scan_id:', payload.scan_id ?? '(none, will use latest-session fallback)');
     const res = await authorizedBackendFetch(`${BACKEND_BASE}/v1/check/start`, {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -232,7 +241,7 @@ export async function postCheckStart(payload: CheckStartPayload): Promise<CheckS
   }
 }
 
-export async function fetchCheckFirstPublic(
+export async function fetchCheckFirst(
   videoUuid: string,
   url?: string
 ): Promise<CheckFirstRecord | null> {
@@ -247,8 +256,12 @@ export async function fetchCheckFirstPublic(
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 15000);
   try {
-    const res = await fetch(endpoint, { signal: controller.signal });
-    if (res.status === 404) {
+    // Requires the same full account gates (signed in + payment method on file)
+    // as the write path: a signed-out or no-card caller gets 401/403 here, which
+    // is treated the same as "not found" so the badge simply stays unset rather
+    // than surfacing an error.
+    const res = await authorizedBackendFetch(endpoint, { signal: controller.signal });
+    if (res.status === 404 || res.status === 401 || res.status === 403) {
       return null;
     }
     if (!res.ok) {
@@ -259,13 +272,6 @@ export async function fetchCheckFirstPublic(
   } finally {
     clearTimeout(timeoutId);
   }
-}
-
-export async function fetchCheckFirst(
-  videoUuid: string,
-  url?: string
-): Promise<CheckFirstRecord | null> {
-  return fetchCheckFirstPublic(videoUuid, url);
 }
 
 export async function postFrameBatchThroughBackend(
@@ -395,7 +401,7 @@ async function streamBackendJob(
       }
     }
   } finally {
-    reader.cancel();
+    await reader.cancel().catch(() => undefined);
   }
   throw new Error('Backend job stream ended without result.');
 }
@@ -449,6 +455,11 @@ export async function postAudioThroughBackend(
     `${BACKEND_BASE}/v1/videos/${encodeURIComponent(videoId)}/audio`,
     { method: 'POST', body: form, signal }
   );
+  if (res.status === 429) {
+    // Daily Gemini circuit breaker tripped (shared with frame analysis, #89) --
+    // a clear, specific message instead of dumping the raw 429 body.
+    throw new Error(AUDIO_QUOTA_EXHAUSTED_MESSAGE);
+  }
   const text = await res.text();
   if (!res.ok) {
     throw new Error(`Backend audio status ${res.status}: ${text}`);

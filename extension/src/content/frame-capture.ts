@@ -1,7 +1,5 @@
 import type {
   CapturedFrame,
-  Platform,
-  RuntimeMessage,
   VerifyResult,
   VideoFramesBatchMessage,
   VideoMetadataMessage,
@@ -12,9 +10,7 @@ import { debugLog } from '../shared/debug';
 import { buildVideoUuid, getActiveAdapter, getAdapter } from './platforms';
 import {
   addProcessingBatch,
-  clearAllSeekbarMarkers,
   mergeSeekbarMarkers,
-  mergeSeekbarRanges,
   removeDeepfakeSeekbarMarkers,
   removeProcessingBatch,
   setSeekbarHintElement,
@@ -28,13 +24,11 @@ import {
   odinPillRemembered,
   odinPillSamplingFrame,
   odinPillSendingBatch,
-  pushAnalysisPillFact,
-  resetAnalysisPillSession
+  pushAnalysisPillFact
 } from './analysis-status-pill';
 import {
   currentPageVideoId,
   getMediaContentIdentity,
-  hasChromeRuntimeApi,
   isFeedScrollPage,
   isMainVideoPage,
   isFeedScrollVideo
@@ -42,8 +36,7 @@ import {
 import {
   normalizeCardResult,
   updateAllButtonDisabledStates,
-  scheduleReposition,
-  clearAllBadges
+  scheduleReposition
 } from './overlay-ui';
 import {
   applyCheckFirstCachedState,
@@ -199,7 +192,7 @@ export async function authorizeShortsFrameSending(
   media: HTMLVideoElement
 ): Promise<boolean> {
   if (USE_BACKEND_ORCHESTRATOR) {
-    const startOutcome = await authorizeCheckStartWithCache(media, session.metadata, session.platform);
+    const startOutcome = await authorizeCheckStartWithCache(media, session.metadata, session.platform, session.scanId);
     if (startOutcome === 'gated') {
       const contentIdentity = session.contentIdentity;
       upsertIdentityState(contentIdentity, {
@@ -273,7 +266,7 @@ export async function authorizeRegularVideoFrameSending(
   metadata: VideoMetadataPayload
 ): Promise<boolean> {
   if (USE_BACKEND_ORCHESTRATOR) {
-    const startOutcome = await authorizeCheckStartWithCache(media, metadata, session.platform);
+    const startOutcome = await authorizeCheckStartWithCache(media, metadata, session.platform, session.scanId);
     if (startOutcome === 'gated') {
       const contentIdentity = session.contentIdentity;
       upsertIdentityState(contentIdentity, {
@@ -416,7 +409,6 @@ export async function startShortsScanForMedia(
     restartShortsVideoFromBeginning(media);
   }
 
-  const contentIdentity = getMediaContentIdentity(media);
   contentStore.hoveredMedia = media;
 
   const session = startFrameCaptureSession(media, metadata, {
@@ -1425,7 +1417,7 @@ export async function captureFrameTick(session: FrameCaptureSession, tickStart =
 export function startFrameCaptureSession(
   media: HTMLVideoElement,
   metadata: VideoMetadataPayload,
-  options?: { sendAuthorized?: boolean }
+  options?: { sendAuthorized?: boolean; scanId?: string }
 ): FrameCaptureSession | null {
   if (isFrameCaptureAlreadyCompleted(metadata)) {
     debugLog('[ODIN] Not starting capture for completed video:', {
@@ -1445,7 +1437,7 @@ export function startFrameCaptureSession(
   removeDeepfakeSeekbarMarkers(metadata.video_id);
 
   const session: FrameCaptureSession = {
-    scanId: createFrameCaptureScanId(metadata),
+    scanId: options?.scanId ?? createFrameCaptureScanId(metadata),
     sessionKey,
     contentIdentity,
     platform: metadata.platform,

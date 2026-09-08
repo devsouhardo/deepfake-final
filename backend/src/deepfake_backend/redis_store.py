@@ -6,11 +6,13 @@ import json
 import logging
 import uuid
 import zlib
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from datetime import UTC, datetime
 from typing import Any, Literal
 
 import redis.asyncio as redis
+from redis.asyncio.retry import Retry
+from redis.backoff import ExponentialBackoff
 
 from .check_first_store import sync_check_first_after_job
 from .config import Settings, get_settings
@@ -20,6 +22,32 @@ from .storage import delete_objects_by_keys
 logger = logging.getLogger(__name__)
 
 KEY_RPD_DAY = "df:quota:gemini:rpd:{day}"
+
+
+def _gemini_call_count_from_response_text(raw_text: str) -> int:
+    """Real Gemini calls the agent reports it made for one request (#51).
+
+    Falls back to 1 -- the provisional reservation try_acquire_gemini_quota
+    already took -- when the field is missing or malformed (an older agent
+    build, or a body that isn't the expected JSON shape), so a missing count
+    reconciles to a no-op rather than silently releasing a reservation that
+    may correspond to a real call.
+
+    Shared by every reserve-then-reconcile caller of try_acquire_gemini_quota
+    / adjust_gemini_quota (job_runner.process_job for frames, routes/videos.py's
+    analyze_audio for audio, #89) so there is exactly one parser for the
+    agent's gemini_call_count field, not one per caller.
+    """
+    try:
+        body = json.loads(raw_text)
+    except (json.JSONDecodeError, TypeError):
+        return 1
+    if not isinstance(body, dict):
+        return 1
+    value = body.get("gemini_call_count")
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        return 1
+    return value
 
 
 def _job_key(job_id: str) -> str:
@@ -34,20 +62,12 @@ def _scan_batch_manifest_key(video_id: str, scan_id: str, batch_index: int) -> s
     return f"df:scan:{video_id}:{scan_id}:batch:{batch_index}"
 
 
-def _scan_progress_key(video_id: str, scan_id: str) -> str:
-    return f"df:scan:{video_id}:{scan_id}:progress"
-
-
 def _scan_job_ids_key(video_id: str, scan_id: str) -> str:
     return f"df:scan:{video_id}:{scan_id}:job_ids"
 
 
 def _batch_job_ref_key(video_id: str, scan_id: str, batch_index: int) -> str:
     return f"df:scan:{video_id}:{scan_id}:job_for_batch:{batch_index}"
-
-
-def _scan_suspicious_frames_key(video_id: str, scan_id: str) -> str:
-    return f"df:scan:{video_id}:{scan_id}:suspicious_frames"
 
 
 def _user_history_cache_key(user_id: str) -> str:
@@ -66,6 +86,30 @@ def _job_stream_count_key(user_id: str) -> str:
     return f"df:user:{user_id}:jobs:streams"
 
 
+def _redis_resilience_kwargs(settings: Settings) -> dict[str, Any]:
+    """Health-check, retry and pool-size kwargs shared by JobStore.connect (the
+    real redis.from_url client) and test_redis_resilience.py (a FakeAsyncRedis
+    built with the identical kwargs, so the test exercises the exact
+    configuration production uses instead of a hand-rolled substitute).
+
+    See the REDIS_HEALTH_CHECK_INTERVAL / REDIS_RETRY_ATTEMPTS / REDIS_MAX_CONNECTIONS
+    fields in config.py for the Memorystore-idle-drop and --concurrency=80
+    reasoning behind these defaults (#91). retry_on_error covers both a
+    connection Memorystore already dropped and a socket that times out
+    mid-command; retry is bounded (redis_retry_attempts, default 3, with the
+    library's default fast exponential backoff) so a stale connection is
+    transparently re-established without a genuine outage taking long to
+    surface as a hard error on /health.
+    """
+    return {
+        "health_check_interval": settings.redis_health_check_interval,
+        "retry_on_timeout": True,
+        "retry_on_error": [redis.ConnectionError, redis.TimeoutError],
+        "retry": Retry(ExponentialBackoff(), settings.redis_retry_attempts),
+        "max_connections": settings.redis_max_connections,
+    }
+
+
 class JobStore:
     def __init__(self, client: redis.Redis, settings: Settings) -> None:
         self._r = client
@@ -80,11 +124,15 @@ class JobStore:
             decode_responses=True,
             socket_connect_timeout=settings.redis_socket_connect_timeout,
             socket_timeout=settings.redis_socket_timeout,
+            **_redis_resilience_kwargs(settings),
         )
         return cls(client, settings)
 
     async def close(self) -> None:
         await self._r.aclose()
+
+    async def ping(self) -> None:
+        await self._r.ping()
 
     async def get_user_check_history_cache(self, user_id: str) -> list[dict[str, Any]] | None:
         raw = await self._r.get(_user_history_cache_key(user_id))
@@ -128,7 +176,7 @@ class JobStore:
     async def iter_check_history_events(
         self,
         user_id: str,
-    ) -> AsyncIterator[tuple[Literal["event", "heartbeat"], dict[str, Any] | None]]:
+    ) -> AsyncGenerator[tuple[Literal["event", "heartbeat"], dict[str, Any] | None]]:
         # Bounded like stream_job's deadline pattern (routes/jobs.py): an open
         # stream must not hold its Redis pub/sub connection and Cloud Run
         # concurrency slot forever.
@@ -233,7 +281,7 @@ class JobStore:
         if not manifest:
             raise ValueError(f"missing manifest for batch {batch_index}")
         job_id = str(uuid.uuid4())
-        agent_payload = self._build_agent_s3_payload(
+        agent_payload = self._build_agent_gcs_payload(
             manifest=manifest,
             video_id=video_id,
             scan_id=scan_id,
@@ -250,20 +298,14 @@ class JobStore:
             "agent_payload": json.dumps(agent_payload),
             "error": "",
             "agent_response": "",
+            "total_gemini_call_count": "0",
         }
-        pkey = _scan_progress_key(video_id, scan_id)
         pipe = self._r.pipeline()
         pipe.hset(_job_key(job_id), mapping=job_hash)
         pipe.expire(_job_key(job_id), ttl)
         pipe.rpush(_scan_job_ids_key(video_id, scan_id), job_id)
         pipe.expire(_scan_job_ids_key(video_id, scan_id), ttl)
         pipe.set(ref_key, job_id, ex=ttl)
-        pipe.hsetnx(pkey, "completed_jobs", "0")
-        pipe.hsetnx(pkey, "failed_jobs", "0")
-        pipe.hsetnx(pkey, "verdict", "pending")
-        pipe.hsetnx(pkey, "max_confidence", "0")
-        pipe.hincrby(pkey, "total_jobs", 1)
-        pipe.expire(pkey, ttl)
         await pipe.execute()
         try:
             await publish_job(job_id, self._settings)
@@ -275,12 +317,11 @@ class JobStore:
             rollback.delete(_job_key(job_id))
             rollback.delete(ref_key)
             rollback.lrem(_scan_job_ids_key(video_id, scan_id), 1, job_id)
-            rollback.hincrby(pkey, "total_jobs", -1)
             await rollback.execute()
             raise
         return job_id, True
 
-    def _build_agent_s3_payload(
+    def _build_agent_gcs_payload(
         self,
         *,
         manifest: dict[str, Any],
@@ -317,9 +358,6 @@ class JobStore:
         data = await self._r.hgetall(_job_key(job_id))
         return data if data else None
 
-    async def mark_job_running(self, job_id: str) -> None:
-        await self._r.hset(_job_key(job_id), "status", "running")
-
     async def claim_job(self, job_id: str) -> bool:
         """Atomically flip a queued job to running; False if it's no longer queued.
 
@@ -327,7 +365,10 @@ class JobStore:
         the same job id. This is the compare-and-set that makes only one of them
         actually call the agent — the rest are a no-op. Uses WATCH/MULTI rather
         than a Lua script because fakeredis (used across this test suite) doesn't
-        implement EVAL.
+        implement EVAL — Lua/EVAL is not an option for *any* atomic Redis change
+        in this repo (backend or agent) as long as fakeredis backs the test
+        suite; reach for this WATCH/MULTI compare-and-set shape instead, as
+        adjust_gemini_quota also does.
         """
         key = _job_key(job_id)
         async with self._r.pipeline() as pipe:
@@ -349,6 +390,22 @@ class JobStore:
         """Put a claimed job back to "queued" so a later Pub/Sub redelivery retries it."""
         await self._r.hset(_job_key(job_id), "status", "queued")
 
+    async def record_gemini_calls(self, job_id: str, count: int) -> None:
+        """Add `count` real Gemini calls to the job's lifetime total (#111).
+
+        Distinct from `agent_response.gemini_call_count`, which reflects only the
+        most recent attempt: a job that fails/times out after burning N real calls
+        and later succeeds on redelivery must still show N+M via GET /v1/jobs/{id},
+        not just the successful attempt's M. Called from every job_runner.py branch
+        that computes a real per-attempt count (429, non-200, and success), so the
+        total accumulates regardless of how the job's status ends up. HINCRBY is
+        Redis's own atomic increment -- a pure additive counter with no read-modify-
+        write invariant to protect, unlike adjust_gemini_quota's WATCH/MULTI floor.
+        """
+        if count <= 0:
+            return
+        await self._r.hincrby(_job_key(job_id), "total_gemini_call_count", count)
+
     async def mark_job_completed(self, job_id: str, response: dict[str, Any]) -> None:
         data = await self._r.hgetall(_job_key(job_id))
         if not data:
@@ -362,7 +419,6 @@ class JobStore:
             },
         )
         await pipe.execute()
-        await self._increment_scan_progress(data["video_id"], data["scan_id"], success=True, response=response)
         try:
             history_item = await sync_check_first_after_job(self, job_id, agent_response=response)
             if history_item:
@@ -386,7 +442,6 @@ class JobStore:
             mapping={"status": "failed", "error": error[:4000]},
         )
         if data:
-            await self._increment_scan_progress(data["video_id"], data["scan_id"], success=False, response=None)
             try:
                 history_item = await sync_check_first_after_job(
                     self,
@@ -408,97 +463,24 @@ class JobStore:
                     exc_info=True,
                 )
 
-    async def _increment_scan_progress(
-        self,
-        video_id: str,
-        scan_id: str,
-        *,
-        success: bool,
-        response: dict[str, Any] | None,
-    ) -> None:
-        """Atomically merge one batch's result into the scan's aggregate progress.
-
-        Pub/Sub push fans batches for the same scan across independently-scaled
-        Cloud Run instances, so concurrent completions are routine, not an edge
-        case (#43). This uses the same WATCH/MULTI compare-and-set shape as
-        claim_job rather than a Lua script, because fakeredis doesn't implement
-        EVAL. suspicious_frame_numbers lives in its own Redis SET (SADD is
-        naturally commutative) instead of a JSON list in the hash, so it merges
-        correctly under concurrent writers without extra bookkeeping.
-        """
-        key = _scan_progress_key(video_id, scan_id)
-        suspicious_key = _scan_suspicious_frames_key(video_id, scan_id)
-        ttl = self._settings.job_result_ttl_seconds
-
-        new_conf = 0
-        new_frames: set[int] = set()
-        batch_is_deepfake = False
-        if success and response:
-            new_conf = int(response.get("confidence", 0) or 0)
-            batch_is_deepfake = response.get("batch_verdict") == "deepfake"
-            new_frames = {fn for fn in response.get("suspicious_frame_numbers") or [] if isinstance(fn, int)}
-
-        async with self._r.pipeline() as pipe:
-            while True:
-                await pipe.watch(key)
-                data = await pipe.hgetall(key)
-                if not data:
-                    await pipe.unwatch()
-                    return
-
-                total = int(data.get("total_jobs", "0"))
-                completed = int(data.get("completed_jobs", "0")) + (1 if success and response else 0)
-                failed = int(data.get("failed_jobs", "0")) + (0 if success and response else 1)
-                max_conf = max(int(data.get("max_confidence", "0")), new_conf)
-                verdict = data.get("verdict", "pending")
-                if batch_is_deepfake:
-                    verdict = "deepfake"
-                if completed + failed >= total and total > 0 and verdict != "deepfake":
-                    verdict = "authentic" if failed == 0 else "error"
-
-                pipe.multi()
-                pipe.hset(
-                    key,
-                    mapping={
-                        "completed_jobs": str(completed),
-                        "failed_jobs": str(failed),
-                        "verdict": verdict,
-                        "max_confidence": str(max_conf),
-                    },
-                )
-                if new_frames:
-                    pipe.sadd(suspicious_key, *[str(fn) for fn in new_frames])
-                    pipe.expire(suspicious_key, ttl)
-                try:
-                    await pipe.execute()
-                    return
-                except redis.WatchError:
-                    continue
-
-    async def get_scan_progress(self, video_id: str, scan_id: str) -> dict[str, Any] | None:
-        key = _scan_progress_key(video_id, scan_id)
-        data = await self._r.hgetall(key)
-        if not data:
-            return None
-        suspicious = await self._r.smembers(_scan_suspicious_frames_key(video_id, scan_id))
-        return {
-            "completed_jobs": int(data.get("completed_jobs", "0")),
-            "failed_jobs": int(data.get("failed_jobs", "0")),
-            "total_jobs": int(data.get("total_jobs", "0")),
-            "verdict": data.get("verdict", "pending"),
-            "max_confidence": int(data.get("max_confidence", "0")),
-            "suspicious_frame_numbers": sorted(int(fn) for fn in suspicious),
-        }
-
-    async def try_acquire_gemini_quota(self) -> bool:
+    async def try_acquire_gemini_quota(self, day: str | None = None) -> bool:
         """Return True if quota reserved, False if the daily budget is exhausted.
 
         RPM/TPM pacing was removed: Gemini Enterprise Agent Platform uses Dynamic
         Shared Quota with no fixed per-project RPM/TPM, so there is nothing to pace
         against. The daily counter stays as a cheap global circuit breaker — do not
         restore the RPM/TPM logic.
+
+        `day` lets a caller pin the reservation to a specific UTC day key it
+        already computed; omitted (the default — also what every existing
+        caller/test that doesn't care about cross-call consistency uses), it is
+        computed here as "today". A caller that will later reconcile this exact
+        reservation via adjust_gemini_quota (job_runner.process_job) must capture
+        the day itself and pass the same string to both calls — see
+        adjust_gemini_quota's docstring for why (#91).
         """
-        day = datetime.now(tz=UTC).strftime("%Y-%m-%d")
+        if day is None:
+            day = datetime.now(tz=UTC).strftime("%Y-%m-%d")
         rpd_limit = self._settings.gemini_rpd_limit
         rpd_key = KEY_RPD_DAY.format(day=day)
 
@@ -514,8 +496,8 @@ class JobStore:
 
         return True
 
-    async def adjust_gemini_quota(self, delta: int) -> None:
-        """Reconcile today's daily Gemini call counter by a signed delta.
+    async def adjust_gemini_quota(self, delta: int, day: str | None = None) -> None:
+        """Reconcile a daily Gemini call counter by a signed delta.
 
         try_acquire_gemini_quota reserves exactly 1 call up front, before the
         real number of Gemini API calls a job triggers is known and before the
@@ -528,18 +510,41 @@ class JobStore:
           - a positive delta accounts for the extra real Gemini calls (model
             fallback, response-repair round-trips, tenacity retries inside the
             agent) that one reservation undercounted.
-        Uses the same day-keyed counter as try_acquire_gemini_quota so the two
-        stay consistent; a bare INCRBY is already atomic without WATCH/MULTI
-        since there is no dependent read.
+
+        `day` must be the exact string the paired try_acquire_gemini_quota call
+        used, not independently recomputed — a job that reserves at 23:59:59 UTC
+        and reconciles at 00:00:01 UTC crosses the day boundary mid-flight, and
+        recomputing "today" at reconcile time would adjust *tomorrow's* fresh
+        counter instead of the day that was actually reserved against, leaking
+        the reservation on the old day and potentially driving the new day's
+        counter negative (#91). Omitted only for a caller with no matching
+        reservation, in which case "today" is computed here same as before.
+
+        Uses WATCH/MULTI (no Lua/EVAL — fakeredis doesn't implement it, and this
+        repo bans it project-wide) rather than a bare INCRBY so the result can be
+        floored at zero: a signed increment with no floor could otherwise be
+        driven negative by a delta larger than the counter's current value
+        (e.g. a duplicate/racing reconciliation), which would grant free calls
+        above the limit once real usage catches back up to zero.
         """
         if delta == 0:
             return
-        day = datetime.now(tz=UTC).strftime("%Y-%m-%d")
+        if day is None:
+            day = datetime.now(tz=UTC).strftime("%Y-%m-%d")
         rpd_key = KEY_RPD_DAY.format(day=day)
-        pipe = self._r.pipeline()
-        pipe.incrby(rpd_key, delta)
-        pipe.expire(rpd_key, 90000)
-        await pipe.execute()
+        async with self._r.pipeline() as pipe:
+            while True:
+                await pipe.watch(rpd_key)
+                current_raw = await pipe.get(rpd_key)
+                current = int(current_raw) if current_raw is not None else 0
+                floored = max(0, current + delta)
+                pipe.multi()
+                pipe.set(rpd_key, floored, ex=90000)
+                try:
+                    await pipe.execute()
+                    return
+                except redis.WatchError:
+                    continue
 
 
 def agent_payload_frame_object_keys(payload: dict[str, Any]) -> list[str]:

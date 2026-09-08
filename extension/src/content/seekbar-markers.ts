@@ -84,7 +84,7 @@ function layoutSegmentBar(
   const minWidthPct = Math.max(0.5, (8 / Math.max(parentWidth, 1)) * 100);
   const start = Math.max(0, Math.min(duration, seg.start_seconds));
   const end = Math.max(start, Math.min(duration, seg.end_seconds));
-  let spanPct = ((end - start) / duration) * 100;
+  const spanPct = ((end - start) / duration) * 100;
 
   if (spanPct < minWidthPct) {
     const midPct = ((start + end) / 2 / duration) * 100;
