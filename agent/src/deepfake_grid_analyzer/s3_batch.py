@@ -4,7 +4,7 @@ from typing import Any
 
 from .config import Settings
 from .contracts import BatchAnalysisRequest, ValidationError, parse_batch_request
-from .s3_io import S3DownloadError, download_frames_parallel
+from .gcs_io import GCSDownloadError, download_frames_parallel
 
 
 def parse_s3_batch_request(payload: Any, settings: Settings) -> BatchAnalysisRequest:
@@ -25,7 +25,7 @@ def parse_s3_batch_request(payload: Any, settings: Settings) -> BatchAnalysisReq
 
     try:
         resolved_frames = download_frames_parallel(validated_frames, settings)
-    except S3DownloadError as exc:
+    except GCSDownloadError as exc:
         raise ValidationError(str(exc)) from exc
 
     merged: dict[str, Any] = {k: v for k, v in payload.items() if k != "frames"}

@@ -5,7 +5,7 @@
   * a new ThreadPoolExecutor per delete batch (storage.delete_objects_by_keys)
 
 (the agent's ThreadPoolExecutor-per-batch twin lives in
-agent/tests/test_s3_io_pool_reuse.py). This is the same class of defect as #45
+agent/tests/test_gcs_io_pool_reuse.py). This is the same class of defect as #45
 (genai.Client rebuilt per request) and #44 (a new PublisherClient per job),
 both already fixed -- these were the remaining instances.
 
@@ -40,7 +40,7 @@ from fakes import FakeUploadJobStore
 def _reset_agent_client() -> Any:
     """The shared client is a module-level global by design (#90) -- this is
     exactly the kind of global the issue's brief warns must stay test-resettable
-    (see backend/tests/conftest.py's create_s3_client.cache_clear() pattern
+    (see backend/tests/conftest.py's create_gcs_client.cache_clear() pattern
     around _no_real_gcs). Reset before and after every test in this file so
     these tests are independent of each other and of whatever the rest of the
     suite has already done to it."""
@@ -195,19 +195,19 @@ async def test_process_job_and_analyze_audio_share_the_same_client(monkeypatch: 
     assert len(construct_calls) == 1
 
 
-def test_delete_objects_by_keys_reuses_shared_s3_executor(monkeypatch: pytest.MonkeyPatch) -> None:
-    """delete_objects_by_keys must route through the existing _get_s3_executor
+def test_delete_objects_by_keys_reuses_shared_gcs_executor(monkeypatch: pytest.MonkeyPatch) -> None:
+    """delete_objects_by_keys must route through the existing _get_gcs_executor
     (the same cached pool the frame upload path uses) instead of building its
     own ThreadPoolExecutor per call."""
     # Pre-warm the shared pool for real so the poison below can prove
     # delete_objects_by_keys never calls the raw constructor itself -- it must
-    # still already be non-None if a fresh call to _get_s3_executor(n) below
+    # still already be non-None if a fresh call to _get_gcs_executor(n) below
     # would otherwise hit the poison for a legitimate first-time creation.
-    storage._get_s3_executor(2)
+    storage._get_gcs_executor(2)
 
     def _poison(*_a: object, **_k: object) -> ThreadPoolExecutor:
         raise AssertionError(
-            "delete_objects_by_keys must reuse _get_s3_executor, not build its own ThreadPoolExecutor"
+            "delete_objects_by_keys must reuse _get_gcs_executor, not build its own ThreadPoolExecutor"
         )
 
     monkeypatch.setattr(storage, "ThreadPoolExecutor", _poison)
@@ -219,7 +219,7 @@ def test_delete_objects_by_keys_reuses_shared_s3_executor(monkeypatch: pytest.Mo
     fake_bucket.blob = MagicMock(return_value=fake_blob)
     fake_client = MagicMock()
     fake_client.bucket = MagicMock(return_value=fake_bucket)
-    monkeypatch.setattr(storage, "_s3_client", lambda settings: fake_client)
+    monkeypatch.setattr(storage, "_gcs_client", lambda settings: fake_client)
 
     settings = _settings(gcs_io_concurrency=4)
     storage.delete_objects_by_keys(["k1", "k2", "k3"], settings=settings)

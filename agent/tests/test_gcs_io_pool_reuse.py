@@ -4,7 +4,7 @@ analysis requests, not build-and-tear-down a fresh one per call.
 This is the agent-side twin of #45/#44 (the agent rebuilding genai.Client per
 request, and a new PublisherClient per published job) -- both already fixed.
 The backend's frame *upload* path (deepfake_backend.storage) already caches its
-executor via _get_s3_executor; this module's download path is the one place
+executor via _get_gcs_executor; this module's download path is the one place
 left that still builds a new one per batch.
 """
 
@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 
-from deepfake_grid_analyzer import s3_io
+from deepfake_grid_analyzer import gcs_io
 from deepfake_grid_analyzer.config import Settings
 
 
@@ -23,11 +23,11 @@ from deepfake_grid_analyzer.config import Settings
 def _reset_download_executor() -> Any:
     """Keep this file's construction-counting tests independent of whatever
     other tests in the suite have already done to the module-level pool --
-    same reasoning as backend/tests/conftest.py's create_s3_client.cache_clear()
+    same reasoning as backend/tests/conftest.py's create_gcs_client.cache_clear()
     around _no_real_gcs."""
-    s3_io._download_executor = None
+    gcs_io._download_executor = None
     yield
-    s3_io._download_executor = None
+    gcs_io._download_executor = None
 
 
 def _settings(**overrides: object) -> Settings:
@@ -54,7 +54,7 @@ def test_download_frames_parallel_reuses_executor_across_calls(monkeypatch: pyte
     """Two sequential analysis batches must construct the raw ThreadPoolExecutor
     once, not twice -- proven by poisoning the constructor after the first,
     legitimate creation and confirming the second call never touches it."""
-    monkeypatch.setattr(s3_io, "download_object_bytes", lambda key, settings: b"frame-bytes")  # noqa: ARG005
+    monkeypatch.setattr(gcs_io, "download_object_bytes", lambda key, settings: b"frame-bytes")  # noqa: ARG005
 
     construct_calls: list[int] = []
     real_ctor = ThreadPoolExecutor
@@ -63,13 +63,13 @@ def test_download_frames_parallel_reuses_executor_across_calls(monkeypatch: pyte
         construct_calls.append(1)
         return real_ctor(*args, **kwargs)  # type: ignore[arg-type]
 
-    monkeypatch.setattr(s3_io, "ThreadPoolExecutor", counting_ctor)
+    monkeypatch.setattr(gcs_io, "ThreadPoolExecutor", counting_ctor)
 
     settings = _settings()
     frames = [_frame(i) for i in range(1, 5)]
 
-    first = s3_io.download_frames_parallel(frames, settings)
-    second = s3_io.download_frames_parallel(frames, settings)
+    first = gcs_io.download_frames_parallel(frames, settings)
+    second = gcs_io.download_frames_parallel(frames, settings)
 
     assert [f["frame_number"] for f in first] == [1, 2, 3, 4]
     assert [f["frame_number"] for f in second] == [1, 2, 3, 4]
@@ -80,25 +80,25 @@ def test_download_frames_parallel_reuses_executor_across_calls(monkeypatch: pyte
 
 
 def test_get_download_executor_returns_the_same_instance(monkeypatch: pytest.MonkeyPatch) -> None:
-    first = s3_io._get_download_executor(4)
-    second = s3_io._get_download_executor(4)
+    first = gcs_io._get_download_executor(4)
+    second = gcs_io._get_download_executor(4)
     assert first is second
 
 
 def test_download_frames_parallel_does_not_shut_down_the_shared_executor(monkeypatch: pytest.MonkeyPatch) -> None:
     """A per-call `with ThreadPoolExecutor(...) as executor:` shuts the pool
     down on exit; the shared pool must stay usable across calls."""
-    monkeypatch.setattr(s3_io, "download_object_bytes", lambda key, settings: b"frame-bytes")  # noqa: ARG005
+    monkeypatch.setattr(gcs_io, "download_object_bytes", lambda key, settings: b"frame-bytes")  # noqa: ARG005
 
     settings = _settings()
     frames = [_frame(i) for i in range(1, 5)]
 
-    s3_io.download_frames_parallel(frames, settings)
-    executor = s3_io._download_executor
+    gcs_io.download_frames_parallel(frames, settings)
+    executor = gcs_io._download_executor
     assert executor is not None
 
     # A shut-down ThreadPoolExecutor raises RuntimeError on the next submit --
     # this is the direct, positive proof the pool survived the first call.
-    result = s3_io.download_frames_parallel(frames, settings)
+    result = gcs_io.download_frames_parallel(frames, settings)
     assert [f["frame_number"] for f in result] == [1, 2, 3, 4]
-    assert s3_io._download_executor is executor
+    assert gcs_io._download_executor is executor

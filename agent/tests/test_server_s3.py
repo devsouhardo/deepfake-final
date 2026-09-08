@@ -61,7 +61,7 @@ def test_http_server_accepts_s3_batch_json(monkeypatch) -> None:
         assert "frames" in key
         return _encode_image("white")
 
-    monkeypatch.setattr("deepfake_grid_analyzer.s3_io.download_object_bytes", fake_download)
+    monkeypatch.setattr("deepfake_grid_analyzer.gcs_io.download_object_bytes", fake_download)
 
     s3_settings = Settings(
         gemini_api_key="test-key",

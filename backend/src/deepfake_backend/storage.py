@@ -10,25 +10,25 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any
 
-from deepfake_common import client_for_config, io_worker_count, s3_config_from_settings
+from deepfake_common import create_gcs_client, io_worker_count
 from google.cloud.storage import Client as GCSClient
 
 from .config import Settings, get_settings
 
-_s3_executor: ThreadPoolExecutor | None = None
-_s3_executor_lock = threading.Lock()
+_gcs_executor: ThreadPoolExecutor | None = None
+_gcs_executor_lock = threading.Lock()
 
 
-def _get_s3_executor(max_workers: int) -> ThreadPoolExecutor:
-    global _s3_executor
-    if _s3_executor is None:
-        with _s3_executor_lock:
-            if _s3_executor is None:
-                _s3_executor = ThreadPoolExecutor(
+def _get_gcs_executor(max_workers: int) -> ThreadPoolExecutor:
+    global _gcs_executor
+    if _gcs_executor is None:
+        with _gcs_executor_lock:
+            if _gcs_executor is None:
+                _gcs_executor = ThreadPoolExecutor(
                     max_workers=max_workers,
-                    thread_name_prefix="s3-io",
+                    thread_name_prefix="gcs-io",
                 )
-    return _s3_executor
+    return _gcs_executor
 
 logger = logging.getLogger(__name__)
 
@@ -61,8 +61,8 @@ def extension_for_mime(mime_type: str) -> str:
     return "jpg"
 
 
-def _s3_client(settings: Settings) -> GCSClient:
-    return client_for_config(s3_config_from_settings(settings))
+def _gcs_client(settings: Settings) -> GCSClient:
+    return create_gcs_client()
 
 
 def upload_frame_bytes(
@@ -84,7 +84,7 @@ def upload_frame_bytes(
         sequence_id=sequence_id,
         ext=ext,
     )
-    client = _s3_client(settings)
+    client = _gcs_client(settings)
     client.bucket(settings.gcs_bucket).blob(key).upload_from_string(body, content_type=content_type)
     return key
 
@@ -108,7 +108,7 @@ async def upload_frames_parallel(
     if not frames:
         return []
 
-    executor = _get_s3_executor(settings.gcs_io_concurrency)
+    executor = _get_gcs_executor(settings.gcs_io_concurrency)
     loop = asyncio.get_running_loop()
 
     async def upload_one(frame: DecodedFrameUpload) -> dict[str, Any]:
@@ -146,7 +146,7 @@ def upload_thumbnail_bytes(
     settings = settings or get_settings()
     ext = extension_for_mime(content_type)
     key = thumbnail_object_key(video_uuid, ext=ext)
-    client = _s3_client(settings)
+    client = _gcs_client(settings)
     client.bucket(settings.gcs_thumbnails_bucket).blob(key).upload_from_string(body, content_type=content_type)
     return key
 
@@ -160,7 +160,7 @@ async def upload_thumbnail_bytes_async(
 ) -> str:
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(
-        _get_s3_executor(settings.gcs_io_concurrency),
+        _get_gcs_executor(settings.gcs_io_concurrency),
         functools.partial(
             upload_thumbnail_bytes,
             video_uuid=video_uuid,
@@ -197,7 +197,7 @@ def delete_objects_by_keys(keys: list[str], *, settings: Settings | None = None)
         unique.append(k)
     if not unique:
         return
-    client = _s3_client(settings)
+    client = _gcs_client(settings)
     bucket = settings.gcs_bucket
     max_workers = io_worker_count(len(unique), settings.gcs_io_concurrency)
 
@@ -213,7 +213,7 @@ def delete_objects_by_keys(keys: list[str], *, settings: Settings | None = None)
     # (dispatched via asyncio.to_thread by the caller), so there is no running
     # event loop here to hand off to via loop.run_in_executor -- submit
     # directly to the shared executor and block on the results instead.
-    executor = _get_s3_executor(max_workers)
+    executor = _get_gcs_executor(max_workers)
     list(executor.map(delete_one, unique))
 
 

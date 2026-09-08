@@ -278,7 +278,7 @@ class JobStore:
         if not manifest:
             raise ValueError(f"missing manifest for batch {batch_index}")
         job_id = str(uuid.uuid4())
-        agent_payload = self._build_agent_s3_payload(
+        agent_payload = self._build_agent_gcs_payload(
             manifest=manifest,
             video_id=video_id,
             scan_id=scan_id,
@@ -317,7 +317,7 @@ class JobStore:
             raise
         return job_id, True
 
-    def _build_agent_s3_payload(
+    def _build_agent_gcs_payload(
         self,
         *,
         manifest: dict[str, Any],
@@ -353,9 +353,6 @@ class JobStore:
     async def get_job(self, job_id: str) -> dict[str, Any] | None:
         data = await self._r.hgetall(_job_key(job_id))
         return data if data else None
-
-    async def mark_job_running(self, job_id: str) -> None:
-        await self._r.hset(_job_key(job_id), "status", "running")
 
     async def claim_job(self, job_id: str) -> bool:
         """Atomically flip a queued job to running; False if it's no longer queued.

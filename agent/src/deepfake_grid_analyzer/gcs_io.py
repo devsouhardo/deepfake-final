@@ -5,7 +5,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from deepfake_common import client_for_config, io_worker_count, s3_config_from_settings
+from deepfake_common import create_gcs_client, gcs_config_from_settings, io_worker_count
 
 from .config import Settings
 
@@ -16,7 +16,7 @@ _download_executor_lock = threading.Lock()
 def _get_download_executor(max_workers: int) -> ThreadPoolExecutor:
     """Return the process-wide frame-download pool, creating it on first use.
 
-    Mirrors the backend's storage._get_s3_executor pattern (#90): one cached
+    Mirrors the backend's storage._get_gcs_executor pattern (#90): one cached
     pool for the life of the process instead of a fresh ThreadPoolExecutor per
     analysis request. `max_workers` only takes effect the first time this is
     called -- later calls with a different batch size reuse the existing pool,
@@ -28,28 +28,28 @@ def _get_download_executor(max_workers: int) -> ThreadPoolExecutor:
             if _download_executor is None:
                 _download_executor = ThreadPoolExecutor(
                     max_workers=max_workers,
-                    thread_name_prefix="agent-s3-io",
+                    thread_name_prefix="agent-gcs-io",
                 )
     return _download_executor
 
 
-class S3DownloadError(Exception):
+class GCSDownloadError(Exception):
     pass
 
 
 def download_object_bytes(object_key: str, settings: Settings) -> bytes:
-    config = s3_config_from_settings(settings)
+    config = gcs_config_from_settings(settings)
     if not config.bucket:
-        raise S3DownloadError("GCS is not configured (GCS_BUCKET)")
+        raise GCSDownloadError("GCS is not configured (GCS_BUCKET)")
     if not object_key or not object_key.strip():
-        raise S3DownloadError("object_key is empty")
-    client = client_for_config(config)
+        raise GCSDownloadError("object_key is empty")
+    client = create_gcs_client()
     try:
         body = client.bucket(config.bucket).blob(object_key.strip()).download_as_bytes()
     except Exception as exc:  # pragma: no cover - GCS errors vary
-        raise S3DownloadError(f"Failed to download gs://{config.bucket}/{object_key}: {exc}") from exc
+        raise GCSDownloadError(f"Failed to download gs://{config.bucket}/{object_key}: {exc}") from exc
     if not isinstance(body, (bytes, bytearray)):
-        raise S3DownloadError("GCS response body was not bytes")
+        raise GCSDownloadError("GCS response body was not bytes")
     return bytes(body)
 
 
