@@ -67,3 +67,12 @@ and #87 itself: every one of #87's 18 children is now merged to dev and verified
 real running stack. The audit-remediation loop has no more scheduled work; #100 remains open
 as a standalone follow-up outside #87's original scope.
 Refs: domains/audit-remediation/README.md, PR #109, issues #98, #83, #87, #100.
+
+## 2026-09-08 · #100 merged, audit-remediation domain fully done · #ops
+What: Implemented #100 directly (migrations/run.py's asyncpg.connect now passes
+statement_cache_size=0 unconditionally, fixing DuplicatePreparedStatementError against
+Supabase's transaction-mode pgbouncer). Verified live against real production via Doppler prd
+and against a throwaway real Postgres container; zero regressions. Closes the last open issue
+this audit produced.
+Refs: domains/audit-remediation/README.md, evidence/100-migrations-runner-pooler-verification.md,
+PR #110, issue #100.
