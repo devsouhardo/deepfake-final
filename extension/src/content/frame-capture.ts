@@ -5,7 +5,6 @@ import type {
   VideoMetadataMessage,
   VideoMetadataPayload
 } from '../shared/types';
-import { USE_BACKEND_ORCHESTRATOR } from '../shared/config';
 import { debugLog } from '../shared/debug';
 import { buildVideoUuid, getActiveAdapter, getAdapter } from './platforms';
 import {
@@ -41,7 +40,6 @@ import {
 import {
   applyCheckFirstCachedState,
   authorizeCheckStartWithCache,
-  lookupCheckFirstFromBackend,
   prefetchCheckFirst,
   sendRuntimeMessage,
   sleep,
@@ -191,35 +189,33 @@ export async function authorizeShortsFrameSending(
   session: FrameCaptureSession,
   media: HTMLVideoElement
 ): Promise<boolean> {
-  if (USE_BACKEND_ORCHESTRATOR) {
-    const startOutcome = await authorizeCheckStartWithCache(media, session.metadata, session.platform, session.scanId);
-    if (startOutcome === 'gated') {
-      const contentIdentity = session.contentIdentity;
-      upsertIdentityState(contentIdentity, {
-        status: 'error',
-        result: {
-          trustLevel: 'gray',
-          label: 'Setup required',
-          reason: 'Complete setup in the ODIN side panel.',
-          source: 'account-gate'
-        },
-        startedAt: Date.now(),
-        requestId: contentStore.nextVerificationRequestId,
-        lastMediaRef: media
-      });
-      syncActiveStateFromVisibleMedia(contentIdentity);
-      stopFrameCaptureSession('account-gate');
-      return false;
-    }
+  const startOutcome = await authorizeCheckStartWithCache(media, session.metadata, session.platform, session.scanId);
+  if (startOutcome === 'gated') {
+    const contentIdentity = session.contentIdentity;
+    upsertIdentityState(contentIdentity, {
+      status: 'error',
+      result: {
+        trustLevel: 'gray',
+        label: 'Setup required',
+        reason: 'Complete setup in the ODIN side panel.',
+        source: 'account-gate'
+      },
+      startedAt: Date.now(),
+      requestId: contentStore.nextVerificationRequestId,
+      lastMediaRef: media
+    });
+    syncActiveStateFromVisibleMedia(contentIdentity);
+    stopFrameCaptureSession('account-gate');
+    return false;
+  }
 
-    if (startOutcome && startOutcome !== 'skipped' && startOutcome.found && startOutcome.verifyResult) {
-      applyCheckFirstCachedState(media, session.metadata, session.contentIdentity, startOutcome);
-      if (startOutcome.verifyResult.skipFrameCapture) {
-        markFrameCaptureCompleted(session.metadata);
-        pushAnalysisPillFact(odinPillRemembered());
-        stopFrameCaptureSession('check-first-cache');
-        return false;
-      }
+  if (startOutcome && startOutcome.found && startOutcome.verifyResult) {
+    applyCheckFirstCachedState(media, session.metadata, session.contentIdentity, startOutcome);
+    if (startOutcome.verifyResult.skipFrameCapture) {
+      markFrameCaptureCompleted(session.metadata);
+      pushAnalysisPillFact(odinPillRemembered());
+      stopFrameCaptureSession('check-first-cache');
+      return false;
     }
   }
 
@@ -265,45 +261,32 @@ export async function authorizeRegularVideoFrameSending(
   media: HTMLVideoElement,
   metadata: VideoMetadataPayload
 ): Promise<boolean> {
-  if (USE_BACKEND_ORCHESTRATOR) {
-    const startOutcome = await authorizeCheckStartWithCache(media, metadata, session.platform, session.scanId);
-    if (startOutcome === 'gated') {
-      const contentIdentity = session.contentIdentity;
-      upsertIdentityState(contentIdentity, {
-        status: 'error',
-        result: {
-          trustLevel: 'gray',
-          label: 'Setup required',
-          reason: 'Complete setup in the ODIN side panel.',
-          source: 'account-gate'
-        },
-        startedAt: Date.now(),
-        requestId: contentStore.nextVerificationRequestId,
-        lastMediaRef: media
-      });
-      syncActiveStateFromVisibleMedia(contentIdentity);
-      stopFrameCaptureSession('account-gate');
+  const startOutcome = await authorizeCheckStartWithCache(media, metadata, session.platform, session.scanId);
+  if (startOutcome === 'gated') {
+    const contentIdentity = session.contentIdentity;
+    upsertIdentityState(contentIdentity, {
+      status: 'error',
+      result: {
+        trustLevel: 'gray',
+        label: 'Setup required',
+        reason: 'Complete setup in the ODIN side panel.',
+        source: 'account-gate'
+      },
+      startedAt: Date.now(),
+      requestId: contentStore.nextVerificationRequestId,
+      lastMediaRef: media
+    });
+    syncActiveStateFromVisibleMedia(contentIdentity);
+    stopFrameCaptureSession('account-gate');
+    return false;
+  }
+  if (startOutcome && startOutcome.found && startOutcome.verifyResult) {
+    applyCheckFirstCachedState(media, metadata, session.contentIdentity, startOutcome);
+    if (startOutcome.verifyResult.skipFrameCapture) {
+      markFrameCaptureCompleted(metadata);
+      pushAnalysisPillFact(odinPillRemembered());
+      stopFrameCaptureSession('check-first-cache');
       return false;
-    }
-    if (startOutcome && startOutcome !== 'skipped' && startOutcome.found && startOutcome.verifyResult) {
-      applyCheckFirstCachedState(media, metadata, session.contentIdentity, startOutcome);
-      if (startOutcome.verifyResult.skipFrameCapture) {
-        markFrameCaptureCompleted(metadata);
-        pushAnalysisPillFact(odinPillRemembered());
-        stopFrameCaptureSession('check-first-cache');
-        return false;
-      }
-    }
-  } else {
-    const checkFirstLookup = await lookupCheckFirstFromBackend(metadata, session.platform);
-    if (checkFirstLookup?.found && checkFirstLookup.verifyResult) {
-      applyCheckFirstCachedState(media, metadata, session.contentIdentity, checkFirstLookup);
-      if (checkFirstLookup.verifyResult.skipFrameCapture) {
-        markFrameCaptureCompleted(metadata);
-        pushAnalysisPillFact(odinPillRemembered());
-        stopFrameCaptureSession('check-first-cache');
-        return false;
-      }
     }
   }
 

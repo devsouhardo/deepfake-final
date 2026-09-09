@@ -7,7 +7,6 @@ import type {
   VerifyResult,
   VideoMetadataPayload
 } from '../shared/types';
-import { USE_BACKEND_ORCHESTRATOR } from '../shared/config';
 import { debugLog } from '../shared/debug';
 import { SUPABASE_SESSION_STORAGE_KEY } from '../shared/storage-keys';
 import { checkFirstToVerifyResult } from '../shared/trust';
@@ -70,7 +69,7 @@ type CheckFirstLookupResponse = {
   video_uuid?: string;
 };
 
-type CheckStartOutcome = 'gated' | 'skipped' | CheckFirstLookupResponse | null;
+type CheckStartOutcome = 'gated' | CheckFirstLookupResponse | null;
 
 const CHECK_FIRST_TIMING = 'odin-check-first';
 
@@ -149,7 +148,7 @@ export async function prefetchCheckFirst(
   platform: Platform
 ): Promise<void> {
   try {
-    if (!USE_BACKEND_ORCHESTRATOR || !contentStore.extensionEnabled) {
+    if (!contentStore.extensionEnabled) {
       return;
     }
     if (!(await hasSupabaseSession())) {
@@ -202,24 +201,20 @@ export async function resolveCheckFirstForClick(
     return cached;
   }
 
-  if (USE_BACKEND_ORCHESTRATOR) {
-    markCheckFirstTiming('lookup-start');
-    const lookup = await lookupCheckFirstFromBackend(metadata, platform);
-    markCheckFirstTiming('lookup-done');
-    measureCheckFirstTiming('lookup-start', 'lookup-done');
-    if (lookup?.ok !== false) {
-      storeCheckFirstLookup(videoUuid, {
-        ok: true,
-        found: Boolean(lookup?.found),
-        record: lookup?.record,
-        verifyResult: lookup?.verifyResult ?? (lookup?.record ? checkFirstToVerifyResult(lookup.record) : undefined),
-        video_uuid: videoUuid
-      });
-    }
-    return lookup;
+  markCheckFirstTiming('lookup-start');
+  const lookup = await lookupCheckFirstFromBackend(metadata, platform);
+  markCheckFirstTiming('lookup-done');
+  measureCheckFirstTiming('lookup-start', 'lookup-done');
+  if (lookup?.ok !== false) {
+    storeCheckFirstLookup(videoUuid, {
+      ok: true,
+      found: Boolean(lookup?.found),
+      record: lookup?.record,
+      verifyResult: lookup?.verifyResult ?? (lookup?.record ? checkFirstToVerifyResult(lookup.record) : undefined),
+      video_uuid: videoUuid
+    });
   }
-
-  return null;
+  return lookup;
 }
 
 export function requestCheckStartInBackground(
@@ -239,11 +234,6 @@ export async function authorizeCheckStartWithCache(
   platform: Platform,
   scanId?: string
 ): Promise<CheckStartOutcome> {
-  if (!USE_BACKEND_ORCHESTRATOR) {
-    const lookup = await resolveCheckFirstForClick(metadata, platform);
-    return lookup;
-  }
-
   const cachedLookup = await resolveCheckFirstForClick(metadata, platform);
   if (cachedLookup?.found && cachedLookup.verifyResult?.skipFrameCapture) {
     requestCheckStartInBackground(media, metadata, platform, scanId);
@@ -553,9 +543,6 @@ export async function requestCheckStart(
     }
 
     if (!response || response.ok === false) {
-      if ((response as { skipped?: boolean } | null)?.skipped) {
-        return 'skipped';
-      }
       return null;
     }
 
@@ -717,65 +704,52 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
 
       void sendVideoMetadataMessage(metadata);
 
-      let scanId: string | undefined;
-      if (USE_BACKEND_ORCHESTRATOR) {
-        const cachedLookup = await resolveCheckFirstForClick(metadata, adapter.key);
-        if (cachedLookup?.found && cachedLookup.verifyResult) {
-          applyCheckFirstCachedState(media, metadata, contentIdentity, cachedLookup);
-          markCheckFirstTiming('cache-applied');
-          measureCheckFirstTiming('click', 'cache-applied');
-          if (cachedLookup.verifyResult.skipFrameCapture) {
-            markFrameCaptureCompleted(metadata);
-            pushAnalysisPillFact(odinPillRemembered());
-            requestCheckStartInBackground(media, metadata, adapter.key);
-            return;
-          }
-        }
-
-        markCheckFirstTiming('check-start');
-        scanId = createFrameCaptureScanId(metadata);
-        const startOutcome = await requestCheckStart(media, metadata, adapter.key, scanId);
-        markCheckFirstTiming('check-start-done');
-        measureCheckFirstTiming('check-start', 'check-start-done');
-        if (startOutcome === 'gated') {
-          upsertIdentityState(contentIdentity, {
-            status: 'error',
-            result: {
-              trustLevel: 'gray',
-              label: 'Setup required',
-              reason: 'Complete setup in the ODIN side panel.',
-              source: 'account-gate'
-            },
-            startedAt: Date.now(),
-            requestId: contentStore.nextVerificationRequestId,
-            lastMediaRef: media
-          });
-          syncActiveStateFromVisibleMedia(contentIdentity);
+      const cachedLookup = await resolveCheckFirstForClick(metadata, adapter.key);
+      if (cachedLookup?.found && cachedLookup.verifyResult) {
+        applyCheckFirstCachedState(media, metadata, contentIdentity, cachedLookup);
+        markCheckFirstTiming('cache-applied');
+        measureCheckFirstTiming('click', 'cache-applied');
+        if (cachedLookup.verifyResult.skipFrameCapture) {
+          markFrameCaptureCompleted(metadata);
+          pushAnalysisPillFact(odinPillRemembered());
+          requestCheckStartInBackground(media, metadata, adapter.key);
           return;
         }
+      }
 
-        if (startOutcome && startOutcome !== 'skipped') {
-          if (startOutcome.found && startOutcome.verifyResult) {
-            applyCheckFirstCachedState(media, metadata, contentIdentity, startOutcome);
-            if (startOutcome.verifyResult.skipFrameCapture) {
-              markFrameCaptureCompleted(metadata);
-              pushAnalysisPillFact(odinPillRemembered());
-              return;
-            }
-          }
-        }
-      } else {
-        const checkFirstLookup = await resolveCheckFirstForClick(metadata, adapter.key);
-        if (checkFirstLookup?.found && checkFirstLookup.verifyResult) {
-          applyCheckFirstCachedState(media, metadata, contentIdentity, checkFirstLookup);
-          if (checkFirstLookup.verifyResult.skipFrameCapture) {
+      markCheckFirstTiming('check-start');
+      const scanId = createFrameCaptureScanId(metadata);
+      const startOutcome = await requestCheckStart(media, metadata, adapter.key, scanId);
+      markCheckFirstTiming('check-start-done');
+      measureCheckFirstTiming('check-start', 'check-start-done');
+      if (startOutcome === 'gated') {
+        upsertIdentityState(contentIdentity, {
+          status: 'error',
+          result: {
+            trustLevel: 'gray',
+            label: 'Setup required',
+            reason: 'Complete setup in the ODIN side panel.',
+            source: 'account-gate'
+          },
+          startedAt: Date.now(),
+          requestId: contentStore.nextVerificationRequestId,
+          lastMediaRef: media
+        });
+        syncActiveStateFromVisibleMedia(contentIdentity);
+        return;
+      }
+
+      if (startOutcome) {
+        if (startOutcome.found && startOutcome.verifyResult) {
+          applyCheckFirstCachedState(media, metadata, contentIdentity, startOutcome);
+          if (startOutcome.verifyResult.skipFrameCapture) {
             markFrameCaptureCompleted(metadata);
             pushAnalysisPillFact(odinPillRemembered());
             return;
           }
         }
       }
-
+    
       if (!isFrameCaptureAlreadyCompleted(metadata)) {
         if (
           media instanceof HTMLVideoElement &&

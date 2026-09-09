@@ -1,9 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../shared/config', () => ({
-  AGENT_BASE: 'https://agent.test',
-  BACKEND_BASE: 'https://backend.test',
-  USE_BACKEND_ORCHESTRATOR: true
+  BACKEND_BASE: 'https://backend.test'
 }));
 
 import { connectCheckHistoryEvents } from './backend-api';

@@ -24,11 +24,12 @@ const PLATFORM_MATCHES = [
   'https://m.tiktok.com/*'
 ];
 
+// The extension only ever talks to the backend (and Supabase). Port 8002 -- the
+// agent -- was needed by the agent-only mode removed in #117; the backend reaches
+// the agent server-side now.
 const DEV_HOST_PERMISSIONS = [
   'http://localhost:8000/*',
-  'http://localhost:8002/*',
   'http://localhost:8003/*',
-  'http://127.0.0.1:8002/*',
   'http://127.0.0.1:8003/*'
 ];
 
@@ -36,7 +37,7 @@ const DEV_HOST_PERMISSIONS = [
 function backendHostPermissions(mode: string): string[] {
   if (mode !== 'production') return DEV_HOST_PERMISSIONS;
 
-  return [process.env.VITE_BACKEND_BASE, process.env.VITE_AGENT_BASE, process.env.VITE_SUPABASE_URL]
+  return [process.env.VITE_BACKEND_BASE, process.env.VITE_SUPABASE_URL]
     .map((url) => (url ?? '').trim())
     .filter(Boolean)
     .map((url) => `${new URL(url).origin}/*`);

@@ -3,11 +3,9 @@ import type {
   VerifyResult,
   VideoFramesBatchPayload
 } from '../shared/types';
-import { USE_BACKEND_ORCHESTRATOR } from '../shared/config';
 import { buildVideoUuid } from '../shared/platform';
 import { checkFirstToVerifyResult } from '../shared/trust';
 import type { AgentBatchAnalysisResponse } from './agent-client';
-import { postFrameBatchToAgent } from './agent-client';
 import type { BackendFrameBatchResult } from './backend-client';
 import { fetchCheckFirst, postFrameBatchThroughBackend } from './backend-client';
 import { setTabIconTrust } from './tab-icons';
@@ -158,10 +156,6 @@ async function resolveBatchAggregate(
 ): Promise<VerifyResult> {
   const agentAggregate = buildAgentAggregate(payload, agentResponse);
 
-  if (!USE_BACKEND_ORCHESTRATOR) {
-    return agentAggregate;
-  }
-
   const videoUuid = buildVideoUuid(payload.platform, payload.video_id);
   const record = await fetchCheckFirst(videoUuid, payload.url);
 
@@ -218,9 +212,7 @@ export async function handleVideoFramesBatch(
     last_frame_timestamp: payload.frames[payload.frames.length - 1]?.timestamp_seconds
   });
 
-  const batchResult = USE_BACKEND_ORCHESTRATOR
-    ? await postFrameBatchThroughBackend(payload)
-    : { agent: await postFrameBatchToAgent(payload) };
+  const batchResult = await postFrameBatchThroughBackend(payload);
   const agentResponse = batchResult.agent;
   const aggregate = await resolveBatchAggregate(payload, agentResponse);
   let frameMarkers = computeFrameMarkers(payload, agentResponse);

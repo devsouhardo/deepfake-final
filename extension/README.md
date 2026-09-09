@@ -54,10 +54,12 @@ pnpm compile          # typecheck only
 
 | Variable | Required | Description |
 |----------|----------|-------------|
-| `VITE_SUPABASE_URL` | Yes (backend mode) | Supabase project URL for auth |
-| `VITE_SUPABASE_ANON_KEY` | Yes (backend mode) | Supabase anon key |
-| `VITE_BACKEND_BASE` | One required | Backend API — enables account gates, S3 + Redis + check_first |
-| `VITE_AGENT_BASE` | One required | Agent direct URL — skips backend, no auth gates |
+| `VITE_SUPABASE_URL` | Yes | Supabase project URL for auth |
+| `VITE_SUPABASE_ANON_KEY` | Yes | Supabase anon key |
+| `VITE_BACKEND_BASE` | Yes | Backend API — account gates, GCS + Redis + check_first, and all frame/audio analysis. The extension throws at load if it is unset. |
+
+The extension never contacts the agent directly; the backend does that server-side. The
+agent-only mode `VITE_AGENT_BASE` selected was removed in #117.
 
 ## Supabase setup (Google OAuth)
 
