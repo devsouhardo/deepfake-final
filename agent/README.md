@@ -57,40 +57,16 @@ cp .env.example .env
 deepfake-agent serve --host 127.0.0.1 --port 8002
 ```
 
-### Test It
+### Check It
 
 ```bash
-# Analyze a single batch from file
-deepfake-agent analyze --input request.json
-
-# Or from stdin
-cat request.json | deepfake-agent analyze
-
-# Analyze local images directly (files and/or folders)
-deepfake-agent analyze-images ./frames
-deepfake-agent analyze-images ./frame1.jpg ./frame2.png --uid demo_video_001
-
-# Optionally save generated contact sheets + manifest for inspection
-deepfake-agent analyze-images ./frames --save-grid-dir ./artifacts/manual_grids
-
-# Exercise the production multipart frame flow with a local channel video.
-# Requires a running agent service and ffmpeg/ffprobe on PATH.
-# Default sampling: 4 fps for first 5 s, then 1 fps.
-deepfake-agent serve --host 127.0.0.1 --port 8002
-deepfake-agent test-channel ./channels/Unbox-Therapy --video V9 --agent-url http://127.0.0.1:8002
-
-# Constant 4 fps for the whole video
-deepfake-agent test-channel ./channels/Unbox-Therapy --video V9 --fps 4 --agent-url http://127.0.0.1:8002
-
-# Run every video in a channel
-deepfake-agent test-channel ./channels/Unbox-Therapy --all --agent-url http://127.0.0.1:8002
-deepfake-agent test-channel ./channels/Unbox-Therapy --all --fps 4 --agent-url http://127.0.0.1:8002
-
-# Optionally write batch responses as JSONL and keep extracted test frames
-deepfake-agent test-channel ./channels/Unbox-Therapy --video V9 \
-  --output ./artifacts/channel-tests/unbox-v9.jsonl \
-  --save-frame-dir ./artifacts/channel-tests/frames
+# The service serves POST /v1/analyze/batch/s3 and POST /v1/analyze/audio.
+curl -fsS http://127.0.0.1:8002/health
 ```
+
+The CLI evaluation harness (`analyze`, `analyze-images`, `test-channel`) was removed in #116 —
+it needed a `channels/` directory that was never in the repo and `ffmpeg`/`ffprobe` on PATH,
+and it shipped inside the production image. `serve` is the only subcommand.
 
 ### Environment Variables
 
