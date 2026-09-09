@@ -18,10 +18,10 @@ audit. This loop's criterion is complexity and dead weight only — correctness,
 performance are explicitly out of scope for its sweeps.
 
 ## Current focus
-**Wave 1 (#115, 14 children) is implemented but not landed.** Nine commits sit on the local
-branch `chore/ponytail-audit-115`; nothing is pushed, no PR is open, and all 15 issues still
-read OPEN on the board. Getting that wave landed is the whole of the current focus — the code
-is written, the paperwork is not.
+**Wave 1 (#115, 14 children) is up as [PR #130](https://github.com/ledgercross-team/deepfake-final/pull/130) → `dev`, CI green (10/10).**
+Awaiting review and merge. Two things do not close with it: #115's end-to-end acceptance
+criterion is still unrun (backlog below), and #123 landed only half its issue and needs a
+decision.
 
 ## Backlog
 
@@ -30,8 +30,9 @@ is written, the paperwork is not.
 - [x] #119 `gcp-measure.sh` · [x] #120 nine unused extension exports · [x] #121 phone-verification gate
 - [x] #122 nginx agent-LB rig · [x] #123 Supabase refresh (partial — see below) · [x] #124 `common/gcs_config.py`
 - [x] #125 `useInView.ts` · [x] #126 `lenis` · [x] #127 `shared/platform.ts` · [x] #128 `load_dotenv()` · [x] #129 three backend dedups
-- [ ] **Push `chore/ponytail-audit-115`, open the PR, close the 14 children + #115.** Nothing
-      is landed until this happens; the board currently shows zero progress.
+- [x] Push `chore/ponytail-audit-115`, open PR #130 → `dev`. CI green 10/10. The PR's body
+      `closes` 13 of the 14 children; #123 is deliberately excluded (see hygiene below).
+- [ ] **Merge #130**, then confirm the 13 children and #115 actually auto-closed.
 - [ ] **Run #115's end-to-end acceptance criterion.** Every sub-issue inherits it and it has
       **not** been run: `doppler run -p odin-deepfake -c dev -- ./scripts/start.sh`, then one
       video through `/v1/check/start` → frames → `/v1/analyze/batch/s3`. Unit suites and a
@@ -70,4 +71,5 @@ module they exclusively covered. `landing`'s `pnpm lint` is broken independent o
 [[local-env-breaks-backend-tests]]
 
 ## Timeline
+2026-09-09 | wave 1 shipped to review — pushed the branch and opened PR #130 → `dev` (`dev` and `main` had identical trees, so the base choice carries only this wave's changes). First CI run **failed** on `extension`: #117's load-time `VITE_BACKEND_BASE` throw broke `message-logging.test.ts`, which passed locally only because `extension/.env` exists — the same local-env-masks-CI trap as [[local-env-breaks-backend-tests]], in a package that rule had never been applied to. Fixed by pinning the var in `vitest.config.ts`; re-verified with `.env` moved aside. CI green 10/10. **Loop rule learned: move every package's `.env` aside before claiming a suite passes, not just the Python ones.**
 2026-09-09 | test run — read the #115 board live via `gh`. Found all 15 issues still OPEN and the branch `chore/ponytail-audit-115` unpushed at 9 commits ahead of `main`, i.e. wave 1 is written but unlanded; confirmed no ponytail-audit board exists beyond #115. Swept Doppler across all four configs and found `CHECK_FIRST_ENABLED`/`USER_DB_ENABLED` set in none, correcting #115's stale claim. Did **not** run #115's end-to-end acceptance criterion against a live stack — that gap is now the second backlog item, not a closed question.
