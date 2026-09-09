@@ -12,9 +12,7 @@ from .analyzer import AudioAnalyzer, BatchAnalyzer
 from .contracts import (
     ValidationError,
     parse_audio_request,
-    parse_batch_request,
     parse_multipart_audio_request,
-    parse_multipart_batch_request,
 )
 from .gemini_client import GeminiCallTracker, RequestDeadlineExceededError
 from .s3_batch import parse_s3_batch_request
@@ -70,7 +68,7 @@ class DeepfakeAgentRequestHandler(BaseHTTPRequestHandler):
 
     def do_POST(self) -> None:
         self._request_start = time.monotonic()
-        if self.path not in {"/v1/analyze/batch", "/v1/analyze/batch/s3", "/v1/analyze/audio"}:
+        if self.path not in {"/v1/analyze/batch/s3", "/v1/analyze/audio"}:
             self._send_json(HTTPStatus.NOT_FOUND, {"status": "error", "error_code": "not_found"})
             return
 
@@ -128,16 +126,7 @@ class DeepfakeAgentRequestHandler(BaseHTTPRequestHandler):
         # test_server_audio.py overrides analyze() without a deadline parameter.
         call_tracker = GeminiCallTracker()
         try:
-            if self.path == "/v1/analyze/batch":
-                content_type = self.headers.get("Content-Type", "")
-                if content_type.lower().startswith("multipart/form-data"):
-                    request = parse_multipart_batch_request(raw_body, content_type)
-                else:
-                    payload = json.loads(raw_body.decode("utf-8"))
-                    request = parse_batch_request(payload)
-                response = self.server.analyzer.analyze(request, call_tracker=call_tracker)
-                response_payload = response.to_dict()
-            elif self.path == "/v1/analyze/batch/s3":
+            if self.path == "/v1/analyze/batch/s3":
                 payload = json.loads(raw_body.decode("utf-8"))
                 request = parse_s3_batch_request(payload, self.server.settings)
                 response = self.server.analyzer.analyze(request, call_tracker=call_tracker)

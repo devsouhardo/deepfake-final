@@ -170,18 +170,8 @@ The agent is exposed as an HTTP service. Visual batches should use multipart bin
 | Route | Caller | Transport |
 |-------|--------|-----------|
 | `GET /health` | ops / compose | JSON status |
-| `POST /v1/analyze/batch` | extension (dev) | `multipart/form-data` or legacy JSON/base64 |
 | `POST /v1/analyze/batch/s3` | backend worker | JSON with `object_key` per frame (see [`BATCH_CONTRACT.md`](../BATCH_CONTRACT.md)) |
 | `POST /v1/analyze/audio` | backend `/v1/videos/{id}/audio` | `multipart/form-data` or JSON/base64 |
-
-Primary batch endpoint for direct clients:
-
-**Headers:**
-```
-Content-Type: multipart/form-data; boundary=<boundary>
-Accept: application/json
-X-Request-Id: <request-id>
-```
 
 ### Canonical Batch Contract
 
@@ -191,11 +181,8 @@ This is the single source of truth shared by the extension, backend, and agent. 
 
 **Naming alignment:** upstream code may use `sequence_id` (extension) or `frame_number` (backend GCS manifest). The agent contract always uses `frame_number` — a continuous, 1-based global index across the video. Map `sequence_id → frame_number` at the producer boundary.
 
-Preferred transport is `multipart/form-data`:
-
-- Part `metadata`: JSON object with batch fields and frame metadata.
-- One binary part per frame.
-- Each `metadata.frames[].field_name` must match exactly one binary frame part name.
+Frames reach the agent as GCS object keys on `/v1/analyze/batch/s3`; the agent downloads them
+itself (`gcs_io.download_frames_parallel`) and hands `parse_batch_request` inline base64.
 
 ```json
 {
@@ -209,20 +196,12 @@ Preferred transport is `multipart/form-data`:
     {
       "frame_number": 61,
       "timestamp_ms": 15250,
-      "field_name": "frame_61",
-      "content_type": "image/jpeg"
-    },
-    {
-      "frame_number": 62,
-      "timestamp_ms": 15500,
-      "field_name": "frame_62",
+      "object_key": "users/u1/videos/v1/scans/s1/frames/000061.jpg",
       "content_type": "image/jpeg"
     }
   ]
 }
 ```
-
-Legacy `application/json` requests are also accepted. In that mode each frame uses `content_type` and `image_base64` instead of `field_name` plus a binary part.
 
 **Field Reference (agent-required fields only):**
 
@@ -237,9 +216,8 @@ Legacy `application/json` requests are also accepted. In that mode each frame us
 | `frames` | array | ✅ | Ordered list of raw frames |
 | `frames[].frame_number` | integer | ✅ | Continuous 1-based global index (maps from upstream `sequence_id`) |
 | `frames[].timestamp_ms` | integer | ✅ | Capture time in milliseconds |
-| `frames[].field_name` | string | ✅ multipart | Matching multipart frame part name |
-| `frames[].content_type` | string | ❌ multipart / ✅ JSON | MIME type (e.g., `image/jpeg`) |
-| `frames[].image_base64` | string | ✅ JSON only | Base64-encoded image bytes for legacy clients |
+| `frames[].content_type` | string | ✅ | MIME type (e.g., `image/jpeg`) |
+| `frames[].object_key` | string | ✅ | GCS object key the agent downloads the frame from |
 
 Producers may include extra metadata (`video_total_seconds`, `is_final_batch`, etc.) for their own bookkeeping; the agent ignores fields it does not use.
 

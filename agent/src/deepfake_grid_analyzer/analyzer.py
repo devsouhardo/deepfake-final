@@ -57,7 +57,6 @@ class BatchAnalyzer:
                 frame_number=frame.frame_number,
                 image_bytes=frame.image_bytes,
                 content_type=frame.content_type,
-                source_name=frame.field_name,
             )
             for frame in request.frames
         ]
