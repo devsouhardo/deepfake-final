@@ -69,7 +69,7 @@ agent-only mode `VITE_AGENT_BASE` selected was removed in #117.
 
 ## Stripe return URLs
 
-When `USER_DB_ENABLED=true`, configure backend Stripe env vars to point at backend HTML return pages:
+Backend Stripe return URLs default to `127.0.0.1` for local dev; `scripts/gcp-deploy.sh` points them at the backend Cloud Run URL in production. Local values:
 
 - `STRIPE_CHECKOUT_SUCCESS_URL=http://127.0.0.1:8003/billing/return/success`
 - `STRIPE_CHECKOUT_CANCEL_URL=http://127.0.0.1:8003/billing/return/cancel`

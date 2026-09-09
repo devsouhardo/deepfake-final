@@ -36,19 +36,9 @@ const DEV_HOST_PERMISSIONS = [
   'http://127.0.0.1:8003/*'
 ];
 
-/**
- * Derive origin match patterns from the same VITE_* env the code reads, so the
- * manifest can't drift from config.ts. A production build without them would
- * ship pointing at 127.0.0.1 with no backend host permission, so fail loud.
- */
+/** Derive origin match patterns from the same VITE_* env the code reads, so the manifest can't drift from config.ts. */
 function backendHostPermissions(mode: string): string[] {
   if (mode !== 'production') return DEV_HOST_PERMISSIONS;
-
-  const required = ['VITE_BACKEND_BASE', 'VITE_SUPABASE_URL'] as const;
-  const missing = required.filter((k) => !process.env[k]?.trim());
-  if (missing.length) {
-    throw new Error(`[ODIN] production build needs ${missing.join(', ')} (see .env.example)`);
-  }
 
   return [process.env.VITE_BACKEND_BASE, process.env.VITE_SUPABASE_URL]
     .map((url) => (url ?? '').trim())
@@ -59,6 +49,19 @@ function backendHostPermissions(mode: string): string[] {
 export default defineConfig({
   srcDir: 'src',
   modules: ['@wxt-dev/module-react'],
+  hooks: {
+    // A production build without the backend URLs would ship pointing at
+    // 127.0.0.1 with no backend host permission, so fail loud. Done here, not
+    // in the manifest fn: `wxt prepare` (postinstall) also evaluates the
+    // manifest in production mode and must keep working without env.
+    'build:before': (wxt) => {
+      if (wxt.config.mode !== 'production') return;
+      const missing = ['VITE_BACKEND_BASE', 'VITE_SUPABASE_URL'].filter((k) => !process.env[k]?.trim());
+      if (missing.length) {
+        throw new Error(`[ODIN] production build needs ${missing.join(', ')} (see .env.example)`);
+      }
+    }
+  },
   // Backstop for #79: fails the build if a raw console.log/console.debug shows up
   // outside debugLog() (shared/debug.ts), so a future leak can't ship unnoticed.
   // (esbuild's `pure`/oxc's `dropConsole` were tried first: WXT's Vite 8 + oxc
