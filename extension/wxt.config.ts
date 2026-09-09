@@ -13,6 +13,9 @@ const RAW_CONSOLE_LOG_ALLOWLIST = [
   /\/background\/check-first-sync\.ts$/
 ];
 
+/** Landing site; also hosts the privacy policy the store listings link to. */
+const HOMEPAGE_URL = 'https://odin-landing-484538001043.us-central1.run.app';
+
 const PLATFORM_MATCHES = [
   'https://x.com/*',
   'https://twitter.com/*',
@@ -33,9 +36,19 @@ const DEV_HOST_PERMISSIONS = [
   'http://127.0.0.1:8003/*'
 ];
 
-/** Derive origin match patterns from the same VITE_* env the code reads, so the manifest can't drift from config.ts. */
+/**
+ * Derive origin match patterns from the same VITE_* env the code reads, so the
+ * manifest can't drift from config.ts. A production build without them would
+ * ship pointing at 127.0.0.1 with no backend host permission, so fail loud.
+ */
 function backendHostPermissions(mode: string): string[] {
   if (mode !== 'production') return DEV_HOST_PERMISSIONS;
+
+  const required = ['VITE_BACKEND_BASE', 'VITE_SUPABASE_URL'] as const;
+  const missing = required.filter((k) => !process.env[k]?.trim());
+  if (missing.length) {
+    throw new Error(`[ODIN] production build needs ${missing.join(', ')} (see .env.example)`);
+  }
 
   return [process.env.VITE_BACKEND_BASE, process.env.VITE_SUPABASE_URL]
     .map((url) => (url ?? '').trim())
@@ -71,8 +84,11 @@ export default defineConfig({
   manifestVersion: 3,
   manifest: ({ browser, mode }) => ({
     name: 'ODIN Trust Indicator',
+    // Store listing copy: keep claims to what the code does (no unbacked tech claims),
+    // ≤132 chars for the Chrome Web Store.
     description:
-      'Detect synthetic media and display trust badges backed by AI + blockchain evidence.',
+      'Checks videos on YouTube, TikTok, and X for deepfakes while they play and shows a plain verdict: Real, Deepfake, or Not Sure.',
+    homepage_url: HOMEPAGE_URL,
     action: {
       default_title: 'ODIN',
       default_icon: {
@@ -89,19 +105,27 @@ export default defineConfig({
       '128': 'icons/icon128.png'
     },
     // `sidePanel` permission is added automatically by WXT on Chrome (sidepanel entrypoint).
-    permissions: ['storage', 'activeTab', 'scripting', 'identity'],
+    // activeTab: read the URL of the tab the panel was opened on (App.tsx statusFromTabUrl).
+    // identity: launchWebAuthFlow for Google sign-in (lib/auth/google-oauth.ts).
+    // Store review flags unused permissions, so add one only with a call site.
+    permissions: ['storage', 'activeTab', 'identity'],
     host_permissions: [...backendHostPermissions(mode), ...PLATFORM_MATCHES],
     web_accessible_resources: [
       {
-        resources: ['icons/icon6.png', 'icons/odin-icon.png', 'icons/odin-ghost.webm'],
+        // Only what content scripts load into the page; sidepanel assets don't need exposing.
+        resources: ['icons/odin-icon.png'],
         matches: PLATFORM_MATCHES
       }
     ],
+    // sidePanel + setPanelBehavior (114); content_scripts `world: MAIN` (111).
+    ...(browser !== 'firefox' && { minimum_chrome_version: '114' }),
     ...(browser === 'firefox' && {
       browser_specific_settings: {
         gecko: {
           id: 'odin@ledgercross.com',
-          strict_min_version: '121.0',
+          // data_collection_permissions is read from Firefox 140 (addons-linter
+          // warns below that); `world: MAIN` content scripts need 128.
+          strict_min_version: '140.0',
           // Required for new AMO listings since 2025-11-03. Each entry is a
           // thing the code actually sends off-device — under-declaring is a
           // policy violation, over-declaring costs installs at the consent

@@ -244,11 +244,12 @@ export function App() {
     return () => browser.storage.onChanged.removeListener(handler);
   }, []);
 
+  const refreshHistory = history.refresh;
   useEffect(() => {
     if (tab === 'history' && session?.access_token) {
-      history.refresh();
+      refreshHistory();
     }
-  }, [tab, session?.access_token, history.refresh]);
+  }, [tab, session?.access_token, refreshHistory]);
 
   async function toggle(checked: boolean) {
     setEnabled(checked);
