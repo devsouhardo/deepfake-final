@@ -462,49 +462,6 @@ export async function sendVideoMetadataMessage(payload: VideoMetadataPayload): P
 }
 
 
-export async function captureVideoFrameBlob(media: HTMLVideoElement): Promise<Blob | null> {
-  try {
-    const width = media.videoWidth;
-    const height = media.videoHeight;
-    if (!width || !height) {
-      return null;
-    }
-
-    const canvas = document.createElement('canvas');
-    canvas.width = contentStore.FRAME_CAPTURE_WIDTH;
-    canvas.height = contentStore.FRAME_CAPTURE_HEIGHT;
-
-    const canvasCtx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!canvasCtx) {
-      return null;
-    }
-
-    canvasCtx.imageSmoothingEnabled = true;
-    canvasCtx.imageSmoothingQuality = 'high';
-    canvasCtx.fillStyle = '#000000';
-    canvasCtx.fillRect(0, 0, canvas.width, canvas.height);
-
-    const scale = Math.min(canvas.width / width, canvas.height / height);
-    const drawWidth = Math.round(width * scale);
-    const drawHeight = Math.round(height * scale);
-    const left = Math.round((canvas.width - drawWidth) / 2);
-    const top = Math.round((canvas.height - drawHeight) / 2);
-    canvasCtx.drawImage(media, left, top, drawWidth, drawHeight);
-
-    return await new Promise<Blob | null>((resolve) => {
-      canvas.toBlob(
-        (blob) => resolve(blob),
-        'image/jpeg',
-        contentStore.FRAME_CAPTURE_JPEG_QUALITY
-      );
-    });
-  } catch (err) {
-    console.warn('[ODIN] Failed to capture frame blob:', err);
-    return null;
-  }
-}
-
-
 export function captureVideoFrameDataUrl(media: HTMLVideoElement): { dataUrl: string; mimeType: string; sizeBytes: number } | null {
   try {
     const width = media.videoWidth;
@@ -543,22 +500,6 @@ export function captureVideoFrameDataUrl(media: HTMLVideoElement): { dataUrl: st
     console.warn('[ODIN] Failed to capture frame data URL:', err);
     return null;
   }
-}
-
-
-export async function blobToDataUrl(blob: Blob): Promise<string> {
-  return await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        resolve(reader.result);
-        return;
-      }
-      reject(new Error('Frame blob could not be converted to a data URL.'));
-    };
-    reader.onerror = () => reject(reader.error ?? new Error('Frame blob read failed.'));
-    reader.readAsDataURL(blob);
-  });
 }
 
 

@@ -266,16 +266,6 @@ export function warmServiceWorker(): void {
   });
 }
 
-export function hasAnyCheckingVerification(): boolean {
-  for (const identityState of contentStore.verificationByIdentity.values()) {
-    if (identityState.status === 'checking') {
-      return true;
-    }
-  }
-  return false;
-}
-
-
 export function getCheckingIdentity(): string | null {
   if (contentStore.shortsScanSession.active && contentStore.shortsScanSession.sendAuthorized) {
     const captureIdentity = contentStore.activeFrameCaptureSession?.contentIdentity;
@@ -450,15 +440,6 @@ export function pruneVerificationState(): void {
     }
     contentStore.verificationByIdentity.delete(oldestIdentity);
   }
-}
-
-
-export function resetActiveVerificationState(): void {
-  contentStore.activeMedia = null;
-  contentStore.activeResult = null;
-  contentStore.isCheckingActive = false;
-  contentStore.activeMediaContentIdentity = null;
-  hideStatusDot();
 }
 
 
