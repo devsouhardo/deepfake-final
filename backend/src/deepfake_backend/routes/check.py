@@ -66,7 +66,7 @@ async def check_start(
     started = time.perf_counter()
     pool = get_pool()
     if pool is None:
-        account = await resolve_account_for_user(user, accounts, settings)
+        account = await resolve_account_for_user(user, accounts)
         assert_account_gates(account, settings)
         await accounts.record_check_started(user.user_id)
         row = await cf_store.prepare_for_check_start(
@@ -166,7 +166,7 @@ async def _enforce_check_first_read_gates(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="user database is not enabled",
         )
-    account = await resolve_account_for_user(auth_user, accounts, settings)
+    account = await resolve_account_for_user(auth_user, accounts)
     assert_account_gates(account, settings)
 
 

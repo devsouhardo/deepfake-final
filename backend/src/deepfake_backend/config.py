@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from pydantic import AliasChoices, Field, field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -128,16 +128,11 @@ class Settings(BaseSettings):
     daily_limit_trial: int = Field(default=5, ge=0, alias="DAILY_LIMIT_TRIAL")
     daily_limit_paid: int = Field(default=100, ge=0, alias="DAILY_LIMIT_PAID")
     daily_limit_free: int = Field(default=3, ge=0, alias="DAILY_LIMIT_FREE")
-    phone_verification_required: bool = Field(
-        default=False,
-        alias="PHONE_VERIFICATION_REQUIRED",
-    )
 
     @field_validator(
         "check_first_enabled",
         "user_db_enabled",
         "database_use_transaction_pooler",
-        "phone_verification_required",
         "agent_auth_enabled",
         "pubsub_local_pull",
         "delete_frames_after_success",

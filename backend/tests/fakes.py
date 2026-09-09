@@ -5,7 +5,6 @@ from datetime import UTC, datetime, timedelta
 
 import jwt
 
-from deepfake_backend.config import Settings
 
 
 def auth_header(
@@ -152,7 +151,7 @@ class FakeAccountsStore:
         account.update(self.account_overrides)
         return account
 
-    async def advance_past_phone_if_disabled(self, user_id: str, settings: Settings) -> dict:
+    async def advance_past_phone_onboarding(self, user_id: str) -> dict:
         return await self.sync_phone_from_auth(type("U", (), {"user_id": user_id})())
 
     async def record_check_started(self, user_id: str) -> dict:

@@ -21,7 +21,7 @@ from ..redis_store import JobStore, _gemini_call_count_from_response_text
 from ..storage import DecodedFrameUpload, decode_image_base64, upload_frames_parallel
 from ..user_accounts_store import UserAccountsStore
 from ..deps import get_check_first_store, get_job_store, get_user_accounts_store
-from ..helpers import maybe_save_scan_thumbnail, resolve_account_for_user, sync_phone_if_needed
+from ..helpers import maybe_save_scan_thumbnail, resolve_account_for_user
 
 router = APIRouter()
 
@@ -48,7 +48,7 @@ async def _enforce_account_gates(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="user database is not enabled",
         )
-    account = await resolve_account_for_user(auth_user, accounts, settings)
+    account = await resolve_account_for_user(auth_user, accounts)
     assert_account_gates(account, settings)
 
 
@@ -67,8 +67,8 @@ async def upload_frames(
         body = FramesUploadBody.model_validate_json(raw_body)
     except ValidationError as exc:
         raise RequestValidationError(exc.errors()) from exc
-    if auth_user is not None:
-        await sync_phone_if_needed(auth_user, accounts)
+    if auth_user is not None and accounts is not None:
+        await accounts.sync_phone_from_auth(auth_user)
     auth_user_id = await resolve_user_id(body.user_id, auth_user, settings=settings)
     await _enforce_account_gates(auth_user, accounts, settings)
     decoded_frames: list[DecodedFrameUpload] = []
