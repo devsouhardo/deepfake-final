@@ -181,3 +181,12 @@ async def test_process_job_attaches_id_token_when_agent_auth_enabled(monkeypatch
             "headers": {"Authorization": "Bearer fake-token"},
         }
     ]
+
+
+def test_delete_frames_flag_coerces_strings() -> None:
+    for raw in ("", "0", "false", "off", "no", "FALSE "):
+        assert Settings(delete_frames_after_success=raw).delete_frames_after_success is False
+    for raw in ("1", "true", "on", "yes", " TRUE"):
+        assert Settings(delete_frames_after_success=raw).delete_frames_after_success is True
+    assert Settings(delete_frames_after_success=True).delete_frames_after_success is True
+    assert Settings(delete_frames_after_success=False).delete_frames_after_success is False

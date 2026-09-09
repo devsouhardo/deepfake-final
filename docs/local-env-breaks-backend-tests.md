@@ -41,8 +41,15 @@ are ignored and are not authoritative. Run the suite with no `.env` present. If 
 is genuinely needed to run the real stack, generate it from Doppler rather than hand-maintaining
 it, and treat it as disposable. Recorded in `CLAUDE.md`.
 
-The durable fix — pinning `env_file=None` under test, or a fixture that isolates the
-environment — is not filed as an audit child. It belongs to whoever next touches `config.py`.
+## Resolved (2026-09-09, #128)
+
+`Settings` no longer reads `.env` at all: both the redundant `load_dotenv()` call and
+`SettingsConfigDict(env_file=".env", ...)` are gone, and `python-dotenv` is off the backend's
+dependency list. Configuration now reaches the process only through injected env —
+`doppler run` in CI and deploys, and `scripts/start.sh`, which already `set -a`-sources
+`backend/.env` into the environment before launching, so the local flow is unchanged. A stray
+local `.env` can no longer alter a test run.
 
 ## Timeline
+2026-09-09 | closed by #128 — `env_file` dropped alongside `load_dotenv()`; a local `.env` is now inert for `Settings`, reachable only via a shell that exports it.
 2026-09-07 | audit-remediation wave 1 setup — found while establishing a baseline before fanning out subagents; confirmed by moving `.env` aside and re-running.
