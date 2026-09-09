@@ -2,15 +2,12 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from dotenv import load_dotenv
-from pydantic import AliasChoices, Field, field_validator, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-load_dotenv()
 
 
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(env_file=".env", extra="ignore", populate_by_name=True)
+    model_config = SettingsConfigDict(extra="ignore", populate_by_name=True)
 
     backend_host: str = Field(default="0.0.0.0", alias="BACKEND_HOST")
     backend_port: int = Field(default=8003, alias="BACKEND_PORT")
@@ -61,7 +58,7 @@ class Settings(BaseSettings):
         default=8,
         ge=1,
         le=20,
-        validation_alias=AliasChoices("GCS_IO_CONCURRENCY", "S3_IO_CONCURRENCY"),
+        validation_alias="GCS_IO_CONCURRENCY",
     )
 
     agent_base_url: str = Field(default="http://127.0.0.1:8002", alias="AGENT_BASE_URL")
@@ -131,34 +128,18 @@ class Settings(BaseSettings):
     daily_limit_trial: int = Field(default=5, ge=0, alias="DAILY_LIMIT_TRIAL")
     daily_limit_paid: int = Field(default=100, ge=0, alias="DAILY_LIMIT_PAID")
     daily_limit_free: int = Field(default=3, ge=0, alias="DAILY_LIMIT_FREE")
-    phone_verification_required: bool = Field(
-        default=False,
-        alias="PHONE_VERIFICATION_REQUIRED",
-    )
 
     @field_validator(
         "check_first_enabled",
         "user_db_enabled",
         "database_use_transaction_pooler",
-        "phone_verification_required",
         "agent_auth_enabled",
         "pubsub_local_pull",
+        "delete_frames_after_success",
         mode="before",
     )
     @classmethod
     def _coerce_bool_flags(cls, v: object) -> bool:
-        if isinstance(v, bool):
-            return v
-        if isinstance(v, str):
-            lo = v.strip().lower()
-            if lo in {"0", "false", "no", "off", ""}:
-                return False
-            return lo in {"1", "true", "yes", "on"}
-        return bool(v)
-
-    @field_validator("delete_frames_after_success", mode="before")
-    @classmethod
-    def _coerce_delete_frames(cls, v: object) -> bool:
         if isinstance(v, bool):
             return v
         if isinstance(v, str):

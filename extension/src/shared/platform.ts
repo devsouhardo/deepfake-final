@@ -1,25 +1,32 @@
 import type { Platform } from './types';
 
-const SUPPORTED_VIDEO_HOSTS = new Set([
-  'x.com',
-  'www.x.com',
-  'twitter.com',
-  'www.twitter.com',
-  'youtube.com',
-  'www.youtube.com',
-  'm.youtube.com',
-  'youtu.be',
-  'tiktok.com',
-  'www.tiktok.com',
-  'm.tiktok.com'
-]);
+// The one host list. Adding a host means adding a line here and nothing else.
+const HOST_PLATFORM: Record<string, Platform> = {
+  'x.com': 'twitter',
+  'www.x.com': 'twitter',
+  'twitter.com': 'twitter',
+  'www.twitter.com': 'twitter',
+  'youtube.com': 'youtube',
+  'www.youtube.com': 'youtube',
+  'm.youtube.com': 'youtube',
+  'youtu.be': 'youtube',
+  'tiktok.com': 'tiktok',
+  'www.tiktok.com': 'tiktok',
+  'm.tiktok.com': 'tiktok'
+};
+
+const PLATFORM_LABEL: Record<string, string> = {
+  youtube: 'YouTube',
+  twitter: 'Twitter / X',
+  tiktok: 'TikTok'
+};
 
 export function buildVideoUuid(platform: Platform, videoId: string): string {
   return `${platform}:${videoId}`;
 }
 
 export function isSupportedVideoHost(hostname: string): boolean {
-  return SUPPORTED_VIDEO_HOSTS.has(hostname.toLowerCase());
+  return hostname.toLowerCase() in HOST_PLATFORM;
 }
 
 export function isSupportedVideoPageUrl(raw: string): boolean {
@@ -30,35 +37,8 @@ export function isSupportedVideoPageUrl(raw: string): boolean {
   }
 }
 
-export function inferPlatformFromUrls(...candidateUrls: string[]): Platform {
-  for (const raw of candidateUrls) {
-    try {
-      const host = new URL(raw).hostname.toLowerCase();
-      if (host === 'x.com' || host === 'www.x.com' || host === 'twitter.com' || host === 'www.twitter.com') {
-        return 'twitter';
-      }
-      if (host === 'tiktok.com' || host === 'www.tiktok.com' || host === 'm.tiktok.com') {
-        return 'tiktok';
-      }
-      if (
-        host === 'youtube.com' ||
-        host === 'www.youtube.com' ||
-        host === 'm.youtube.com' ||
-        host === 'youtu.be'
-      ) {
-        return 'youtube';
-      }
-    } catch {
-      // Ignore invalid URLs.
-    }
-  }
-  return 'youtube';
-}
-
 export function platformDisplayName(platform: Platform): string {
-  if (platform === 'youtube') return 'YouTube';
-  if (platform === 'twitter') return 'Twitter / X';
-  return 'TikTok';
+  return PLATFORM_LABEL[platform] ?? platform;
 }
 
 export function platformLabelFromUuid(videoUuid: string, platformName: string | null): string {
@@ -66,8 +46,5 @@ export function platformLabelFromUuid(videoUuid: string, platformName: string | 
     return platformName;
   }
   const prefix = videoUuid.split(':')[0]?.toLowerCase();
-  if (prefix === 'youtube') return 'YouTube';
-  if (prefix === 'twitter') return 'Twitter / X';
-  if (prefix === 'tiktok') return 'TikTok';
-  return prefix ?? 'Video';
+  return PLATFORM_LABEL[prefix ?? ''] ?? prefix ?? 'Video';
 }

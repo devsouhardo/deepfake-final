@@ -9,8 +9,7 @@ import {
   AGENT_BATCH_TIMEOUT_MS,
   BACKEND_BASE,
   SUPABASE_ANON_KEY,
-  SUPABASE_URL,
-  USE_BACKEND_ORCHESTRATOR
+  SUPABASE_URL
 } from '../shared/config';
 import { buildVideoUuid, platformDisplayName } from '../shared/platform';
 import { debugLog } from '../shared/debug';
@@ -149,10 +148,6 @@ async function getBackendUserId(): Promise<string> {
 }
 
 export async function postCheckStart(payload: CheckStartPayload): Promise<CheckStartServiceResponse> {
-  if (!USE_BACKEND_ORCHESTRATOR) {
-    return { ok: false, skipped: true };
-  }
-
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 15000);
   try {
@@ -245,9 +240,6 @@ export async function fetchCheckFirst(
   videoUuid: string,
   url?: string
 ): Promise<CheckFirstRecord | null> {
-  if (!USE_BACKEND_ORCHESTRATOR) {
-    return null;
-  }
   const encoded = encodeURIComponent(videoUuid);
   let endpoint = `${BACKEND_BASE}/v1/check-first/${encoded}`;
   if (!videoUuid && url) {

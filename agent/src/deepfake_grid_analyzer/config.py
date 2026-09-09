@@ -120,7 +120,7 @@ def _parse_request_deadline_seconds(request_timeout_seconds: int) -> float:
 
 
 def _parse_gcs_io_concurrency() -> int:
-    raw = os.getenv("GCS_IO_CONCURRENCY", os.getenv("S3_IO_CONCURRENCY", "8")).strip()
+    raw = os.getenv("GCS_IO_CONCURRENCY", "8").strip()
     try:
         value = int(raw)
     except ValueError as exc:

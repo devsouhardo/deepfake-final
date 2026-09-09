@@ -5,7 +5,6 @@ import type {
   VideoMetadataMessage,
   VideoMetadataPayload
 } from '../shared/types';
-import { USE_BACKEND_ORCHESTRATOR } from '../shared/config';
 import { debugLog } from '../shared/debug';
 import { buildVideoUuid, getActiveAdapter, getAdapter } from './platforms';
 import {
@@ -41,7 +40,6 @@ import {
 import {
   applyCheckFirstCachedState,
   authorizeCheckStartWithCache,
-  lookupCheckFirstFromBackend,
   prefetchCheckFirst,
   sendRuntimeMessage,
   sleep,
@@ -191,35 +189,33 @@ export async function authorizeShortsFrameSending(
   session: FrameCaptureSession,
   media: HTMLVideoElement
 ): Promise<boolean> {
-  if (USE_BACKEND_ORCHESTRATOR) {
-    const startOutcome = await authorizeCheckStartWithCache(media, session.metadata, session.platform, session.scanId);
-    if (startOutcome === 'gated') {
-      const contentIdentity = session.contentIdentity;
-      upsertIdentityState(contentIdentity, {
-        status: 'error',
-        result: {
-          trustLevel: 'gray',
-          label: 'Setup required',
-          reason: 'Complete setup in the ODIN side panel.',
-          source: 'account-gate'
-        },
-        startedAt: Date.now(),
-        requestId: contentStore.nextVerificationRequestId,
-        lastMediaRef: media
-      });
-      syncActiveStateFromVisibleMedia(contentIdentity);
-      stopFrameCaptureSession('account-gate');
-      return false;
-    }
+  const startOutcome = await authorizeCheckStartWithCache(media, session.metadata, session.platform, session.scanId);
+  if (startOutcome === 'gated') {
+    const contentIdentity = session.contentIdentity;
+    upsertIdentityState(contentIdentity, {
+      status: 'error',
+      result: {
+        trustLevel: 'gray',
+        label: 'Setup required',
+        reason: 'Complete setup in the ODIN side panel.',
+        source: 'account-gate'
+      },
+      startedAt: Date.now(),
+      requestId: contentStore.nextVerificationRequestId,
+      lastMediaRef: media
+    });
+    syncActiveStateFromVisibleMedia(contentIdentity);
+    stopFrameCaptureSession('account-gate');
+    return false;
+  }
 
-    if (startOutcome && startOutcome !== 'skipped' && startOutcome.found && startOutcome.verifyResult) {
-      applyCheckFirstCachedState(media, session.metadata, session.contentIdentity, startOutcome);
-      if (startOutcome.verifyResult.skipFrameCapture) {
-        markFrameCaptureCompleted(session.metadata);
-        pushAnalysisPillFact(odinPillRemembered());
-        stopFrameCaptureSession('check-first-cache');
-        return false;
-      }
+  if (startOutcome && startOutcome.found && startOutcome.verifyResult) {
+    applyCheckFirstCachedState(media, session.metadata, session.contentIdentity, startOutcome);
+    if (startOutcome.verifyResult.skipFrameCapture) {
+      markFrameCaptureCompleted(session.metadata);
+      pushAnalysisPillFact(odinPillRemembered());
+      stopFrameCaptureSession('check-first-cache');
+      return false;
     }
   }
 
@@ -265,45 +261,32 @@ export async function authorizeRegularVideoFrameSending(
   media: HTMLVideoElement,
   metadata: VideoMetadataPayload
 ): Promise<boolean> {
-  if (USE_BACKEND_ORCHESTRATOR) {
-    const startOutcome = await authorizeCheckStartWithCache(media, metadata, session.platform, session.scanId);
-    if (startOutcome === 'gated') {
-      const contentIdentity = session.contentIdentity;
-      upsertIdentityState(contentIdentity, {
-        status: 'error',
-        result: {
-          trustLevel: 'gray',
-          label: 'Setup required',
-          reason: 'Complete setup in the ODIN side panel.',
-          source: 'account-gate'
-        },
-        startedAt: Date.now(),
-        requestId: contentStore.nextVerificationRequestId,
-        lastMediaRef: media
-      });
-      syncActiveStateFromVisibleMedia(contentIdentity);
-      stopFrameCaptureSession('account-gate');
+  const startOutcome = await authorizeCheckStartWithCache(media, metadata, session.platform, session.scanId);
+  if (startOutcome === 'gated') {
+    const contentIdentity = session.contentIdentity;
+    upsertIdentityState(contentIdentity, {
+      status: 'error',
+      result: {
+        trustLevel: 'gray',
+        label: 'Setup required',
+        reason: 'Complete setup in the ODIN side panel.',
+        source: 'account-gate'
+      },
+      startedAt: Date.now(),
+      requestId: contentStore.nextVerificationRequestId,
+      lastMediaRef: media
+    });
+    syncActiveStateFromVisibleMedia(contentIdentity);
+    stopFrameCaptureSession('account-gate');
+    return false;
+  }
+  if (startOutcome && startOutcome.found && startOutcome.verifyResult) {
+    applyCheckFirstCachedState(media, metadata, session.contentIdentity, startOutcome);
+    if (startOutcome.verifyResult.skipFrameCapture) {
+      markFrameCaptureCompleted(metadata);
+      pushAnalysisPillFact(odinPillRemembered());
+      stopFrameCaptureSession('check-first-cache');
       return false;
-    }
-    if (startOutcome && startOutcome !== 'skipped' && startOutcome.found && startOutcome.verifyResult) {
-      applyCheckFirstCachedState(media, metadata, session.contentIdentity, startOutcome);
-      if (startOutcome.verifyResult.skipFrameCapture) {
-        markFrameCaptureCompleted(metadata);
-        pushAnalysisPillFact(odinPillRemembered());
-        stopFrameCaptureSession('check-first-cache');
-        return false;
-      }
-    }
-  } else {
-    const checkFirstLookup = await lookupCheckFirstFromBackend(metadata, session.platform);
-    if (checkFirstLookup?.found && checkFirstLookup.verifyResult) {
-      applyCheckFirstCachedState(media, metadata, session.contentIdentity, checkFirstLookup);
-      if (checkFirstLookup.verifyResult.skipFrameCapture) {
-        markFrameCaptureCompleted(metadata);
-        pushAnalysisPillFact(odinPillRemembered());
-        stopFrameCaptureSession('check-first-cache');
-        return false;
-      }
     }
   }
 
@@ -462,49 +445,6 @@ export async function sendVideoMetadataMessage(payload: VideoMetadataPayload): P
 }
 
 
-export async function captureVideoFrameBlob(media: HTMLVideoElement): Promise<Blob | null> {
-  try {
-    const width = media.videoWidth;
-    const height = media.videoHeight;
-    if (!width || !height) {
-      return null;
-    }
-
-    const canvas = document.createElement('canvas');
-    canvas.width = contentStore.FRAME_CAPTURE_WIDTH;
-    canvas.height = contentStore.FRAME_CAPTURE_HEIGHT;
-
-    const canvasCtx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!canvasCtx) {
-      return null;
-    }
-
-    canvasCtx.imageSmoothingEnabled = true;
-    canvasCtx.imageSmoothingQuality = 'high';
-    canvasCtx.fillStyle = '#000000';
-    canvasCtx.fillRect(0, 0, canvas.width, canvas.height);
-
-    const scale = Math.min(canvas.width / width, canvas.height / height);
-    const drawWidth = Math.round(width * scale);
-    const drawHeight = Math.round(height * scale);
-    const left = Math.round((canvas.width - drawWidth) / 2);
-    const top = Math.round((canvas.height - drawHeight) / 2);
-    canvasCtx.drawImage(media, left, top, drawWidth, drawHeight);
-
-    return await new Promise<Blob | null>((resolve) => {
-      canvas.toBlob(
-        (blob) => resolve(blob),
-        'image/jpeg',
-        contentStore.FRAME_CAPTURE_JPEG_QUALITY
-      );
-    });
-  } catch (err) {
-    console.warn('[ODIN] Failed to capture frame blob:', err);
-    return null;
-  }
-}
-
-
 export function captureVideoFrameDataUrl(media: HTMLVideoElement): { dataUrl: string; mimeType: string; sizeBytes: number } | null {
   try {
     const width = media.videoWidth;
@@ -543,22 +483,6 @@ export function captureVideoFrameDataUrl(media: HTMLVideoElement): { dataUrl: st
     console.warn('[ODIN] Failed to capture frame data URL:', err);
     return null;
   }
-}
-
-
-export async function blobToDataUrl(blob: Blob): Promise<string> {
-  return await new Promise<string>((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') {
-        resolve(reader.result);
-        return;
-      }
-      reject(new Error('Frame blob could not be converted to a data URL.'));
-    };
-    reader.onerror = () => reject(reader.error ?? new Error('Frame blob read failed.'));
-    reader.readAsDataURL(blob);
-  });
 }
 
 

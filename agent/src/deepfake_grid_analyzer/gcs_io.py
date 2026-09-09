@@ -5,7 +5,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Any
 
-from deepfake_common import create_gcs_client, gcs_config_from_settings, io_worker_count
+from deepfake_common import create_gcs_client, io_worker_count
 
 from .config import Settings
 
@@ -38,16 +38,16 @@ class GCSDownloadError(Exception):
 
 
 def download_object_bytes(object_key: str, settings: Settings) -> bytes:
-    config = gcs_config_from_settings(settings)
-    if not config.bucket:
+    bucket = str(settings.gcs_bucket or "").strip()
+    if not bucket:
         raise GCSDownloadError("GCS is not configured (GCS_BUCKET)")
     if not object_key or not object_key.strip():
         raise GCSDownloadError("object_key is empty")
     client = create_gcs_client()
     try:
-        body = client.bucket(config.bucket).blob(object_key.strip()).download_as_bytes()
+        body = client.bucket(bucket).blob(object_key.strip()).download_as_bytes()
     except Exception as exc:  # pragma: no cover - GCS errors vary
-        raise GCSDownloadError(f"Failed to download gs://{config.bucket}/{object_key}: {exc}") from exc
+        raise GCSDownloadError(f"Failed to download gs://{bucket}/{object_key}: {exc}") from exc
     if not isinstance(body, (bytes, bytearray)):
         raise GCSDownloadError("GCS response body was not bytes")
     return bytes(body)

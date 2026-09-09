@@ -251,11 +251,6 @@ export function getTikTokItemByAwemeId(awemeId: string): TikTokFeedItem | null {
   return entry.item;
 }
 
-export function getTikTokCacheSize(): number {
-  pruneCache();
-  return cacheByAwemeId.size;
-}
-
 export function resolveTikTokFeedUrl(
   media: HTMLVideoElement,
   options?: { awemeIdHint?: string | null }

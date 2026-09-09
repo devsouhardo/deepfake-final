@@ -85,3 +85,22 @@ last successful one. Verified live against a real Redis + real FastAPI app at bo
 function and HTTP-route level. Every issue this audit ever produced is now closed.
 Refs: domains/audit-remediation/README.md, evidence/111-total-gemini-call-count-verification.md,
 PR #112, issue #111.
+
+## 2026-09-09 · complexity-pruning loop created + first run · #ops
+What: New loop owning the ponytail-audit lifecycle — sweep for over-engineering, file it, work
+the board to zero. Distinct from the complete audit-remediation loop (#87, correctness); this
+one's criterion is complexity and dead weight only. First run read the #115 board live: all 15
+issues still OPEN and `chore/ponytail-audit-115` unpushed at 9 commits, so wave 1's 14 children
+are implemented but unlanded. Also swept Doppler and found CHECK_FIRST_ENABLED/USER_DB_ENABLED
+set in none of the four configs, correcting #115's stale "prd sets both". #115's end-to-end
+acceptance criterion has NOT been run against a live stack and is carried as a backlog item.
+Refs: domains/complexity-pruning/README.md (new), issue #115, branch chore/ponytail-audit-115.
+
+## 2026-09-09 · ponytail-audit #115 wave 1 up for review as PR #130 · #ops
+What: All 14 children of #115 implemented and pushed as PR #130 to dev, CI green 10/10.
+First CI run failed on the extension suite — #117's new load-time VITE_BACKEND_BASE throw
+passed locally only because extension/.env exists, the same local-env-masks-CI trap the
+backend already had documented. Pinned the var in vitest.config.ts. #123 is excluded from the
+PR's closes list: its client swap was refused on evidence and it needs a decision. #115's
+end-to-end acceptance criterion remains unrun against a live stack.
+Refs: domains/complexity-pruning/README.md, PR #130, issue #115.

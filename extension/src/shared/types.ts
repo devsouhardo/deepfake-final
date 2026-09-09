@@ -174,7 +174,6 @@ export type CheckStartServiceResponse =
     }
   | {
       ok: false;
-      skipped?: boolean;
       error?: string;
     };
 

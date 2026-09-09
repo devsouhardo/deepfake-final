@@ -29,7 +29,7 @@ async def get_my_account(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="user database is not enabled",
         )
-    account = await resolve_account_for_user(user, accounts, settings)
+    account = await resolve_account_for_user(user, accounts)
     return account_to_response(account, settings)
 
 

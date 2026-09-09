@@ -18,18 +18,7 @@ class GateError(HTTPException):
 
 
 def assert_account_gates(account: dict[str, Any], settings: Settings) -> None:
-    if settings.phone_verification_required:
-        if not account.get("phone_verified_at"):
-            raise GateError(
-                "phone_required",
-                "Phone verification is required before checking videos.",
-            )
-
-        onboarding = account.get("onboarding_status")
-        if onboarding == "phone_required":
-            raise GateError("phone_required", "Complete phone verification in onboarding.")
-    else:
-        onboarding = account.get("onboarding_status")
+    onboarding = account.get("onboarding_status")
 
     if onboarding == "card_required":
         raise GateError("card_required", "Add a payment method to start your trial.")

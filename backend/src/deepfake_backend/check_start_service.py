@@ -84,6 +84,11 @@ async def execute_check_start(
             account = account_row_to_dict(account_row)
             account = _maybe_reset_daily(account, today)
 
+            # Kept deliberately after the phone gate was removed (#121): this
+            # transaction is where an account first gets INSERTed, and this UPDATE is
+            # the only thing that backfills its identity columns -- email, full_name,
+            # phone_number -- from the JWT on that path. The onboarding advance below
+            # now happens unconditionally, so what survives here is the data write.
             if not account.get("phone_verified_at"):
                 phone_confirmed = bool(
                     auth_user.phone
@@ -120,10 +125,7 @@ async def execute_check_start(
                     account = account_row_to_dict(account_row)  # type: ignore[arg-type]
                     account = _maybe_reset_daily(account, today)
 
-            if (
-                not settings.phone_verification_required
-                and account.get("onboarding_status") == "phone_required"
-            ):
+            if account.get("onboarding_status") == "phone_required":
                 await conn.execute(
                     """
                     UPDATE public.user_accounts SET

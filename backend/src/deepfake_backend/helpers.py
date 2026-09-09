@@ -18,24 +18,14 @@ from .user_video_checks_store import UserVideoChecksStore
 logger = logging.getLogger(__name__)
 
 
-async def sync_phone_if_needed(
-    user: AuthUser,
-    accounts: UserAccountsStore | None,
-) -> dict[str, Any] | None:
-    if accounts is None:
-        return None
-    return await accounts.sync_phone_from_auth(user)
-
-
 async def resolve_account_for_user(
     user: AuthUser,
     accounts: UserAccountsStore,
-    settings: Settings,
 ) -> dict[str, Any]:
-    account = await sync_phone_if_needed(user, accounts)
+    account = await accounts.sync_phone_from_auth(user)
     if not account:
         raise HTTPException(status_code=404, detail="account not found")
-    return await accounts.advance_past_phone_if_disabled(user.user_id, settings)
+    return await accounts.advance_past_phone_onboarding(user.user_id)
 
 
 def account_to_response(account: dict[str, Any], settings: Settings) -> AccountResponse:
@@ -45,7 +35,6 @@ def account_to_response(account: dict[str, Any], settings: Settings) -> AccountR
         email=account.get("email"),
         phone_number=account.get("phone_number"),
         phone_verified_at=account.get("phone_verified_at"),
-        phone_verification_required=settings.phone_verification_required,
         onboarding_status=account.get("onboarding_status", "phone_required"),
         payment_status=account.get("payment_status", "trialing"),
         access_status=access,

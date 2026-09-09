@@ -110,7 +110,7 @@ Redis), and the gcloud CLI if you want a real Pub/Sub emulator.
 (cd common && uv sync --extra dev) && (cd agent && uv sync --extra dev) && (cd backend && uv sync --extra dev)
 cp agent/.env.example agent/.env         # set GEMINI_API_KEY
 cp backend/.env.example backend/.env     # set Supabase/Stripe, leave CHECK_FIRST_ENABLED=false to skip Postgres
-scripts/start.sh                         # or: scripts/docker-up.sh for the full compose stack
+scripts/start.sh                         # or: docker compose up -d for the full compose stack
 
 # Extension
 cd extension && pnpm install
@@ -154,7 +154,23 @@ The agent talks to Gemini one of two ways:
   **not** carry over between the two — see [`GCP_DEPLOY.md`](GCP_DEPLOY.md)'s Amendments section
   for the current production model.
 
-Horizontal agent scaling in compose: `docker compose -f docker-compose.yml -f docker-compose.scale.yml up --scale agent=4`.
+### The compose stack
+
+`docker compose up -d` brings up Redis, the agent, the backend, and the landing page on these host
+ports:
+
+| Service | Host address |
+|---|---|
+| Redis   | `redis://127.0.0.1:6379` |
+| Agent   | `http://127.0.0.1:8002` |
+| Backend | `http://127.0.0.1:8003` |
+| Landing | `http://127.0.0.1:8081` |
+
+Set `VITE_BACKEND_BASE=http://127.0.0.1:8003` in the extension when using it. After a code change,
+`docker compose build backend agent && docker compose up -d`.
+
+Running several agent replicas locally is not supported — production is Cloud Run, which load
+balances and autoscales itself (`scripts/gcp-deploy.sh`).
 
 ## Testing
 

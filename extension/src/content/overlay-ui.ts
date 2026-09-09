@@ -545,40 +545,6 @@ export function normalizeCardResult(result: VerifyResult): VerifyResult {
 }
 
 
-export function mediaIntersectsViewport(media: MediaElement): boolean {
-  const rect = media.getBoundingClientRect();
-  return (
-    rect.width > 0 &&
-    rect.height > 0 &&
-    rect.bottom > 0 &&
-    rect.right > 0 &&
-    rect.top < window.innerHeight &&
-    rect.left < window.innerWidth
-  );
-}
-
-
-export function positionStatusDot(media: MediaElement, dot: HTMLButtonElement): void {
-  if (!media.isConnected) {
-    dot.style.display = 'none';
-    return;
-  }
-
-  const rect = media.getBoundingClientRect();
-  
-  // Calculate position, clamping to viewport to keep dot visible
-  let left = rect.right - 40;
-  let top = rect.top + 8;
-  
-  // Clamp to viewport bounds
-  left = Math.max(Math.min(left, window.innerWidth - 40), 4);
-  top = Math.max(Math.min(top, window.innerHeight - 40), 4);
-
-  dot.style.display = 'block';
-  setFixedTranslate(dot, left, top);
-}
-
-
 export function positionStatusTooltip(media: MediaElement, tooltip: HTMLDivElement): void {
   if (!media.isConnected) {
     tooltip.style.display = 'none';

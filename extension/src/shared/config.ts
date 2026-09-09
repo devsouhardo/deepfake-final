@@ -1,10 +1,15 @@
-/** Unified backend/agent URL policy for SW and sidepanel. */
+/** Unified backend URL policy for SW and sidepanel. */
 const rawBackendBase = (import.meta.env.VITE_BACKEND_BASE ?? '').trim();
 
-export const BACKEND_BASE = rawBackendBase || 'http://127.0.0.1:8003';
-export const AGENT_BASE = (import.meta.env.VITE_AGENT_BASE ?? 'http://127.0.0.1:8002').trim();
-/** True when VITE_BACKEND_BASE is explicitly set (prod orchestrator mode). */
-export const USE_BACKEND_ORCHESTRATOR = rawBackendBase.length > 0;
+if (!rawBackendBase) {
+  // Hard failure at load, not a silent mode switch. Every analysis path runs
+  // through the backend orchestrator; a build without this is misconfigured.
+  throw new Error(
+    'VITE_BACKEND_BASE is not set. The extension cannot run without the orchestrator backend.'
+  );
+}
+
+export const BACKEND_BASE = rawBackendBase;
 
 export const SUPABASE_URL = (import.meta.env.VITE_SUPABASE_URL ?? '').trim();
 export const SUPABASE_ANON_KEY = (import.meta.env.VITE_SUPABASE_ANON_KEY ?? '').trim();

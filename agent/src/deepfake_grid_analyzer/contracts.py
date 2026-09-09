@@ -26,7 +26,6 @@ class FramePayload:
     timestamp_ms: int
     content_type: str
     image_bytes: bytes
-    field_name: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,12 +170,7 @@ def parse_multipart_form(raw_body: bytes, content_type: str) -> tuple[MultipartP
     return tuple(parts)
 
 
-def parse_batch_request(
-    payload: Any,
-    *,
-    frame_bytes_by_field: Mapping[str, bytes] | None = None,
-    frame_content_types_by_field: Mapping[str, str] | None = None,
-) -> BatchAnalysisRequest:
+def parse_batch_request(payload: Any) -> BatchAnalysisRequest:
     data = _require_mapping(payload, "request payload")
 
     request_id = _require_str(data, "request_id")
@@ -191,37 +185,15 @@ def parse_batch_request(
         raise ValidationError("frames must be a non-empty array")
 
     frames: list[FramePayload] = []
-    referenced_field_names: set[str] = set()
     expected_frame_number = batch_start_frame
     for index, raw_frame in enumerate(raw_frames):
         frame_data = _require_mapping(raw_frame, f"frames[{index}]")
         frame_number = _require_int(frame_data, "frame_number", min_value=1)
         timestamp_ms = _require_int(frame_data, "timestamp_ms", min_value=0)
 
-        field_name: str | None = None
-        if frame_bytes_by_field is None:
-            content_type = _require_str(frame_data, "content_type")
-            image_base64 = _require_str(frame_data, "image_base64")
-            image_bytes = _decode_base64(image_base64, field="image_base64")
-        else:
-            field_name = _require_str(frame_data, "field_name")
-            if field_name in referenced_field_names:
-                raise ValidationError("frames must not reference the same field_name more than once")
-            referenced_field_names.add(field_name)
-
-            if field_name not in frame_bytes_by_field:
-                raise ValidationError(f"missing multipart frame part: {field_name}")
-            image_bytes = frame_bytes_by_field[field_name]
-            if not image_bytes:
-                raise ValidationError(f"multipart frame part is empty: {field_name}")
-
-            raw_content_type = frame_data.get("content_type")
-            if raw_content_type is not None:
-                if not isinstance(raw_content_type, str) or not raw_content_type.strip():
-                    raise ValidationError("content_type must be a non-empty string when provided")
-                content_type = raw_content_type.strip()
-            else:
-                content_type = (frame_content_types_by_field or {}).get(field_name, "application/octet-stream")
+        content_type = _require_str(frame_data, "content_type")
+        image_base64 = _require_str(frame_data, "image_base64")
+        image_bytes = _decode_base64(image_base64, field="image_base64")
 
         if frame_number != expected_frame_number:
             raise ValidationError("frames must use continuous global frame numbers")
@@ -232,13 +204,9 @@ def parse_batch_request(
                 timestamp_ms=timestamp_ms,
                 content_type=content_type,
                 image_bytes=image_bytes,
-                field_name=field_name,
             )
         )
         expected_frame_number += 1
-
-    if frame_bytes_by_field is not None and set(frame_bytes_by_field) != referenced_field_names:
-        raise ValidationError("multipart frame parts must match metadata field_name values exactly")
 
     if len(frames) != frame_count:
         raise ValidationError("frame_count must match the number of frames")
@@ -308,33 +276,4 @@ def parse_multipart_audio_request(raw_body: bytes, content_type: str) -> AudioAn
         video_uuid=video_uuid,
         audio_bytes=audio_bytes,
         mime_type=mime_type,
-    )
-
-
-def parse_multipart_batch_request(raw_body: bytes, content_type: str) -> BatchAnalysisRequest:
-    parts = parse_multipart_form(raw_body, content_type)
-
-    metadata_payload: bytes | None = None
-    frame_bytes_by_field: dict[str, bytes] = {}
-    frame_content_types_by_field: dict[str, str] = {}
-
-    for part in parts:
-        if part.name == "metadata":
-            metadata_payload = part.payload
-            continue
-        frame_bytes_by_field[part.name] = part.payload
-        frame_content_types_by_field[part.name] = part.content_type
-
-    if metadata_payload is None:
-        raise ValidationError("multipart request must include metadata part")
-
-    try:
-        metadata = json.loads(metadata_payload.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise ValidationError("metadata part must be valid UTF-8 JSON") from exc
-
-    return parse_batch_request(
-        metadata,
-        frame_bytes_by_field=frame_bytes_by_field,
-        frame_content_types_by_field=frame_content_types_by_field,
     )

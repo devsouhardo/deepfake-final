@@ -121,28 +121,6 @@ async def get_optional_auth_user(
         return None
     claims = _decode_supabase_token(credentials.credentials, settings)
     return claims_to_auth_user(claims)
-
-
-def phone_from_claims(claims: dict[str, Any]) -> tuple[str | None, bool]:
-    phone = claims.get("phone")
-    if isinstance(phone, str) and phone.strip():
-        verified = bool(
-            claims.get("phone_confirmed")
-            or claims.get("phone_verified")
-        )
-        return phone.strip(), verified
-    user_metadata = claims.get("user_metadata")
-    if isinstance(user_metadata, dict):
-        meta_phone = user_metadata.get("phone")
-        if isinstance(meta_phone, str) and meta_phone.strip():
-            verified = bool(
-                user_metadata.get("phone_verified")
-                or user_metadata.get("phone_confirmed_at")
-            )
-            return meta_phone.strip(), verified
-    return None, False
-
-
 async def require_auth_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
     settings: Settings = Depends(get_settings),

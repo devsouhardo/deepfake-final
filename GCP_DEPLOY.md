@@ -92,8 +92,8 @@ extension ──HTTPS──> Cloud Run: backend (public, min=1, CPU always on)
 landing ────HTTPS──> Cloud Run: landing (public, min=0)
 ```
 
-The `nginx-agent-lb` service is dropped on GCP — Cloud Run does that load balancing itself.
-`docker-compose*.yml` and `nginx/` stay for local dev, untouched.
+Cloud Run does the agent load balancing itself. `docker-compose.yml` stays for local dev,
+untouched — it runs a single agent with its port exposed directly.
 
 ---
 
@@ -342,8 +342,6 @@ gcloud run deploy odin-backend --image=$REPO/backend:$TAG --region=us-central1 \
 
 Note the backend→agent hop uses `httpx` with a 130 s timeout and the extension matches it
 (`AGENT_BATCH_TIMEOUT_MS = 130_000`), so the agent's 300 s Cloud Run timeout has ample headroom.
-(Aside: `nginx/agent-lb.conf` sets `proxy_read_timeout 120s`, *under* the 130 s client budget —
-a latent local-dev bug. Cloud Run doesn't use that file, but bump it to 140 s while you're here.)
 
 Grant the invoker binding so backend can reach the internal agent:
 
