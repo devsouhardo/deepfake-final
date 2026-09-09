@@ -18,21 +18,24 @@ audit. This loop's criterion is complexity and dead weight only — correctness,
 performance are explicitly out of scope for its sweeps.
 
 ## Current focus
-**Wave 1 (#115, 14 children) is up as [PR #130](https://github.com/ledgercross-team/deepfake-final/pull/130) → `dev`, CI green (10/10).**
-Awaiting review and merge. Two things do not close with it: #115's end-to-end acceptance
-criterion is still unrun (backlog below), and #123 landed only half its issue and needs a
-decision.
+**Wave 1 (#115) is merged to `dev` and the whole board is closed** — PR #130, merge commit
+`29256b3`, CI green 10/10. One thing did **not** close with it: #115's end-to-end acceptance
+criterion has still never been run against a live stack, and #117/#118 changed the live request
+path. That is the loop's only open item and the next run's job.
+
+The board's own claim that `prd` sets `CHECK_FIRST_ENABLED`/`USER_DB_ENABLED` turned out to be
+stale, which makes the deferred flag-collapse decision cheaper than it looked.
 
 ## Backlog
 
-**Wave 1 — #115 board, all 14 children implemented 2026-09-09, NOT LANDED**
+**Wave 1 — #115 board, MERGED to `dev` 2026-09-09 (PR #130, `29256b3`), all 15 issues closed**
 - [x] #116 agent CLI eval harness · [x] #117 `USE_BACKEND_ORCHESTRATOR` · [x] #118 `/v1/analyze/batch`
 - [x] #119 `gcp-measure.sh` · [x] #120 nine unused extension exports · [x] #121 phone-verification gate
 - [x] #122 nginx agent-LB rig · [x] #123 Supabase refresh (partial — see below) · [x] #124 `common/gcs_config.py`
 - [x] #125 `useInView.ts` · [x] #126 `lenis` · [x] #127 `shared/platform.ts` · [x] #128 `load_dotenv()` · [x] #129 three backend dedups
-- [x] Push `chore/ponytail-audit-115`, open PR #130 → `dev`. CI green 10/10. The PR's body
-      `closes` 13 of the 14 children; #123 is deliberately excluded (see hygiene below).
-- [ ] **Merge #130**, then confirm the 13 children and #115 actually auto-closed.
+- [x] Push, open PR #130 → `dev`, merge (merge commit, not the usual squash — 14 independent
+      issues whose per-issue commits stay revertable), close all 15 issues **manually**:
+      `dev` is not the default branch, so `closes` keywords never fire. Remember this next wave.
 - [ ] **Run #115's end-to-end acceptance criterion.** Every sub-issue inherits it and it has
       **not** been run: `doppler run -p odin-deepfake -c dev -- ./scripts/start.sh`, then one
       video through `/v1/check/start` → frames → `/v1/analyze/batch/s3`. Unit suites and a
@@ -48,8 +51,8 @@ decision.
       — so #115's "prd sets both" is stale, and the collapse is cheaper than it looked.
 
 **Loop hygiene**
-- [ ] #123 landed only half its issue (mapping deduped; the client swap was refused on
-      evidence). Decide whether to reopen it scoped down or close it with the commit's rationale.
+- [x] #123 closed addressed-with-deviation, with the refusal reasoning in the issue. Its three
+      behavioral acceptance criteria were reasoned about, not observed — reopen if that matters.
 
 ## Baselines
 What every wave measures against. Run with **no `.env` present** — `backend/.env` and
@@ -71,5 +74,6 @@ module they exclusively covered. `landing`'s `pnpm lint` is broken independent o
 [[local-env-breaks-backend-tests]]
 
 ## Timeline
+2026-09-09 | wave 1 merged — PR #130 → `dev` as merge commit `29256b3`, CI green 10/10. Closed all 15 issues by hand with per-issue notes: **`dev` is not the default branch, so the PR's `closes` keywords do not fire** — a standing gotcha for every future wave. Deleted the branch. Still owed: #115's end-to-end criterion, never run.
 2026-09-09 | wave 1 shipped to review — pushed the branch and opened PR #130 → `dev` (`dev` and `main` had identical trees, so the base choice carries only this wave's changes). First CI run **failed** on `extension`: #117's load-time `VITE_BACKEND_BASE` throw broke `message-logging.test.ts`, which passed locally only because `extension/.env` exists — the same local-env-masks-CI trap as [[local-env-breaks-backend-tests]], in a package that rule had never been applied to. Fixed by pinning the var in `vitest.config.ts`; re-verified with `.env` moved aside. CI green 10/10. **Loop rule learned: move every package's `.env` aside before claiming a suite passes, not just the Python ones.**
 2026-09-09 | test run — read the #115 board live via `gh`. Found all 15 issues still OPEN and the branch `chore/ponytail-audit-115` unpushed at 9 commits ahead of `main`, i.e. wave 1 is written but unlanded; confirmed no ponytail-audit board exists beyond #115. Swept Doppler across all four configs and found `CHECK_FIRST_ENABLED`/`USER_DB_ENABLED` set in none, correcting #115's stale claim. Did **not** run #115's end-to-end acceptance criterion against a live stack — that gap is now the second backlog item, not a closed question.

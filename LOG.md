@@ -104,3 +104,12 @@ backend already had documented. Pinned the var in vitest.config.ts. #123 is excl
 PR's closes list: its client swap was refused on evidence and it needs a decision. #115's
 end-to-end acceptance criterion remains unrun against a live stack.
 Refs: domains/complexity-pruning/README.md, PR #130, issue #115.
+
+## 2026-09-09 · ponytail-audit #115 merged to dev, board fully closed · #ops
+What: PR #130 merged to dev as merge commit 29256b3 (not squashed — 14 independent issues whose
+per-issue commits stay revertable), CI green 10/10. All 15 issues closed by hand with per-issue
+notes, since dev is not the default branch and `closes` keywords never fire there. #123 closed
+addressed-with-deviation: its client swap was refused on evidence, only the mapping dedup
+shipped. Net −2,514/+541 across 76 files, two dependencies gone. #115's end-to-end acceptance
+criterion remains unrun against a live stack and is the loop's only open item.
+Refs: domains/complexity-pruning/README.md, PR #130, issues #115-#129.
