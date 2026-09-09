@@ -1,17 +1,22 @@
+import type { Session } from '@supabase/supabase-js';
 import type { SupabaseSessionPayload } from '../../shared/types';
+import { sessionToPayload } from '../auth/session-mapper';
 
-type RefreshResponse = {
-  access_token?: string;
-  refresh_token?: string;
-  expires_in?: number;
-  token_type?: string;
-  user?: {
-    id?: string;
-    email?: string;
-    phone?: string;
-  };
-};
-
+/**
+ * Refreshes the service worker's own session snapshot.
+ *
+ * Deliberately not `supabase.auth.refreshSession()` on the singleton in
+ * `./client.ts` (#123): that client is the side panel's, configured with
+ * `persistSession: true` + `autoRefreshToken: true` against the shared
+ * `odinSupabaseAuthStorage` key. Calling it from the service worker would make
+ * two independent refreshers rotate the same refresh token from two contexts
+ * with no coordination — and since Supabase rotates refresh tokens, whichever
+ * one loses the race gets signed out. The worker keeps its own snapshot under
+ * `odinSupabaseSession` precisely so the two cannot clobber each other.
+ *
+ * The response mapping does go through `sessionToPayload`, so there is one
+ * `Session -> SupabaseSessionPayload` mapping in the codebase, not two.
+ */
 export async function refreshSupabaseSession(
   supabaseUrl: string,
   anonKey: string,
@@ -31,24 +36,19 @@ export async function refreshSupabaseSession(
     return null;
   }
 
-  const data = (await res.json()) as RefreshResponse;
-  if (!data.access_token) {
+  const session = (await res.json()) as Partial<Session>;
+  if (!session.access_token) {
     return null;
   }
 
-  const expiresIn = data.expires_in ?? 3600;
+  const payload = sessionToPayload(session as Session);
+  const expiresIn = payload.expires_in ?? 3600;
   return {
-    access_token: data.access_token,
-    refresh_token: data.refresh_token ?? refreshToken,
-    expires_at: Math.floor(Date.now() / 1000) + expiresIn,
+    ...payload,
+    // Keep the rotated token, but never drop to undefined if the response omits
+    // one; and derive expires_at ourselves when the endpoint leaves it out.
+    refresh_token: payload.refresh_token ?? refreshToken,
     expires_in: expiresIn,
-    token_type: data.token_type,
-    user: data.user
-      ? {
-          id: data.user.id,
-          email: data.user.email,
-          phone: data.user.phone
-        }
-      : undefined
+    expires_at: payload.expires_at ?? Math.floor(Date.now() / 1000) + expiresIn
   };
 }
