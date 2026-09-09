@@ -12,11 +12,9 @@ import {
 } from './components/Sections';
 import { useReducedMotion } from './lib/useReducedMotion';
 import { useReveals } from './lib/useReveals';
-import { useSmoothScroll } from './lib/useSmoothScroll';
 
 export function App() {
   const reduced = useReducedMotion();
-  useSmoothScroll(!reduced);
   useReveals(!reduced);
 
   return (
