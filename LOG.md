@@ -85,3 +85,13 @@ last successful one. Verified live against a real Redis + real FastAPI app at bo
 function and HTTP-route level. Every issue this audit ever produced is now closed.
 Refs: domains/audit-remediation/README.md, evidence/111-total-gemini-call-count-verification.md,
 PR #112, issue #111.
+
+## 2026-09-09 · complexity-pruning loop created + first run · #ops
+What: New loop owning the ponytail-audit lifecycle — sweep for over-engineering, file it, work
+the board to zero. Distinct from the complete audit-remediation loop (#87, correctness); this
+one's criterion is complexity and dead weight only. First run read the #115 board live: all 15
+issues still OPEN and `chore/ponytail-audit-115` unpushed at 9 commits, so wave 1's 14 children
+are implemented but unlanded. Also swept Doppler and found CHECK_FIRST_ENABLED/USER_DB_ENABLED
+set in none of the four configs, correcting #115's stale "prd sets both". #115's end-to-end
+acceptance criterion has NOT been run against a live stack and is carried as a backlog item.
+Refs: domains/complexity-pruning/README.md (new), issue #115, branch chore/ponytail-audit-115.
