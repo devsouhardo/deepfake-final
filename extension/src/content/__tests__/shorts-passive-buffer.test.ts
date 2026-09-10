@@ -97,20 +97,31 @@ class PassiveBufferVideo {
   }
 }
 
-function stubGlobals(): void {
+function stubGlobals(capturable = false): void {
+  let timerId = 0;
+  const canvasContext = {
+    imageSmoothingEnabled: true,
+    imageSmoothingQuality: 'high',
+    fillStyle: '#000000',
+    fillRect: vi.fn(),
+    drawImage: vi.fn()
+  };
   vi.stubGlobal('HTMLVideoElement', PassiveBufferVideo);
   vi.stubGlobal('window', {
     location: { href: 'https://www.youtube.com/shorts/short-id' },
-    setTimeout,
-    clearTimeout,
-    setInterval,
-    clearInterval,
+    setTimeout: vi.fn(() => ++timerId),
+    clearTimeout: vi.fn(),
+    setInterval: vi.fn(() => ++timerId),
+    clearInterval: vi.fn(),
     confirm: vi.fn()
   });
   vi.stubGlobal('document', {
     hidden: false,
     visibilityState: 'visible',
-    createElement: vi.fn(() => ({ getContext: vi.fn(() => null) }))
+    createElement: vi.fn(() => ({
+      getContext: vi.fn(() => (capturable ? canvasContext : null)),
+      toDataURL: vi.fn(() => 'data:image/jpeg;base64,ZmFrZQ==')
+    }))
   });
   vi.stubGlobal('browser', { runtime: { sendMessage: vi.fn() } });
 }
@@ -137,5 +148,36 @@ describe('passive Shorts buffering (#145)', () => {
     expect(media.currentTimeAccesses).toBe(0);
     expect(contentStore.shortsScanSession.active).toBe(false);
     expect(contentStore.shortsScanSession.startedByUser).toBe(false);
+  });
+
+  it('bounds the passive pending frame buffer and tracks only a count', async () => {
+    stubGlobals(true);
+    const { contentStore } = await import('../content-state');
+    const { captureFrameTick, startFrameCaptureSession } = await import('../frame-capture');
+    const media = new PassiveBufferVideo();
+    media.isConnected = true;
+    media.paused = false;
+
+    const session = startFrameCaptureSession(media as unknown as HTMLVideoElement, {
+      url: 'https://www.youtube.com/shorts/short-id',
+      video_id: 'short-id',
+      platform: 'youtube',
+      duration_seconds: 10,
+      publish_date: null,
+      channel_name: null,
+      content_title: null,
+      captured_at: new Date().toISOString()
+    }, { sendAuthorized: false });
+    expect(session).not.toBeNull();
+    if (!session) return;
+
+    await Promise.resolve();
+    for (let i = 0; i < contentStore.FRAME_BATCH_SIZE * 3; i++) {
+      await captureFrameTick(session);
+    }
+
+    expect(session.pendingFrames.length).toBeLessThanOrEqual(contentStore.FRAME_BATCH_SIZE);
+    expect(session.capturedCount).toBe(session.sequence);
+    expect('capturedFrames' in session).toBe(false);
   });
 });

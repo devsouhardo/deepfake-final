@@ -57,6 +57,10 @@ import {
 import { contentStore } from './content-state';
 import type { FrameCaptureSession, VideoFramesBatchRuntimeResponse } from './content-types';
 
+function isDocumentHidden(): boolean {
+  return document.visibilityState === 'hidden';
+}
+
 export function normalizeDurationSeconds(durationSeconds: number): number | null {
   if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) {
     return null;
@@ -72,7 +76,12 @@ export function getVideoTotalSeconds(durationSeconds: number): number {
 
 
 export function scheduleNextCapture(session: FrameCaptureSession, delayMs = contentStore.FRAME_CAPTURE_INTERVAL_MS): void {
-  if (contentStore.activeFrameCaptureSession !== session || session.stopped || session.captureComplete) {
+  if (
+    contentStore.activeFrameCaptureSession !== session ||
+    session.stopped ||
+    session.captureComplete ||
+    isDocumentHidden()
+  ) {
     return;
   }
 
@@ -220,6 +229,7 @@ export async function authorizeShortsFrameSending(
   }
 
   session.sendAuthorized = true;
+  startAudioCapture(session.scanId, session.metadata.video_id, session.platform, media);
   contentStore.shortsScanSession.active = true;
   contentStore.shortsScanSession.startedByUser = true;
   contentStore.shortsScanSession.platform = session.platform;
@@ -291,6 +301,7 @@ export async function authorizeRegularVideoFrameSending(
   }
 
   session.sendAuthorized = true;
+  startAudioCapture(session.scanId, metadata.video_id, session.platform, media);
 
   const contentIdentity = session.contentIdentity;
   const current = contentStore.verificationByIdentity.get(contentIdentity);
@@ -482,6 +493,31 @@ export function clearFrameCaptureTimers(session: FrameCaptureSession): void {
   if (session.flushTimerId !== null) {
     window.clearInterval(session.flushTimerId);
     session.flushTimerId = null;
+  }
+}
+
+
+export function handleFrameCaptureVisibilityChange(): void {
+  const session = contentStore.activeFrameCaptureSession;
+  if (
+    document.visibilityState !== 'visible' ||
+    !session ||
+    session.stopped ||
+    session.captureComplete ||
+    session.captureTimerId !== null
+  ) {
+    return;
+  }
+
+  void captureFrameTick(session, performance.now());
+}
+
+
+function recordCapturedFrame(session: FrameCaptureSession, frame: CapturedFrame): void {
+  session.capturedCount += 1;
+  session.pendingFrames.push(frame);
+  if (!session.sendAuthorized && session.pendingFrames.length > contentStore.FRAME_BATCH_SIZE) {
+    session.pendingFrames.splice(0, session.pendingFrames.length - contentStore.FRAME_BATCH_SIZE);
   }
 }
 
@@ -1158,7 +1194,7 @@ export function stopFrameCaptureSession(
   debugLog('[ODIN] Stopped frame capture session:', {
     reason,
     video_id: session.metadata.video_id,
-    captured_total: session.capturedFrames.length
+    captured_total: session.capturedCount
   });
   if (contentStore.activeFrameCaptureSession === session) {
     contentStore.activeFrameCaptureSession = null;
@@ -1175,6 +1211,14 @@ export async function finalizeFrameCaptureSession(session: FrameCaptureSession, 
 
 export async function captureFrameTick(session: FrameCaptureSession, tickStart = performance.now()): Promise<void> {
   if (contentStore.activeFrameCaptureSession !== session || session.stopped || session.inFlight) {
+    return;
+  }
+
+  if (isDocumentHidden()) {
+    if (session.captureTimerId !== null) {
+      window.clearTimeout(session.captureTimerId);
+      session.captureTimerId = null;
+    }
     return;
   }
 
@@ -1204,7 +1248,7 @@ export async function captureFrameTick(session: FrameCaptureSession, tickStart =
         clearFrameCaptureTimers(session);
         debugLog('[ODIN] Buffered capture complete; waiting for send authorization:', {
           video_id: session.metadata.video_id,
-          captured_total: session.capturedFrames.length,
+          captured_total: session.capturedCount,
           pending_total: session.pendingFrames.length
         });
         return;
@@ -1258,8 +1302,7 @@ export async function captureFrameTick(session: FrameCaptureSession, tickStart =
             data_url: finalCaptured.dataUrl
           };
 
-          session.capturedFrames.push(finalFrame);
-          session.pendingFrames.push(finalFrame);
+          recordCapturedFrame(session, finalFrame);
 
           debugLog('[ODIN] Captured final frame near video end:', {
             video_id: session.metadata.video_id,
@@ -1277,7 +1320,7 @@ export async function captureFrameTick(session: FrameCaptureSession, tickStart =
         clearFrameCaptureTimers(session);
         debugLog('[ODIN] Buffered capture complete near video end; waiting for send authorization:', {
           video_id: session.metadata.video_id,
-          captured_total: session.capturedFrames.length,
+          captured_total: session.capturedCount,
           pending_total: session.pendingFrames.length
         });
         return;
@@ -1301,8 +1344,7 @@ export async function captureFrameTick(session: FrameCaptureSession, tickStart =
       data_url: captured.dataUrl
     };
 
-    session.capturedFrames.push(frame);
-    session.pendingFrames.push(frame);
+    recordCapturedFrame(session, frame);
 
     if (!session.stopped && contentStore.activeFrameCaptureSession === session) {
       scheduleNextCapture(session, nextTickDelay());
@@ -1323,7 +1365,12 @@ export async function captureFrameTick(session: FrameCaptureSession, tickStart =
   } finally {
     session.inFlight = false;
 
-    if (!session.stopped && contentStore.activeFrameCaptureSession === session && session.captureTimerId === null) {
+    if (
+      !session.stopped &&
+      contentStore.activeFrameCaptureSession === session &&
+      session.captureTimerId === null &&
+      !isDocumentHidden()
+    ) {
       scheduleNextCapture(session, nextTickDelay());
     }
   }
@@ -1362,7 +1409,7 @@ export function startFrameCaptureSession(
     startedAtMs: performance.now(),
     sequence: 0,
     batchIndex: 1,
-    capturedFrames: [],
+    capturedCount: 0,
     pendingFrames: [],
     captureTimerId: null,
     flushTimerId: null,
@@ -1374,7 +1421,6 @@ export function startFrameCaptureSession(
 
   contentStore.activeFrameCaptureSession = session;
   setSeekbarHintElement(media);
-  startAudioCapture(session.scanId, metadata.video_id, metadata.platform, media);
   void captureFrameTick(session, performance.now());
 
   debugLog('[ODIN] Started frame capture session:', {
@@ -1387,4 +1433,12 @@ export function startFrameCaptureSession(
   });
 
   return session;
+}
+
+
+export function startAuthorizedAudioCapture(session: FrameCaptureSession): void {
+  if (!session.sendAuthorized || session.stopped) {
+    return;
+  }
+  startAudioCapture(session.scanId, session.metadata.video_id, session.platform, session.media);
 }

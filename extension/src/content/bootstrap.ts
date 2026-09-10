@@ -28,7 +28,8 @@ import {
   scheduleShortsScrollRestart,
   reconcileShortsScanSession,
   ensureShortsBufferingForVisibleVideo,
-  reconcileRegularVideoScan
+  reconcileRegularVideoScan,
+  handleFrameCaptureVisibilityChange
 } from './frame-capture';
 import { warmServiceWorker } from './verification-flow';
 
@@ -185,6 +186,7 @@ export async function bootstrap(): Promise<void> {
     scheduleReposition();
   });
   window.addEventListener('mousemove', handlePointerMove, { passive: true });
+  document.addEventListener('visibilitychange', handleFrameCaptureVisibilityChange);
   window.addEventListener('mouseleave', () => {
     contentStore.hoveredMedia = null;
     contentStore.lastPointerTarget = null;

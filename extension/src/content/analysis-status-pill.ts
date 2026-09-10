@@ -570,16 +570,16 @@ function deriveDefaultStatus(): string {
 function secondaryMetricsBucket(): string {
   const session = contentStore.activeFrameCaptureSession;
   if (session) {
-    if (session.capturedFrames.length > 40) {
+    if (session.capturedCount > 40) {
       return 'deep';
     }
-    if (session.capturedFrames.length > 10) {
+    if (session.capturedCount > 10) {
       return 'mid';
     }
     if (session.batchIndex > 0) {
       return `chunk-${session.batchIndex}`;
     }
-    if (session.capturedFrames.length > 0) {
+    if (session.capturedCount > 0) {
       return 'warmup';
     }
     return '';

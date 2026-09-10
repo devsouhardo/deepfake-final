@@ -33,6 +33,7 @@ import {
   markFrameCaptureCompleted,
   restartShortsVideoFromBeginning,
   sendVideoMetadataMessage,
+  startAuthorizedAudioCapture,
   startFrameCaptureSession,
   startShortsScanForMedia,
   stopFrameCaptureSession
@@ -759,7 +760,10 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
         ) {
           restartShortsVideoFromBeginning(media);
         }
-        startFrameCaptureSession(media, metadata, { scanId });
+        const session = startFrameCaptureSession(media, metadata, { scanId });
+        if (session) {
+          startAuthorizedAudioCapture(session);
+        }
         if (force) {
           markCheckFirstTiming('scan-authorized');
           measureCheckFirstTiming('click', 'scan-authorized');
@@ -1069,4 +1073,3 @@ export async function sendRuntimeMessage(message: RuntimeMessage): Promise<unkno
     };
   }
 }
-

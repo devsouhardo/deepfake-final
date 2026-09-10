@@ -41,7 +41,7 @@ export type FrameCaptureSession = {
   startedAtMs: number;
   sequence: number;
   batchIndex: number;
-  capturedFrames: CapturedFrame[];
+  capturedCount: number;
   pendingFrames: CapturedFrame[];
   captureTimerId: number | null;
   flushTimerId: number | null;
@@ -70,6 +70,8 @@ export type AudioCaptureSession = {
   chunks: Blob[];
   mimeType: string;
   startedAt: number;
+  maxDurationTimerId: number | null;
+  visualResult: VerifyResult | null;
   stopped: boolean;
   analysisStarted: boolean;
 };
