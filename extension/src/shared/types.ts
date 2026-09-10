@@ -52,6 +52,7 @@ export interface VideoFramesBatchPayload {
   batch_start_frame: number;
   batch_end_frame: number;
   is_final_batch: boolean;
+  truncated?: boolean;
   frame_count: number;
   page_url: string;
   sent_at: string;

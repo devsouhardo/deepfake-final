@@ -57,6 +57,10 @@ import {
 import { contentStore } from './content-state';
 import type { FrameCaptureSession, VideoFramesBatchRuntimeResponse } from './content-types';
 
+function isDocumentHidden(): boolean {
+  return document.visibilityState === 'hidden';
+}
+
 export function normalizeDurationSeconds(durationSeconds: number): number | null {
   if (!Number.isFinite(durationSeconds) || durationSeconds <= 0) {
     return null;
@@ -72,7 +76,12 @@ export function getVideoTotalSeconds(durationSeconds: number): number {
 
 
 export function scheduleNextCapture(session: FrameCaptureSession, delayMs = contentStore.FRAME_CAPTURE_INTERVAL_MS): void {
-  if (contentStore.activeFrameCaptureSession !== session || session.stopped || session.captureComplete) {
+  if (
+    contentStore.activeFrameCaptureSession !== session ||
+    session.stopped ||
+    session.captureComplete ||
+    isDocumentHidden()
+  ) {
     return;
   }
 
@@ -208,6 +217,25 @@ export async function authorizeShortsFrameSending(
     stopFrameCaptureSession('account-gate');
     return false;
   }
+  if (startOutcome === null) {
+    const contentIdentity = session.contentIdentity;
+    const current = contentStore.verificationByIdentity.get(contentIdentity);
+    upsertIdentityState(contentIdentity, {
+      status: 'error',
+      result: {
+        trustLevel: 'gray',
+        label: 'Error',
+        reason: "Couldn't reach ODIN. Check your connection and try again.",
+        source: 'extension'
+      },
+      startedAt: current?.startedAt ?? Date.now(),
+      requestId: current?.requestId ?? contentStore.nextVerificationRequestId++,
+      lastMediaRef: media
+    });
+    syncActiveStateFromVisibleMedia(contentIdentity);
+    stopFrameCaptureSession('check-start-failed', { session });
+    return false;
+  }
 
   if (startOutcome && startOutcome.found && startOutcome.verifyResult) {
     applyCheckFirstCachedState(media, session.metadata, session.contentIdentity, startOutcome);
@@ -220,6 +248,7 @@ export async function authorizeShortsFrameSending(
   }
 
   session.sendAuthorized = true;
+  startAudioCapture(session.scanId, session.metadata.video_id, session.platform, media);
   contentStore.shortsScanSession.active = true;
   contentStore.shortsScanSession.startedByUser = true;
   contentStore.shortsScanSession.platform = session.platform;
@@ -280,6 +309,25 @@ export async function authorizeRegularVideoFrameSending(
     stopFrameCaptureSession('account-gate');
     return false;
   }
+  if (startOutcome === null) {
+    const contentIdentity = session.contentIdentity;
+    const current = contentStore.verificationByIdentity.get(contentIdentity);
+    upsertIdentityState(contentIdentity, {
+      status: 'error',
+      result: {
+        trustLevel: 'gray',
+        label: 'Error',
+        reason: "Couldn't reach ODIN. Check your connection and try again.",
+        source: 'extension'
+      },
+      startedAt: current?.startedAt ?? Date.now(),
+      requestId: current?.requestId ?? contentStore.nextVerificationRequestId++,
+      lastMediaRef: media
+    });
+    syncActiveStateFromVisibleMedia(contentIdentity);
+    stopFrameCaptureSession('check-start-failed', { session });
+    return false;
+  }
   if (startOutcome && startOutcome.found && startOutcome.verifyResult) {
     applyCheckFirstCachedState(media, metadata, session.contentIdentity, startOutcome);
     if (startOutcome.verifyResult.skipFrameCapture) {
@@ -291,6 +339,7 @@ export async function authorizeRegularVideoFrameSending(
   }
 
   session.sendAuthorized = true;
+  startAudioCapture(session.scanId, metadata.video_id, session.platform, media);
 
   const contentIdentity = session.contentIdentity;
   const current = contentStore.verificationByIdentity.get(contentIdentity);
@@ -347,10 +396,6 @@ export async function startShortsScanForMedia(
     contentStore.shortsScanSession.active = true;
     contentStore.shortsScanSession.startedByUser = true;
     contentStore.shortsScanSession.platform = adapter.key;
-  } else if (!contentStore.shortsScanSession.active) {
-    contentStore.shortsScanSession.active = true;
-    contentStore.shortsScanSession.startedByUser = false;
-    contentStore.shortsScanSession.platform = adapter.key;
   }
 
   if (
@@ -366,13 +411,6 @@ export async function startShortsScanForMedia(
     return true;
   }
 
-  if (
-    contentStore.activeFrameCaptureSession &&
-    contentStore.activeFrameCaptureSession.metadata.video_id !== metadata.video_id
-  ) {
-    await flushAndStopActiveFrameCapture(`${options.reason}-restart`);
-  }
-
   const canScan = options.userInitiated ? prepareShortsVideoForScan(media) : true;
   if (!canScan) {
     contentStore.shortsScanSession.currentVideoId = metadata.video_id;
@@ -385,11 +423,10 @@ export async function startShortsScanForMedia(
   }
 
   if (
-    !options.userInitiated &&
-    Number.isFinite(media.currentTime) &&
-    media.currentTime > 0.1
+    contentStore.activeFrameCaptureSession &&
+    contentStore.activeFrameCaptureSession.metadata.video_id !== metadata.video_id
   ) {
-    restartShortsVideoFromBeginning(media);
+    await flushAndStopActiveFrameCapture(`${options.reason}-restart`);
   }
 
   contentStore.hoveredMedia = media;
@@ -486,6 +523,82 @@ export function captureVideoFrameDataUrl(media: HTMLVideoElement): { dataUrl: st
 }
 
 
+function batchFailureReason(error: unknown): string {
+  const normalized = typeof error === 'string' ? error.toLowerCase() : '';
+  if (normalized.includes('401') || normalized.includes('unauthorized')) {
+    return 'Please sign in to keep checking this video.';
+  }
+  if (normalized.includes('403') || normalized.includes('forbidden')) {
+    return 'Complete ODIN setup to keep checking this video.';
+  }
+  if (
+    normalized.includes('408') ||
+    normalized.includes('429') ||
+    normalized.includes('5xx') ||
+    normalized.includes('500') ||
+    normalized.includes('502') ||
+    normalized.includes('503') ||
+    normalized.includes('504') ||
+    normalized.includes('timeout') ||
+    normalized.includes('network') ||
+    normalized.includes('unavailable')
+  ) {
+    return "Couldn't reach ODIN. Check your connection and try again.";
+  }
+  return "ODIN couldn't analyse this video. Try again later.";
+}
+
+
+function applyFailedBatch(
+  session: FrameCaptureSession,
+  error: unknown,
+  shouldSyncUi: boolean
+): void {
+  session.consecutiveBatchFailures += 1;
+  const reason = batchFailureReason(error);
+  pushAnalysisPillFact(odinPillBatchFailed());
+  if (session.consecutiveBatchFailures < 2) {
+    return;
+  }
+
+  stopFrameCaptureSession('batch-failures', { session });
+  const contentIdentity = session.contentIdentity;
+  const current = contentStore.verificationByIdentity.get(contentIdentity);
+  upsertIdentityState(contentIdentity, {
+    status: 'error',
+    result: {
+      trustLevel: 'gray',
+      label: 'Error',
+      reason,
+      source: 'agent',
+      isDeepfake: undefined
+    },
+    startedAt: current?.startedAt ?? Date.now(),
+    requestId: current?.requestId ?? contentStore.nextVerificationRequestId++,
+    lastMediaRef: session.media
+  });
+  if (shouldSyncUi) {
+    syncVerificationUi(contentIdentity);
+  }
+}
+
+
+export async function blobToDataUrl(blob: Blob): Promise<string> {
+  return await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+        return;
+      }
+      reject(new Error('Frame blob could not be converted to a data URL.'));
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('Frame blob read failed.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+
 export function clearFrameCaptureTimers(session: FrameCaptureSession): void {
   if (session.captureTimerId !== null) {
     window.clearTimeout(session.captureTimerId);
@@ -495,6 +608,43 @@ export function clearFrameCaptureTimers(session: FrameCaptureSession): void {
     window.clearInterval(session.flushTimerId);
     session.flushTimerId = null;
   }
+}
+
+
+export function handleFrameCaptureVisibilityChange(): void {
+  const session = contentStore.activeFrameCaptureSession;
+  if (
+    document.visibilityState !== 'visible' ||
+    !session ||
+    session.stopped ||
+    session.captureComplete ||
+    session.captureTimerId !== null
+  ) {
+    return;
+  }
+
+  void captureFrameTick(session, performance.now());
+}
+
+
+function recordCapturedFrame(session: FrameCaptureSession, frame: CapturedFrame): void {
+  session.capturedCount += 1;
+  session.pendingFrames.push(frame);
+  if (!session.sendAuthorized && session.pendingFrames.length > contentStore.FRAME_BATCH_SIZE) {
+    session.pendingFrames.splice(0, session.pendingFrames.length - contentStore.FRAME_BATCH_SIZE);
+  }
+}
+
+
+async function completeFrameLimit(session: FrameCaptureSession): Promise<void> {
+  session.captureComplete = true;
+  session.truncated = true;
+  clearFrameCaptureTimers(session);
+  if (!session.sendAuthorized) {
+    return;
+  }
+  await flushCapturedFrames(session, { final: true });
+  stopFrameCaptureSession('frame-limit', { keepAudio: true, session });
 }
 
 
@@ -532,7 +682,11 @@ export async function flushAndStopActiveFrameCapture(reason: string): Promise<vo
 
 
 export function scheduleShortsScrollRestart(): void {
-  if (!contentStore.shortsScanSession.active || contentStore.shortsScanSession.restarting) {
+  if (
+    !contentStore.shortsScanSession.active ||
+    !contentStore.shortsScanSession.startedByUser ||
+    contentStore.shortsScanSession.restarting
+  ) {
     return;
   }
 
@@ -733,18 +887,23 @@ export function createFrameCaptureScanId(metadata: VideoMetadataPayload): string
 }
 
 
-export function sendFrameBatch(session: FrameCaptureSession, message: VideoFramesBatchMessage): void {
+export async function sendFrameBatch(session: FrameCaptureSession, message: VideoFramesBatchMessage): Promise<void> {
   const batchIndex = message.payload.batch_index;
-  void sendRuntimeMessage(message)
-    .then((response) => {
-      applyFrameBatchRuntimeResponse(session, response, batchIndex);
-    })
-    .catch((err) => {
-      applyFrameBatchRuntimeResponse(session, {
-        ok: false,
-        error: err instanceof Error ? err.message : String(err)
-      }, batchIndex);
-    });
+  try {
+    const response = await sendRuntimeMessage(message);
+    if (session.stopped) {
+      return;
+    }
+    applyFrameBatchRuntimeResponse(session, response, batchIndex);
+  } catch (err) {
+    if (session.stopped) {
+      return;
+    }
+    applyFrameBatchRuntimeResponse(session, {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err)
+    }, batchIndex);
+  }
 }
 
 
@@ -768,71 +927,19 @@ export function frameBatchTimestampSpan(frames: CapturedFrame[]): { startSec: nu
 }
 
 
-export async function flushCapturedFrames(session: FrameCaptureSession, options?: { final?: boolean }): Promise<void> {
-  if (
-    contentStore.deepfakeDetectedScanIds.has(session.scanId) ||
-    contentStore.activeFrameCaptureSession !== session ||
-    session.stopped
-  ) {
-    return;
-  }
+function totalBatchesForProgress(session: FrameCaptureSession, batchIndex: number): number {
+  return Math.max(
+    batchIndex,
+    Math.ceil(session.capturedCount / contentStore.FRAME_BATCH_SIZE)
+  );
+}
 
-  if (session.pendingFrames.length === 0) {
-    return;
-  }
 
-  if (!session.sendAuthorized) {
-    return;
-  }
-
-  while (session.pendingFrames.length >= contentStore.FRAME_BATCH_SIZE) {
-    const takeCount = contentStore.FRAME_BATCH_SIZE;
-    const frames = session.pendingFrames.splice(0, takeCount);
-    const sentBatchIndex = session.batchIndex;
-    const durationHint = seekbarDurationHintFromSession(session);
-    const { startSec, endSec } = frameBatchTimestampSpan(frames);
-    const message: VideoFramesBatchMessage = {
-      type: 'VIDEO_FRAMES_BATCH',
-      payload: {
-        scan_id: session.scanId,
-        url: session.metadata.url,
-        video_id: session.metadata.video_id,
-        platform: session.platform,
-        video_total_seconds: getVideoTotalSeconds(session.metadata.duration_seconds),
-        batch_index: sentBatchIndex,
-        batch_start_frame: frames[0].sequence_id,
-        batch_end_frame: frames[frames.length - 1].sequence_id,
-        is_final_batch: options?.final === true && session.pendingFrames.length === 0,
-        frame_count: frames.length,
-        page_url: window.location.href,
-        sent_at: new Date().toISOString(),
-        platform_name: getAdapter(session.platform).displayName,
-        channel_name: session.metadata.channel_name,
-        frames
-      }
-    };
-
-    debugLog('[ODIN] Sending frame batch:', {
-      video_id: session.metadata.video_id,
-      batch_index: sentBatchIndex,
-      frame_count: frames.length,
-      sequence_range: [frames[0]?.sequence_id, frames[frames.length - 1]?.sequence_id],
-      frame_sizes: frames.map((frame) => frame.size_bytes),
-      is_final_batch: message.payload.is_final_batch
-    });
-
-    session.batchIndex += 1;
-    updateSeekbarOverlay(session.metadata.video_id, contentStore.extensionEnabled);
-    addProcessingBatch(session.metadata.video_id, session.scanId, sentBatchIndex, startSec, endSec, durationHint);
-    pushAnalysisPillFact(odinPillSendingBatch(sentBatchIndex, frames.length));
-    queueMicrotask(() => sendFrameBatch(session, message));
-  }
-
-  if (!options?.final || session.pendingFrames.length === 0) {
-    return;
-  }
-
-  const frames = session.pendingFrames.splice(0, session.pendingFrames.length);
+function enqueueFrameBatch(
+  session: FrameCaptureSession,
+  frames: CapturedFrame[],
+  isFinalBatch: boolean
+): void {
   const sentBatchIndex = session.batchIndex;
   const durationHint = seekbarDurationHintFromSession(session);
   const { startSec, endSec } = frameBatchTimestampSpan(frames);
@@ -847,7 +954,8 @@ export async function flushCapturedFrames(session: FrameCaptureSession, options?
       batch_index: sentBatchIndex,
       batch_start_frame: frames[0].sequence_id,
       batch_end_frame: frames[frames.length - 1].sequence_id,
-      is_final_batch: true,
+      is_final_batch: isFinalBatch,
+      ...(isFinalBatch && session.truncated ? { truncated: true } : {}),
       frame_count: frames.length,
       page_url: window.location.href,
       sent_at: new Date().toISOString(),
@@ -857,20 +965,95 @@ export async function flushCapturedFrames(session: FrameCaptureSession, options?
     }
   };
 
-  debugLog('[ODIN] Sending frame batch:', {
+  debugLog('[ODIN] Queuing frame batch:', {
     video_id: session.metadata.video_id,
     batch_index: sentBatchIndex,
     frame_count: frames.length,
     sequence_range: [frames[0]?.sequence_id, frames[frames.length - 1]?.sequence_id],
     frame_sizes: frames.map((frame) => frame.size_bytes),
-    is_final_batch: true
+    is_final_batch: message.payload.is_final_batch,
+    truncated: message.payload.truncated
   });
 
   session.batchIndex += 1;
   updateSeekbarOverlay(session.metadata.video_id, contentStore.extensionEnabled);
   addProcessingBatch(session.metadata.video_id, session.scanId, sentBatchIndex, startSec, endSec, durationHint);
-  pushAnalysisPillFact(odinPillSendingBatch(sentBatchIndex, frames.length));
-  queueMicrotask(() => sendFrameBatch(session, message));
+  pushAnalysisPillFact(
+    odinPillSendingBatch(
+      sentBatchIndex,
+      frames.length,
+      totalBatchesForProgress(session, sentBatchIndex)
+    )
+  );
+  session.batchQueue.push(message);
+}
+
+
+async function drainFrameBatchQueue(session: FrameCaptureSession): Promise<void> {
+  if (session.batchDrainPromise) {
+    return session.batchDrainPromise;
+  }
+
+  const drain = (async () => {
+    const worker = async (): Promise<void> => {
+      while (!session.stopped && session.batchQueue.length > 0) {
+        const message = session.batchQueue.shift();
+        if (!message) {
+          return;
+        }
+        session.activeBatchUploads += 1;
+        try {
+          await sendFrameBatch(session, message);
+        } finally {
+          session.activeBatchUploads -= 1;
+        }
+      }
+    };
+
+    await Promise.all([worker(), worker()]);
+  })();
+
+  session.batchDrainPromise = drain.finally(() => {
+    session.batchDrainPromise = null;
+  });
+  return session.batchDrainPromise;
+}
+
+
+export async function flushCapturedFrames(session: FrameCaptureSession, options?: { final?: boolean }): Promise<void> {
+  if (
+    contentStore.deepfakeDetectedScanIds.has(session.scanId) ||
+    contentStore.activeFrameCaptureSession !== session ||
+    session.stopped
+  ) {
+    return;
+  }
+
+  if (!session.sendAuthorized) {
+    return;
+  }
+
+  while (session.pendingFrames.length >= contentStore.FRAME_BATCH_SIZE) {
+    const takeCount = contentStore.FRAME_BATCH_SIZE;
+    const frames = session.pendingFrames.splice(0, takeCount);
+    enqueueFrameBatch(
+      session,
+      frames,
+      options?.final === true && session.pendingFrames.length === 0
+    );
+  }
+
+  if (options?.final && session.pendingFrames.length > 0) {
+    const frames = session.pendingFrames.splice(0, session.pendingFrames.length);
+    enqueueFrameBatch(session, frames, true);
+  }
+
+  if (session.batchQueue.length > 0 || session.activeBatchUploads > 0) {
+    const drainPromise = drainFrameBatchQueue(session);
+    if (options?.final) {
+      await drainPromise;
+    }
+  }
 }
 
 
@@ -978,14 +1161,15 @@ function handleDeepfakeDetected(
 
 export function buildBatchReplyPillFact(
   agent: VideoFramesBatchRuntimeResponse['agent'],
-  _normalized: VerifyResult
+  _normalized: VerifyResult,
+  totalBatches?: number
 ): string {
   if (
     agent &&
     typeof agent.batch_index === 'number' &&
     typeof agent.batch_verdict === 'string'
   ) {
-    return formatAgentBatchPillFact(agent);
+    return formatAgentBatchPillFact(agent, totalBatches ?? agent.batch_index);
   }
   return odinPillBatchFallback();
 }
@@ -998,6 +1182,8 @@ export function applyFrameBatchRuntimeResponse(
 ): void {
   try {
     if (!response || typeof response !== 'object') {
+      applyFailedBatch(session, undefined, shouldSyncUiForBatchResponse(session));
+      removeProcessingBatch(session.metadata.video_id, session.scanId, batchIndex);
       return;
     }
 
@@ -1014,6 +1200,10 @@ export function applyFrameBatchRuntimeResponse(
     const batchResponse = response as VideoFramesBatchRuntimeResponse & {
       video_uuid?: string;
     };
+
+    if (batchResponse.ok !== false) {
+      session.consecutiveBatchFailures = 0;
+    }
     if (
       batchResponse.video_uuid &&
       batchResponse.video_uuid !== expectedVideoUuid
@@ -1084,7 +1274,13 @@ export function applyFrameBatchRuntimeResponse(
         return;
       }
 
-      pushAnalysisPillFact(buildBatchReplyPillFact(batchResponse.agent, normalized));
+      pushAnalysisPillFact(
+        buildBatchReplyPillFact(
+          batchResponse.agent,
+          normalized,
+          totalBatchesForProgress(session, batchResponse.agent?.batch_index ?? batchIndex)
+        )
+      );
       if (isVisualVerificationComplete(session, normalized, batchResponse.agent)) {
         const completeResult = buildVisualCompleteResult(normalized, batchResponse.agent);
         if (hasPendingAudioAnalysis(session)) {
@@ -1122,23 +1318,7 @@ export function applyFrameBatchRuntimeResponse(
     }
 
     if (batchResponse.ok === false) {
-      pushAnalysisPillFact(odinPillBatchFailed(batchResponse.error));
-      upsertIdentityState(contentIdentity, {
-        status: 'error',
-        result: {
-          trustLevel: 'gray',
-          label: 'Error',
-          reason: batchResponse.error ?? 'Agent frame analysis failed.',
-          source: 'agent',
-          isDeepfake: undefined
-        },
-        startedAt: current?.startedAt ?? Date.now(),
-        requestId: current?.requestId ?? contentStore.nextVerificationRequestId++,
-        lastMediaRef: session.media
-      });
-      if (shouldSyncUi) {
-        syncVerificationUi(contentIdentity);
-      }
+      applyFailedBatch(session, batchResponse.error, shouldSyncUi);
     }
   } finally {
     removeProcessingBatch(session.metadata.video_id, session.scanId, batchIndex);
@@ -1160,13 +1340,14 @@ export function stopFrameCaptureSession(
   }
   session.stopped = true;
   clearFrameCaptureTimers(session);
+  session.batchQueue.length = 0;
   if (!session.sendAuthorized) {
     releaseRegularVideoScanTrigger(session.metadata.video_id);
   }
   debugLog('[ODIN] Stopped frame capture session:', {
     reason,
     video_id: session.metadata.video_id,
-    captured_total: session.capturedFrames.length
+    captured_total: session.capturedCount
   });
   if (contentStore.activeFrameCaptureSession === session) {
     contentStore.activeFrameCaptureSession = null;
@@ -1183,6 +1364,14 @@ export async function finalizeFrameCaptureSession(session: FrameCaptureSession, 
 
 export async function captureFrameTick(session: FrameCaptureSession, tickStart = performance.now()): Promise<void> {
   if (contentStore.activeFrameCaptureSession !== session || session.stopped || session.inFlight) {
+    return;
+  }
+
+  if (isDocumentHidden()) {
+    if (session.captureTimerId !== null) {
+      window.clearTimeout(session.captureTimerId);
+      session.captureTimerId = null;
+    }
     return;
   }
 
@@ -1212,7 +1401,7 @@ export async function captureFrameTick(session: FrameCaptureSession, tickStart =
         clearFrameCaptureTimers(session);
         debugLog('[ODIN] Buffered capture complete; waiting for send authorization:', {
           video_id: session.metadata.video_id,
-          captured_total: session.capturedFrames.length,
+          captured_total: session.capturedCount,
           pending_total: session.pendingFrames.length
         });
         return;
@@ -1228,6 +1417,11 @@ export async function captureFrameTick(session: FrameCaptureSession, tickStart =
     }
 
     if (media.readyState < 2) {
+      return;
+    }
+
+    if (session.capturedCount >= contentStore.MAX_FRAMES_PER_SCAN) {
+      await completeFrameLimit(session);
       return;
     }
 
@@ -1266,8 +1460,7 @@ export async function captureFrameTick(session: FrameCaptureSession, tickStart =
             data_url: finalCaptured.dataUrl
           };
 
-          session.capturedFrames.push(finalFrame);
-          session.pendingFrames.push(finalFrame);
+          recordCapturedFrame(session, finalFrame);
 
           debugLog('[ODIN] Captured final frame near video end:', {
             video_id: session.metadata.video_id,
@@ -1276,6 +1469,10 @@ export async function captureFrameTick(session: FrameCaptureSession, tickStart =
             size_bytes: finalFrame.size_bytes
           });
 
+          if (session.capturedCount >= contentStore.MAX_FRAMES_PER_SCAN) {
+            await completeFrameLimit(session);
+            return;
+          }
           await flushCapturedFrames(session);
         }
       }
@@ -1285,7 +1482,7 @@ export async function captureFrameTick(session: FrameCaptureSession, tickStart =
         clearFrameCaptureTimers(session);
         debugLog('[ODIN] Buffered capture complete near video end; waiting for send authorization:', {
           video_id: session.metadata.video_id,
-          captured_total: session.capturedFrames.length,
+          captured_total: session.capturedCount,
           pending_total: session.pendingFrames.length
         });
         return;
@@ -1297,8 +1494,35 @@ export async function captureFrameTick(session: FrameCaptureSession, tickStart =
 
     const captured = captureVideoFrameDataUrl(media);
     if (!captured) {
+      session.consecutiveNullCaptures += 1;
+      if (
+        session.consecutiveNullCaptures >= 8 &&
+        !session.captureErrorReported
+      ) {
+        session.captureErrorReported = true;
+        const contentIdentity = session.contentIdentity;
+        const current = contentStore.verificationByIdentity.get(contentIdentity);
+        upsertIdentityState(contentIdentity, {
+          status: 'error',
+          result: {
+            trustLevel: 'gray',
+            label: 'Error',
+            reason: "This video can't be analysed in this player",
+            source: 'extension',
+            isDeepfake: undefined
+          },
+          startedAt: current?.startedAt ?? Date.now(),
+          requestId: current?.requestId ?? contentStore.nextVerificationRequestId++,
+          lastMediaRef: media
+        });
+        syncActiveStateFromVisibleMedia(contentIdentity);
+        syncVerificationUi(contentIdentity);
+        stopFrameCaptureSession('capture-unavailable', { session });
+      }
       return;
     }
+
+    session.consecutiveNullCaptures = 0;
 
     const frame: CapturedFrame = {
       sequence_id: ++session.sequence,
@@ -1309,8 +1533,13 @@ export async function captureFrameTick(session: FrameCaptureSession, tickStart =
       data_url: captured.dataUrl
     };
 
-    session.capturedFrames.push(frame);
-    session.pendingFrames.push(frame);
+    recordCapturedFrame(session, frame);
+
+    const reachedFrameLimit = session.capturedCount >= contentStore.MAX_FRAMES_PER_SCAN;
+    if (reachedFrameLimit) {
+      await completeFrameLimit(session);
+      return;
+    }
 
     if (!session.stopped && contentStore.activeFrameCaptureSession === session) {
       scheduleNextCapture(session, nextTickDelay());
@@ -1331,7 +1560,12 @@ export async function captureFrameTick(session: FrameCaptureSession, tickStart =
   } finally {
     session.inFlight = false;
 
-    if (!session.stopped && contentStore.activeFrameCaptureSession === session && session.captureTimerId === null) {
+    if (
+      !session.stopped &&
+      contentStore.activeFrameCaptureSession === session &&
+      session.captureTimerId === null &&
+      !isDocumentHidden()
+    ) {
       scheduleNextCapture(session, nextTickDelay());
     }
   }
@@ -1370,19 +1604,25 @@ export function startFrameCaptureSession(
     startedAtMs: performance.now(),
     sequence: 0,
     batchIndex: 1,
-    capturedFrames: [],
+    capturedCount: 0,
     pendingFrames: [],
+    batchQueue: [],
+    activeBatchUploads: 0,
+    batchDrainPromise: null,
+    consecutiveNullCaptures: 0,
+    captureErrorReported: false,
+    consecutiveBatchFailures: 0,
     captureTimerId: null,
     flushTimerId: null,
     inFlight: false,
     sendAuthorized: options?.sendAuthorized ?? true,
     captureComplete: false,
-    stopped: false
+    stopped: false,
+    truncated: false
   };
 
   contentStore.activeFrameCaptureSession = session;
   setSeekbarHintElement(media);
-  startAudioCapture(session.scanId, metadata.video_id, metadata.platform, media);
   void captureFrameTick(session, performance.now());
 
   debugLog('[ODIN] Started frame capture session:', {
@@ -1397,3 +1637,10 @@ export function startFrameCaptureSession(
   return session;
 }
 
+
+export function startAuthorizedAudioCapture(session: FrameCaptureSession): void {
+  if (!session.sendAuthorized || session.stopped) {
+    return;
+  }
+  startAudioCapture(session.scanId, session.metadata.video_id, session.platform, session.media);
+}
