@@ -319,17 +319,7 @@ export function AccountTab({ session }: { session: Session | null }) {
             >
               Yearly — $439
             </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={billingPeriod === 'testing'}
-              className={`billing-period-opt ${billingPeriod === 'testing' ? 'is-active' : ''}`}
-              disabled={billingLoading || polling}
-              onClick={() => setBillingPeriod('testing')}
-            >
-              Test — $1
-            </button>
-          </div>
+            </div>
           {displayError ? <p className="form-error" role="alert">{displayError}</p> : null}
           <button
             className="primary-btn"

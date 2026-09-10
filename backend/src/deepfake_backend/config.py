@@ -112,6 +112,10 @@ class Settings(BaseSettings):
     stripe_price_id: str = Field(default="", alias="STRIPE_PRICE_ID")
     stripe_price_id_yearly: str = Field(default="", alias="STRIPE_PRICE_ID_YEARLY")
     stripe_price_id_testing: str = Field(default="", alias="STRIPE_PRICE_ID_TESTING")
+    billing_testing_period_enabled: bool = Field(
+        default=False,
+        alias="BILLING_TESTING_PERIOD_ENABLED",
+    )
     stripe_checkout_success_url: str = Field(
         default="http://127.0.0.1:8003/billing/return/success",
         alias="STRIPE_CHECKOUT_SUCCESS_URL",
@@ -136,6 +140,7 @@ class Settings(BaseSettings):
         "agent_auth_enabled",
         "pubsub_local_pull",
         "delete_frames_after_success",
+        "billing_testing_period_enabled",
         mode="before",
     )
     @classmethod

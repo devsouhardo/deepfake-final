@@ -188,7 +188,7 @@ export async function getUserCheckHistoryAll(
   return res.json() as Promise<UserCheckHistoryResponse>;
 }
 
-export type BillingPeriod = 'monthly' | 'yearly' | 'testing';
+export type BillingPeriod = 'monthly' | 'yearly';
 
 export async function createCheckoutSession(
   accessToken: string,

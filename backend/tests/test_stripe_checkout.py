@@ -85,28 +85,18 @@ def test_checkout_session_uses_yearly_price_for_yearly_period(checkout_client: T
     ]
 
 
-def test_checkout_session_uses_testing_price_for_testing_period(checkout_client: TestClient) -> None:
-    mock_customer = MagicMock()
-    mock_customer.id = "cus_test123"
-    mock_session = MagicMock()
-    mock_session.url = "https://checkout.stripe.com/c/pay/cs_test_testing"
-
-    with (
-        patch("deepfake_backend.billing.stripe_service.stripe.Customer.create", return_value=mock_customer),
-        patch(
-            "deepfake_backend.billing.stripe_service.stripe.checkout.Session.create",
-            return_value=mock_session,
-        ) as create_session,
-    ):
+def test_checkout_session_rejects_testing_period_by_default(checkout_client: TestClient) -> None:
+    with patch(
+        "deepfake_backend.billing.stripe_service.stripe.checkout.Session.create"
+    ) as create_session:
         response = checkout_client.post(
             "/v1/billing/checkout-session?period=testing",
             headers=checkout_client.auth_headers,  # type: ignore[attr-defined]
         )
 
-    assert response.status_code == 200
-    assert create_session.call_args.kwargs["line_items"] == [
-        {"price": "price_test_testing", "quantity": 1}
-    ]
+    assert response.status_code == 400
+    assert response.json()["detail"] == "testing billing period is disabled"
+    create_session.assert_not_called()
 
 
 def test_checkout_session_missing_price_id(checkout_client: TestClient) -> None:
