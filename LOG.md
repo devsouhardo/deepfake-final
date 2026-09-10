@@ -113,3 +113,16 @@ addressed-with-deviation: its client swap was refused on evidence, only the mapp
 shipped. Net −2,514/+541 across 76 files, two dependencies gone. #115's end-to-end acceptance
 criterion remains unrun against a live stack and is the loop's only open item.
 Refs: domains/complexity-pruning/README.md, PR #130, issues #115-#129.
+
+## 2026-09-10 · production-readiness loop created, Track 0/A/B shipped (10 of #151's 18 issues) · #ops
+What: New loop consuming #151's 18 production-readiness issues. Track 0 (#149, #139, #136,
+independent) and Track A + Track B (capture pipeline and session reliability, each a sequential
+codex-worker chain, run in parallel) all merged to dev via 5 PRs. Two orchestration gotchas hit
+and banked in CLAUDE.md: a stale local `dev` missed a mid-session PR merge (Track 0), and Orca's
+`--worktree new-top-level` silently based two worktrees off a commit ~100 behind `dev` even with
+local `dev` current (Track A/B) — caught both by diffing each worker branch against `origin/dev`
+before opening its PR, not by trusting the diff stat at face value. Track 0's #140/#133 deferred
+(need owner-supplied secrets/assets, not code fixes). Live/manual verification (real
+youtube.com/tiktok.com pages, a real store-update reload, live Supabase auth logs) not done —
+open follow-ups noted in the PRs.
+Refs: domains/production-readiness/README.md (new), issue #151, PRs #152 #153 #154 #155 #156.
