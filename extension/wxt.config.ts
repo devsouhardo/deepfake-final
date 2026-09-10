@@ -13,6 +13,9 @@ const RAW_CONSOLE_LOG_ALLOWLIST = [
   /\/background\/check-first-sync\.ts$/
 ];
 
+/** Landing site; also hosts the privacy policy the store listings link to. */
+const HOMEPAGE_URL = 'https://odin-landing-484538001043.us-central1.run.app';
+
 const PLATFORM_MATCHES = [
   'https://x.com/*',
   'https://twitter.com/*',
@@ -46,6 +49,19 @@ function backendHostPermissions(mode: string): string[] {
 export default defineConfig({
   srcDir: 'src',
   modules: ['@wxt-dev/module-react'],
+  hooks: {
+    // A production build without the backend URLs would ship pointing at
+    // 127.0.0.1 with no backend host permission, so fail loud. Done here, not
+    // in the manifest fn: `wxt prepare` (postinstall) also evaluates the
+    // manifest in production mode and must keep working without env.
+    'build:before': (wxt) => {
+      if (wxt.config.mode !== 'production') return;
+      const missing = ['VITE_BACKEND_BASE', 'VITE_SUPABASE_URL'].filter((k) => !process.env[k]?.trim());
+      if (missing.length) {
+        throw new Error(`[ODIN] production build needs ${missing.join(', ')} (see .env.example)`);
+      }
+    }
+  },
   // Backstop for #79: fails the build if a raw console.log/console.debug shows up
   // outside debugLog() (shared/debug.ts), so a future leak can't ship unnoticed.
   // (esbuild's `pure`/oxc's `dropConsole` were tried first: WXT's Vite 8 + oxc
@@ -71,8 +87,11 @@ export default defineConfig({
   manifestVersion: 3,
   manifest: ({ browser, mode }) => ({
     name: 'ODIN Trust Indicator',
+    // Store listing copy: keep claims to what the code does (no unbacked tech claims),
+    // ≤132 chars for the Chrome Web Store.
     description:
-      'Detect synthetic media and display trust badges backed by AI + blockchain evidence.',
+      'Checks videos on YouTube, TikTok, and X for deepfakes while they play and shows a plain verdict: Real, Deepfake, or Not Sure.',
+    homepage_url: HOMEPAGE_URL,
     action: {
       default_title: 'ODIN',
       default_icon: {
@@ -89,19 +108,27 @@ export default defineConfig({
       '128': 'icons/icon128.png'
     },
     // `sidePanel` permission is added automatically by WXT on Chrome (sidepanel entrypoint).
-    permissions: ['storage', 'activeTab', 'scripting', 'identity'],
+    // activeTab: read the URL of the tab the panel was opened on (App.tsx statusFromTabUrl).
+    // identity: launchWebAuthFlow for Google sign-in (lib/auth/google-oauth.ts).
+    // Store review flags unused permissions, so add one only with a call site.
+    permissions: ['storage', 'activeTab', 'identity'],
     host_permissions: [...backendHostPermissions(mode), ...PLATFORM_MATCHES],
     web_accessible_resources: [
       {
-        resources: ['icons/icon6.png', 'icons/odin-icon.png', 'icons/odin-ghost.webm'],
+        // Only what content scripts load into the page; sidepanel assets don't need exposing.
+        resources: ['icons/odin-icon.png'],
         matches: PLATFORM_MATCHES
       }
     ],
+    // sidePanel + setPanelBehavior (114); content_scripts `world: MAIN` (111).
+    ...(browser !== 'firefox' && { minimum_chrome_version: '114' }),
     ...(browser === 'firefox' && {
       browser_specific_settings: {
         gecko: {
           id: 'odin@ledgercross.com',
-          strict_min_version: '121.0',
+          // data_collection_permissions is read from Firefox 140 (addons-linter
+          // warns below that); `world: MAIN` content scripts need 128.
+          strict_min_version: '140.0',
           // Required for new AMO listings since 2025-11-03. Each entry is a
           // thing the code actually sends off-device — under-declaring is a
           // policy violation, over-declaring costs installs at the consent

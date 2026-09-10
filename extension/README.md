@@ -11,7 +11,7 @@ All extension APIs go through WXT's unified `browser` global (Chrome's `chrome` 
 | Chrome | `chrome-mv3` (default) | Side panel |
 | Edge | `edge-mv3` (`pnpm build:edge`) | Same build as Chrome; separate zip for the Edge Add-ons store |
 | Brave / Opera / Vivaldi / Arc | use the Chrome zip | Chromium — no separate build needed |
-| Firefox | `firefox-mv3` (`pnpm build:firefox`) | Sidebar instead of side panel; MV3 needs Firefox 121+ |
+| Firefox | `firefox-mv3` (`pnpm build:firefox`) | Sidebar instead of side panel; MV3 `world: MAIN` content script needs Firefox 128+ |
 | Safari | not supported | Requires macOS/Xcode app wrapper and has no side panel API — the UI would need a popup/tab redesign |
 
 ## Layout
@@ -69,10 +69,35 @@ agent-only mode `VITE_AGENT_BASE` selected was removed in #117.
 
 ## Stripe return URLs
 
-When `USER_DB_ENABLED=true`, configure backend Stripe env vars to point at backend HTML return pages:
+Backend Stripe return URLs default to `127.0.0.1` for local dev; `scripts/gcp-deploy.sh` points them at the backend Cloud Run URL in production. Local values:
 
 - `STRIPE_CHECKOUT_SUCCESS_URL=http://127.0.0.1:8003/billing/return/success`
 - `STRIPE_CHECKOUT_CANCEL_URL=http://127.0.0.1:8003/billing/return/cancel`
 - `STRIPE_PORTAL_RETURN_URL=http://127.0.0.1:8003/billing/return/portal`
 
 After Stripe checkout, close the tab and return to the extension side panel — it polls until `onboarding_status=ready`.
+
+## Publishing
+
+A production build (`pnpm build` / `pnpm zip`) refuses to run unless `VITE_BACKEND_BASE` and `VITE_SUPABASE_URL` are set: the manifest `host_permissions` are derived from them, so a build without them would ship pointing at localhost.
+
+```bash
+pnpm zip              # .output/odin-extension-<version>-chrome.zip (also Edge/Brave/Opera)
+pnpm zip:firefox      # -firefox.zip + -sources.zip (AMO needs both; .env is excluded)
+pnpm audit            # Firefox build + addons-linter (catches manifest/CSP/unsafe-DOM issues for both stores)
+pnpm submit:init      # one-time: writes .env.submit with store API credentials (gitignored)
+pnpm submit:dry       # validate credentials + zips without uploading
+pnpm submit           # upload to Chrome Web Store + AMO
+```
+
+Or run the **Release extension** workflow in GitHub Actions (`workflow_dispatch`); it builds the zips from the repo `vars` and submits with the repo `secrets` (same names as `.env.submit`).
+
+Bump `version` in `package.json` before every upload; stores reject a re-used version.
+
+Chrome Web Store checklist (Developer Dashboard, first submission):
+
+- Privacy policy URL: `https://odin-landing-484538001043.us-central1.run.app/privacy.html` (source: `landing/public/privacy.html`).
+- Privacy practices tab: declare *website content*, *web history* (checked video URLs), *authentication information*, *personally identifiable information* (email). Must match `data_collection_permissions` in `wxt.config.ts` and the policy page.
+- Permission justifications: `storage` (settings + session), `activeTab` (read the current tab URL for the panel status), `identity` (Google sign-in via `launchWebAuthFlow`), `sidePanel` (the UI), host permissions (three video sites + backend/Supabase origins).
+- Single purpose: synthetic-media detection on YouTube, TikTok, and X.
+- Google OAuth: the published extension ID differs from the unpacked one. Add `https://<published-id>.chromiumapp.org/` to Supabase's redirect allowlist before submitting.

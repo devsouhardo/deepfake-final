@@ -197,7 +197,13 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm compile
       - run: pnpm test
+      # Production build refuses to run without backend URLs (wxt.config.ts),
+      # so the manifest host_permissions here match what the store build gets.
       - run: pnpm build
+        env:
+          VITE_BACKEND_BASE: ${{ vars.VITE_BACKEND_BASE || 'https://backend.ci.invalid' }}
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL || 'https://supabase.ci.invalid' }}
+          VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
 
   landing:
     name: landing
