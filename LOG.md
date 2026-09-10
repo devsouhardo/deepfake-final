@@ -126,3 +126,14 @@ before opening its PR, not by trusting the diff stat at face value. Track 0's #1
 youtube.com/tiktok.com pages, a real store-update reload, live Supabase auth logs) not done —
 open follow-ups noted in the PRs.
 Refs: domains/production-readiness/README.md (new), issue #151, PRs #152 #153 #154 #155 #156.
+
+## 2026-09-10 · production-readiness Track C + D shipped — 17 of #151's 18 issues closed · #ops
+What: Track C (#137, #148, #143, #132, #135, sequential codex-worker chain) and Track D (#134
+only — its other issues are dashboard/owner work) both merged to dev via 2 parallel PRs.
+Applying the base-branch lesson from the prior run, both worktrees branched correctly off `dev`
+from the start; Track C's branch drifted one commit behind mid-run when Track D merged first,
+fixed with a clean `git rebase origin/dev`. One CI failure on PR #157 (`python (agent, 3.11)`)
+confirmed as a pre-existing flaky timing test unrelated to the diff, merged after a clean rerun.
+Only #140/#133/#150 remain open — all owner/dashboard work (secrets, store accounts, OAuth
+branding), not code a worker can complete unattended; loop is idle until the owner acts.
+Refs: domains/production-readiness/README.md, issue #151, PRs #157 #158.
