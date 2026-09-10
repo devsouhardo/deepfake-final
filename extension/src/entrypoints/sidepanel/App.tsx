@@ -8,6 +8,7 @@ import { useTheme } from '../../hooks/use-theme';
 import {
   formatHistoryTime,
   groupChecksByTime,
+  isSyntheticTikTokUrl,
   platformLabelFromUuid,
   scannedAtForCheck,
   trustLevelForCheck,
@@ -536,12 +537,17 @@ function HistoryItem({
   const platformName = platformLabelFromUuid(entry.video_uuid, entry.platform_name);
   const trustLevel = trustLevelForCheck(entry);
   const verdict = verdictLabelForCheck(entry);
-  const displayTitle = historySourceLabel(entry.url, entry.video_uuid);
-  const sourceDetail = historySourceDetail(entry.url, entry.video_uuid);
+  const syntheticTikTokUrl = isSyntheticTikTokUrl(entry.url);
+  const displayTitle = syntheticTikTokUrl
+    ? 'TikTok feed video'
+    : historySourceLabel(entry.url, entry.video_uuid);
+  const sourceDetail = syntheticTikTokUrl
+    ? 'Feed video URL unavailable'
+    : historySourceDetail(entry.url, entry.video_uuid);
   const evidenceNote = historyEvidenceNote(entry);
   const coverageLabel = historyCoverageLabel(entry.coverage_status);
   const analysisLabel = historyAnalysisLabel(entry.analysis_status, entry.session_status);
-  const href = entry.url ?? '#';
+  const href = syntheticTikTokUrl ? null : entry.url;
   const showThumb = Boolean(entry.thumbnail_url) && !thumbFailed;
 
   return (
@@ -592,7 +598,7 @@ function HistoryItem({
           </dl>
         </details>
         <div className="h-footer">
-          {href !== '#' && (
+          {href && (
             <a className="h-link" href={href} target="_blank" rel="noreferrer">
               Open
             </a>

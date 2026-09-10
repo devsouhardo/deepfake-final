@@ -10,6 +10,8 @@ export const TIKTOK_CACHE_UPDATED_EVENT = 'odin-tiktok-cache-updated';
 
 const MESSAGE_SOURCE = 'odin-tiktok-intercept';
 const MESSAGE_TYPE = 'ODIN_TIKTOK_ITEMS';
+export const TIKTOK_BRIDGE_NONCE_EVENT = 'odin-tiktok-bridge-nonce';
+export const TIKTOK_BRIDGE_NONCE_REQUEST_EVENT = 'odin-tiktok-bridge-nonce-request';
 const CACHE_TTL_MS = 10 * 60 * 1000;
 const CACHE_CAP = 100;
 const DESC_PREFIX_LEN = 40;
@@ -19,6 +21,24 @@ type CacheEntry = { item: TikTokFeedItem; expiresAt: number };
 
 const cacheByAwemeId = new Map<string, CacheEntry>();
 let messageListenerAttached = false;
+let bridgeNonce: string | null = null;
+
+function generateBridgeNonce(): string {
+  const cryptoApi = globalThis.crypto;
+  if (typeof cryptoApi?.randomUUID === 'function') {
+    return cryptoApi.randomUUID();
+  }
+
+  if (typeof cryptoApi?.getRandomValues === 'function') {
+    const bytes = new Uint8Array(32);
+    cryptoApi.getRandomValues(bytes);
+    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+  }
+
+  // Browsers expose Web Crypto, but retain a best-effort fallback for unusual
+  // test/embedded environments where it is absent.
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+}
 
 export function tiktokDebugEnabled(): boolean {
   try {
@@ -231,16 +251,38 @@ function handleInterceptMessage(event: MessageEvent): void {
   if (event.source !== window) return;
   const data = event.data;
   if (!data || typeof data !== 'object') return;
-  if (data.source !== MESSAGE_SOURCE || data.type !== MESSAGE_TYPE) return;
+  const message = data as {
+    source?: unknown;
+    type?: unknown;
+    nonce?: unknown;
+    payload?: unknown;
+  };
+  if (
+    message.source !== MESSAGE_SOURCE ||
+    message.type !== MESSAGE_TYPE ||
+    message.nonce !== bridgeNonce
+  ) {
+    return;
+  }
 
-  const items = parseTikTokApiItems(data.payload);
+  const items = parseTikTokApiItems(message.payload);
   upsertItems(items);
 }
 
 export function initTikTokApiIntercept(): void {
   if (messageListenerAttached) return;
   messageListenerAttached = true;
+  bridgeNonce = generateBridgeNonce();
   window.addEventListener('message', handleInterceptMessage);
+
+  const respondToNonceRequest = (): void => {
+    window.dispatchEvent(new CustomEvent(TIKTOK_BRIDGE_NONCE_EVENT, { detail: bridgeNonce }));
+  };
+  window.addEventListener(TIKTOK_BRIDGE_NONCE_REQUEST_EVENT, respondToNonceRequest);
+  // The MAIN-world hook may load before or after this isolated script. The
+  // request/response event handles either order; this initial announcement
+  // covers the usual case without delaying interception.
+  respondToNonceRequest();
   debugLog('message listener attached (isolated world)');
 }
 

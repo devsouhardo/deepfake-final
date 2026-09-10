@@ -1,4 +1,5 @@
 import type { Platform, VideoMetadataPayload } from '../shared/types';
+import { debugLog } from '../shared/debug';
 import { getTikTokItemByAwemeId, resolveTikTokFeedUrl } from './tiktok-api-intercept';
 
 export type { Platform };
@@ -325,6 +326,19 @@ const TIKTOK_FEED_PATHS = ['/', '/foryou', '/for-you', '/following', '/explore',
 // Stable per-element synthetic IDs for feed videos when no real ID can be found in DOM/src.
 type TikTokSyntheticEntry = { id: string; srcKey: string };
 const tikTokFeedSyntheticIds = new WeakMap<HTMLVideoElement, TikTokSyntheticEntry>();
+let tikTokFeedNoResolvedUrlCount = 0;
+
+function syntheticTikTokFeedUrl(videoId: string): string {
+  tikTokFeedNoResolvedUrlCount += 1;
+  debugLog('[ODIN][tiktok] feed video with no resolved URL', {
+    count: tikTokFeedNoResolvedUrlCount,
+    videoId,
+    path: window.location.pathname
+  });
+  // @unknown is an intentional marker consumed by the history UI. Keep the
+  // numeric video ID so feed scanning, seekbars, and deduplication continue.
+  return `https://www.tiktok.com/@unknown/video/${videoId}`;
+}
 
 function tikTokVideoSrcKey(v: HTMLVideoElement): string {
   return v.currentSrc || v.src || '';
@@ -441,14 +455,14 @@ function extractTikTokUrl(media: MediaElement, pointerTarget: Element | null): s
     if (videoId) {
       const cached = getTikTokItemByAwemeId(videoId);
       if (cached) return cached.url;
-      return `https://www.tiktok.com/@unknown/video/${videoId}`;
+      return syntheticTikTokFeedUrl(videoId);
     }
   }
 
   // Last resort on feed pages: stable synthetic ID per video element.
   // Real check_first deduplication won't work with this ID, but scan + seekbar function normally.
   if (media instanceof HTMLVideoElement && isTikTokFeedPath()) {
-    return `https://www.tiktok.com/@unknown/video/${getOrCreateTikTokFeedId(media)}`;
+    return syntheticTikTokFeedUrl(getOrCreateTikTokFeedId(media));
   }
 
   return null;
