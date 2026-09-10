@@ -740,6 +740,23 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
         return;
       }
 
+      if (startOutcome === null && force) {
+        upsertIdentityState(contentIdentity, {
+          status: 'error',
+          result: {
+            trustLevel: 'gray',
+            label: 'Error',
+            reason: "Couldn't reach ODIN. Check your connection and try again.",
+            source: 'extension'
+          },
+          startedAt: Date.now(),
+          requestId: activeCheckRequestId ?? contentStore.nextVerificationRequestId++,
+          lastMediaRef: media
+        });
+        syncActiveStateFromVisibleMedia(contentIdentity);
+        return;
+      }
+
       if (startOutcome) {
         if (startOutcome.found && startOutcome.verifyResult) {
           applyCheckFirstCachedState(media, metadata, contentIdentity, startOutcome);

@@ -485,6 +485,82 @@ export function captureVideoFrameDataUrl(media: HTMLVideoElement): { dataUrl: st
 }
 
 
+function batchFailureReason(error: unknown): string {
+  const normalized = typeof error === 'string' ? error.toLowerCase() : '';
+  if (normalized.includes('401') || normalized.includes('unauthorized')) {
+    return 'Please sign in to keep checking this video.';
+  }
+  if (normalized.includes('403') || normalized.includes('forbidden')) {
+    return 'Complete ODIN setup to keep checking this video.';
+  }
+  if (
+    normalized.includes('408') ||
+    normalized.includes('429') ||
+    normalized.includes('5xx') ||
+    normalized.includes('500') ||
+    normalized.includes('502') ||
+    normalized.includes('503') ||
+    normalized.includes('504') ||
+    normalized.includes('timeout') ||
+    normalized.includes('network') ||
+    normalized.includes('unavailable')
+  ) {
+    return "Couldn't reach ODIN. Check your connection and try again.";
+  }
+  return "ODIN couldn't analyse this video. Try again later.";
+}
+
+
+function applyFailedBatch(
+  session: FrameCaptureSession,
+  error: unknown,
+  shouldSyncUi: boolean
+): void {
+  session.consecutiveBatchFailures += 1;
+  const reason = batchFailureReason(error);
+  pushAnalysisPillFact(odinPillBatchFailed());
+  if (session.consecutiveBatchFailures < 2) {
+    return;
+  }
+
+  stopFrameCaptureSession('batch-failures', { session });
+  const contentIdentity = session.contentIdentity;
+  const current = contentStore.verificationByIdentity.get(contentIdentity);
+  upsertIdentityState(contentIdentity, {
+    status: 'error',
+    result: {
+      trustLevel: 'gray',
+      label: 'Error',
+      reason,
+      source: 'agent',
+      isDeepfake: undefined
+    },
+    startedAt: current?.startedAt ?? Date.now(),
+    requestId: current?.requestId ?? contentStore.nextVerificationRequestId++,
+    lastMediaRef: session.media
+  });
+  if (shouldSyncUi) {
+    syncVerificationUi(contentIdentity);
+  }
+}
+
+
+export async function blobToDataUrl(blob: Blob): Promise<string> {
+  return await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+        return;
+      }
+      reject(new Error('Frame blob could not be converted to a data URL.'));
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('Frame blob read failed.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+
 export function clearFrameCaptureTimers(session: FrameCaptureSession): void {
   if (session.captureTimerId !== null) {
     window.clearTimeout(session.captureTimerId);
@@ -1062,6 +1138,8 @@ export function applyFrameBatchRuntimeResponse(
 ): void {
   try {
     if (!response || typeof response !== 'object') {
+      applyFailedBatch(session, undefined, shouldSyncUiForBatchResponse(session));
+      removeProcessingBatch(session.metadata.video_id, session.scanId, batchIndex);
       return;
     }
 
@@ -1078,6 +1156,10 @@ export function applyFrameBatchRuntimeResponse(
     const batchResponse = response as VideoFramesBatchRuntimeResponse & {
       video_uuid?: string;
     };
+
+    if (batchResponse.ok !== false) {
+      session.consecutiveBatchFailures = 0;
+    }
     if (
       batchResponse.video_uuid &&
       batchResponse.video_uuid !== expectedVideoUuid
@@ -1192,23 +1274,7 @@ export function applyFrameBatchRuntimeResponse(
     }
 
     if (batchResponse.ok === false) {
-      pushAnalysisPillFact(odinPillBatchFailed(batchResponse.error));
-      upsertIdentityState(contentIdentity, {
-        status: 'error',
-        result: {
-          trustLevel: 'gray',
-          label: 'Error',
-          reason: batchResponse.error ?? 'Agent frame analysis failed.',
-          source: 'agent',
-          isDeepfake: undefined
-        },
-        startedAt: current?.startedAt ?? Date.now(),
-        requestId: current?.requestId ?? contentStore.nextVerificationRequestId++,
-        lastMediaRef: session.media
-      });
-      if (shouldSyncUi) {
-        syncVerificationUi(contentIdentity);
-      }
+      applyFailedBatch(session, batchResponse.error, shouldSyncUi);
     }
   } finally {
     removeProcessingBatch(session.metadata.video_id, session.scanId, batchIndex);
@@ -1384,8 +1450,35 @@ export async function captureFrameTick(session: FrameCaptureSession, tickStart =
 
     const captured = captureVideoFrameDataUrl(media);
     if (!captured) {
+      session.consecutiveNullCaptures += 1;
+      if (
+        session.consecutiveNullCaptures >= 8 &&
+        !session.captureErrorReported
+      ) {
+        session.captureErrorReported = true;
+        const contentIdentity = session.contentIdentity;
+        const current = contentStore.verificationByIdentity.get(contentIdentity);
+        upsertIdentityState(contentIdentity, {
+          status: 'error',
+          result: {
+            trustLevel: 'gray',
+            label: 'Error',
+            reason: "This video can't be analysed in this player",
+            source: 'extension',
+            isDeepfake: undefined
+          },
+          startedAt: current?.startedAt ?? Date.now(),
+          requestId: current?.requestId ?? contentStore.nextVerificationRequestId++,
+          lastMediaRef: media
+        });
+        syncActiveStateFromVisibleMedia(contentIdentity);
+        syncVerificationUi(contentIdentity);
+        stopFrameCaptureSession('capture-unavailable', { session });
+      }
       return;
     }
+
+    session.consecutiveNullCaptures = 0;
 
     const frame: CapturedFrame = {
       sequence_id: ++session.sequence,
@@ -1472,6 +1565,9 @@ export function startFrameCaptureSession(
     batchQueue: [],
     activeBatchUploads: 0,
     batchDrainPromise: null,
+    consecutiveNullCaptures: 0,
+    captureErrorReported: false,
+    consecutiveBatchFailures: 0,
     captureTimerId: null,
     flushTimerId: null,
     inFlight: false,

@@ -47,6 +47,9 @@ export type FrameCaptureSession = {
   batchQueue: VideoFramesBatchMessage[];
   activeBatchUploads: number;
   batchDrainPromise: Promise<void> | null;
+  consecutiveNullCaptures: number;
+  captureErrorReported: boolean;
+  consecutiveBatchFailures: number;
   captureTimerId: number | null;
   flushTimerId: number | null;
   inFlight: boolean;

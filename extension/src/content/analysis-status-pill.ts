@@ -178,11 +178,11 @@ const DEEPFAKE_STOP = [
 ] as const;
 
 const BATCH_FAILED = [
-  "um that part broke… one sec",
-  "eep my brain froze, trying again",
-  "sorry that bit scared my brain off",
-  "ok that part glitched… hang on",
-  "wait wait I lost that piece…"
+  "that part couldn't be checked",
+  "um… that batch didn't finish",
+  "ODIN missed that piece",
+  "that bit failed to come through",
+  "I couldn't read that part"
 ] as const;
 
 const BATCH_FALLBACK = [
