@@ -358,6 +358,7 @@ async function streamBackendJob(
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buf = '';
+  let lastSeenStatus: string | undefined;
   try {
     while (true) {
       if (outerSignal.aborted) throw new DOMException('Aborted', 'AbortError');
@@ -371,6 +372,17 @@ async function streamBackendJob(
         const eventType = lines.find((l) => l.startsWith('event:'))?.slice('event:'.length).trim();
         const data = lines.find((l) => l.startsWith('data:'))?.slice('data:'.length).trim();
         if (!eventType || !data) continue;
+        if (eventType === 'status') {
+          try {
+            const parsed = JSON.parse(data) as { status?: unknown };
+            if (typeof parsed.status === 'string') {
+              lastSeenStatus = parsed.status;
+            }
+          } catch {
+            // Leave the last known status unchanged for malformed status events.
+          }
+          continue;
+        }
         if (eventType === 'done') {
           const j = JSON.parse(data) as {
             status: string;
@@ -387,8 +399,24 @@ async function streamBackendJob(
           throw new Error(j.error || 'Backend analysis job failed');
         }
         if (eventType === 'error') {
-          const parsed = JSON.parse(data) as { error?: string };
-          throw new Error(parsed.error || 'Backend stream error');
+          let errorMessage = 'Backend stream error';
+          try {
+            const parsed = JSON.parse(data) as { error?: unknown };
+            if (typeof parsed.error === 'string' && parsed.error) {
+              errorMessage = parsed.error;
+            }
+          } catch {
+            // A malformed error payload is still recoverable while the job is non-terminal.
+          }
+          const streamStatusIsTerminal = lastSeenStatus === 'completed' || lastSeenStatus === 'failed';
+          if (errorMessage === 'stream timed out' || !streamStatusIsTerminal) {
+            debugLog('[ODIN] Backend job stream error; falling back to polling:', {
+              jobId,
+              error: errorMessage
+            });
+            return pollBackendJob(jobId, outerSignal);
+          }
+          throw new Error(errorMessage);
         }
       }
     }
