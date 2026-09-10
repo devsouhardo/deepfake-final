@@ -74,8 +74,13 @@ agent-only mode `VITE_AGENT_BASE` selected was removed in #117.
 ## Supabase setup (Google OAuth)
 
 1. Enable Email and Google providers in Supabase Auth.
-2. Add redirect URL from the extension: open the side panel devtools or log `chrome.identity.getRedirectURL()` — typically `https://<extension-id>.chromiumapp.org/`.
-3. Unpacked and published extensions have different IDs; add both redirect URLs if needed.
+2. Add every extension redirect URL below to Supabase Auth → URL Configuration → Redirect URLs:
+   - Development Chrome/Edge (non-production builds use the committed key and therefore share this stable ID): `https://ppkhbhanehkiabgikcaflflikccjlifc.chromiumapp.org/` (the ID is derived from the SHA-256 digest of the decoded DER public key in `extension/dev-extension-key.pub`).
+   - Published Chrome: `https://<TODO-published-chrome-extension-id>.chromiumapp.org/` (TODO: replace after the first Chrome Web Store upload).
+   - Published Edge: `https://<TODO-published-edge-extension-id>.chromiumapp.org/` (TODO: replace after the first Edge Add-ons upload).
+   - Firefox (`browser_specific_settings.gecko.id = odin@ledgercross.com`): `https://0a5e2b28565ac5881da7ff1658fe359c6d9869a4.extensions.allizom.org/`.
+
+The Firefox URL is the value returned by `browser.identity.getRedirectURL()` for this fixed ID. If Firefox changes its redirect behavior, build with `pnpm build:firefox`, load `.output/firefox-mv3/` in `about:debugging`, and run `browser.identity.getRedirectURL()` from the extension's background/service-worker console to confirm it.
 
 ## Stripe return URLs
 
