@@ -16,7 +16,7 @@ export function friendlyAuthError(message: string): string {
 }
 
 export function isBackendUnreachableError(message: string): boolean {
-  return message.includes('Cannot reach backend');
+  return message.includes("Can't reach ODIN right now");
 }
 
 export function friendlyApiError(status: number, body: string): string {
@@ -30,20 +30,20 @@ export function friendlyApiError(status: number, body: string): string {
     // keep raw body
   }
   if (status === 404) {
-    return 'History API is unavailable — restart the backend to load the latest version.';
+    return 'ODIN is temporarily unavailable. Try again in a minute.';
   }
   if (status === 401) {
     return 'Session expired. Sign out and sign in again.';
   }
   if (status === 503 && detail.toLowerCase().includes('user database')) {
-    return 'Account database is disabled on the backend (USER_DB_ENABLED=false).';
+    return 'ODIN is temporarily unavailable. Try again in a minute.';
   }
   return detail || `Request failed (${status})`;
 }
 
 export function friendlyHistoryError(message: string): string {
   if (message.includes('Not Found') || message.includes('History API is unavailable')) {
-    return 'History API is unavailable — restart the backend to load the latest version.';
+    return 'ODIN is temporarily unavailable. Try again in a minute.';
   }
   return message;
 }

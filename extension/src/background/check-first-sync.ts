@@ -5,6 +5,7 @@ import type {
 } from '../shared/types';
 import { buildVideoUuid } from '../shared/platform';
 import { checkFirstToVerifyResult } from '../shared/trust';
+import { debugLog } from '../shared/debug';
 import type { AgentBatchAnalysisResponse } from './agent-client';
 import type { BackendFrameBatchResult } from './backend-client';
 import { fetchCheckFirst, postFrameBatchThroughBackend } from './backend-client';
@@ -257,7 +258,7 @@ export async function handleVideoFramesBatch(
     latestVideoScanByTab.set(tabId, payload.scan_id);
   }
 
-  console.log('[ODIN] Frame batch payload:', {
+  debugLog('[ODIN] Frame batch payload:', {
     timestamp: new Date().toISOString(),
     scan_id: payload.scan_id,
     url: payload.url,
@@ -281,7 +282,7 @@ export async function handleVideoFramesBatch(
     await setTabIconTrust(tabId, aggregate.trustLevel).catch(() => {});
   }
 
-  console.log('[ODIN] Agent frame batch result:', {
+  debugLog('[ODIN] Agent frame batch result:', {
     video_id: payload.video_id,
     batch_index: agentResponse.batch_index,
     batch_verdict: agentResponse.batch_verdict,

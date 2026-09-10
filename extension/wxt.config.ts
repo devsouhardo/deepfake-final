@@ -7,13 +7,11 @@ const DEV_EXTENSION_KEY = readFileSync(new URL('./dev-extension-key.pub', import
 
 // shared/debug.ts is the helper itself; the two tiktok files gate their own
 // console.debug behind a localStorage opt-in flag (unrelated to #79's leak) and
-// predate this issue; check-first-sync.ts logs already-safe summaries (no
-// tokens/frame data) but sits outside #79's file allowlist, so it's left alone.
+// predate this issue.
 const RAW_CONSOLE_LOG_ALLOWLIST = [
   /\/shared\/debug\.ts$/,
   /\/content\/tiktok-api-intercept\.ts$/,
-  /\/content\/tiktok-page-hook\.ts$/,
-  /\/background\/check-first-sync\.ts$/
+  /\/content\/tiktok-page-hook\.ts$/
 ];
 
 /** Landing site; also hosts the privacy policy the store listings link to. */
