@@ -347,10 +347,6 @@ export async function startShortsScanForMedia(
     contentStore.shortsScanSession.active = true;
     contentStore.shortsScanSession.startedByUser = true;
     contentStore.shortsScanSession.platform = adapter.key;
-  } else if (!contentStore.shortsScanSession.active) {
-    contentStore.shortsScanSession.active = true;
-    contentStore.shortsScanSession.startedByUser = false;
-    contentStore.shortsScanSession.platform = adapter.key;
   }
 
   if (
@@ -382,14 +378,6 @@ export async function startShortsScanForMedia(
       reason: options.reason
     });
     return false;
-  }
-
-  if (
-    !options.userInitiated &&
-    Number.isFinite(media.currentTime) &&
-    media.currentTime > 0.1
-  ) {
-    restartShortsVideoFromBeginning(media);
   }
 
   contentStore.hoveredMedia = media;
@@ -532,7 +520,11 @@ export async function flushAndStopActiveFrameCapture(reason: string): Promise<vo
 
 
 export function scheduleShortsScrollRestart(): void {
-  if (!contentStore.shortsScanSession.active || contentStore.shortsScanSession.restarting) {
+  if (
+    !contentStore.shortsScanSession.active ||
+    !contentStore.shortsScanSession.startedByUser ||
+    contentStore.shortsScanSession.restarting
+  ) {
     return;
   }
 
@@ -1396,4 +1388,3 @@ export function startFrameCaptureSession(
 
   return session;
 }
-
