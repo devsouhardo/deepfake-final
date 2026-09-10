@@ -86,15 +86,17 @@ function ProtectionStatus({
   saved,
   pageStatus,
   onToggle,
-  onDetails
+  onDetails,
+  onRequestAccess
 }: {
   enabled: boolean;
   saved: boolean;
   pageStatus: ActiveTabStatusResponse | null;
   onToggle: (v: boolean) => void;
   onDetails: () => void;
+  onRequestAccess: (pattern?: string) => void;
 }) {
-  const status = enabled
+  const status: ActiveTabStatusResponse | null = enabled
     ? pageStatus
     : {
         state: 'paused',
@@ -116,6 +118,15 @@ function ProtectionStatus({
           <div className={`current-page-status status-${status.state}`}>
             <span className="current-page-label">{status.label}</span>
             {status.reason ? <span className="current-page-reason">{status.reason}</span> : null}
+            {status.state === 'no-access' ? (
+              <button
+                className="secondary-btn"
+                type="button"
+                onClick={() => onRequestAccess(status.accessPattern)}
+              >
+                Grant access
+              </button>
+            ) : null}
           </div>
         ) : (
           <div className="current-page-status status-ready">
@@ -141,13 +152,42 @@ function ProtectionStatus({
   );
 }
 
-async function getActiveTabStatus(): Promise<ActiveTabStatusResponse> {
+export function originPatternFor(url: string | undefined): string | null {
+  if (!url) {
+    return null;
+  }
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    return `${parsed.origin}/*`;
+  } catch {
+    return null;
+  }
+}
+
+export async function getActiveTabStatus(): Promise<ActiveTabStatusResponse> {
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id) {
     return {
       state: 'unsupported',
       label: 'No active tab found',
       reason: 'Open a supported video page to check it.'
+    };
+  }
+
+  if (statusFromTabUrl(tab.url).state === 'unsupported') {
+    return statusFromTabUrl(tab.url);
+  }
+
+  const accessPattern = originPatternFor(tab.url);
+  if (accessPattern && !(await browser.permissions.contains({ origins: [accessPattern] }))) {
+    return {
+      state: 'no-access',
+      label: 'ODIN needs access to this site',
+      reason: 'Grant access to check supported videos on this page.',
+      accessPattern
     };
   }
 
@@ -307,6 +347,21 @@ export function App() {
     setTimeout(() => setSaved(false), 1200);
   }
 
+  async function requestActiveTabAccess(pattern?: string): Promise<void> {
+    if (!pattern) {
+      return;
+    }
+    const granted = await browser.permissions.request({ origins: [pattern] });
+    if (!granted) {
+      return;
+    }
+    const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+    if (tab?.id !== undefined) {
+      await browser.tabs.reload(tab.id);
+    }
+    refreshActiveTabStatus();
+  }
+
   const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: 'history', label: 'History', icon: <HistoryIcon /> },
     { id: 'account', label: 'Account', icon: <AccountIcon /> },
@@ -346,6 +401,7 @@ export function App() {
         pageStatus={pageStatus}
         onToggle={toggle}
         onDetails={() => setTab('scanning')}
+        onRequestAccess={(pattern) => void requestActiveTabAccess(pattern)}
       />
 
       <nav className="tab-bar" role="tablist">

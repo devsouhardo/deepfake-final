@@ -1,5 +1,16 @@
 import type { Platform } from './types';
 
+export const PLATFORM_MATCHES: string[] = [
+  'https://x.com/*',
+  'https://twitter.com/*',
+  'https://www.youtube.com/*',
+  'https://youtube.com/*',
+  'https://m.youtube.com/*',
+  'https://www.tiktok.com/*',
+  'https://tiktok.com/*',
+  'https://m.tiktok.com/*'
+];
+
 // The one host list. Adding a host means adding a line here and nothing else.
 const HOST_PLATFORM: Record<string, Platform> = {
   'x.com': 'twitter',
