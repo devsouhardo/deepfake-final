@@ -180,4 +180,83 @@ describe('passive Shorts buffering (#145)', () => {
     expect(session.capturedCount).toBe(session.sequence);
     expect('capturedFrames' in session).toBe(false);
   });
+
+  it('drains buffered batches in FIFO order with at most two uploads in flight', async () => {
+    stubGlobals();
+    const { contentStore } = await import('../content-state');
+    const { sendRuntimeMessage } = await import('../verification-flow');
+    const { flushCapturedFrames } = await import('../frame-capture');
+    const resolvers: Array<(response: unknown) => void> = [];
+    const calls: number[] = [];
+    let inFlight = 0;
+    let maxInFlight = 0;
+    vi.mocked(sendRuntimeMessage).mockImplementation((message: unknown) => {
+      const batchIndex = (message as { payload: { batch_index: number } }).payload.batch_index;
+      calls.push(batchIndex);
+      inFlight += 1;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      return new Promise((resolve) => {
+        resolvers.push((response) => {
+          inFlight -= 1;
+          resolve(response);
+        });
+      });
+    });
+
+    const session = {
+      scanId: 'scan-1',
+      sessionKey: 'session-1',
+      contentIdentity: 'video|feed|shorts',
+      platform: 'youtube' as const,
+      media: new PassiveBufferVideo() as unknown as HTMLVideoElement,
+      metadata: {
+        url: 'https://www.youtube.com/shorts/short-id',
+        video_id: 'short-id',
+        platform: 'youtube' as const,
+        duration_seconds: 200,
+        publish_date: null,
+        channel_name: null,
+        content_title: null,
+        captured_at: new Date().toISOString()
+      },
+      startedAtMs: 0,
+      sequence: 200,
+      batchIndex: 1,
+      capturedCount: 200,
+      pendingFrames: Array.from({ length: 200 }, (_, index) => ({
+        sequence_id: index + 1,
+        timestamp_seconds: index / 4,
+        captured_at: new Date().toISOString(),
+        mime_type: 'image/jpeg',
+        size_bytes: 10,
+        data_url: 'data:image/jpeg;base64,ZmFrZQ=='
+      })),
+      batchQueue: [],
+      activeBatchUploads: 0,
+      batchDrainPromise: null,
+      captureTimerId: null,
+      flushTimerId: null,
+      inFlight: false,
+      sendAuthorized: true,
+      captureComplete: true,
+      stopped: false,
+      truncated: false
+    };
+    contentStore.activeFrameCaptureSession = session;
+
+    const flushPromise = flushCapturedFrames(session, { final: true });
+    await vi.waitFor(() => expect(calls).toHaveLength(2));
+    expect(maxInFlight).toBe(2);
+    expect(calls).toEqual([1, 2]);
+
+    while (calls.length < 10 || inFlight > 0) {
+      await vi.waitFor(() => expect(resolvers.length).toBeGreaterThan(0));
+      const resolve = resolvers.shift();
+      resolve?.({ ok: true });
+    }
+    await flushPromise;
+
+    expect(maxInFlight).toBe(2);
+    expect(calls).toEqual(Array.from({ length: 10 }, (_, index) => index + 1));
+  });
 });

@@ -794,11 +794,12 @@ export function odinPillWatchingPlatform(platformName: string): string {
   return pickLine(`platform-${platformName}`, WATCHING_PLATFORM(platformName));
 }
 
-export function odinPillSendingBatch(batch: number, _frames: number): string {
+export function odinPillSendingBatch(batch: number, _frames: number, totalBatches = batch): string {
+  const progress = `batch ${batch} of ${Math.max(batch, totalBatches)}`;
   if (batch === 1) {
-    return pickLine('send-first', SENDING_BATCH_FIRST);
+    return `${pickLine('send-first', SENDING_BATCH_FIRST)} · ${progress}`;
   }
-  return pickLine(`send-${batch}`, SENDING_BATCH_LATER(batch));
+  return `${pickLine(`send-${batch}`, SENDING_BATCH_LATER(batch))} · ${progress}`;
 }
 
 export function odinPillDeepfakeStop(): string {
@@ -858,15 +859,17 @@ export function formatAgentBatchPillFact(agent: {
   batch_index: number;
   batch_verdict: string;
   confidence?: number;
-}): string {
+}, totalBatches = agent.batch_index): string {
   const conf = formatConfidenceSnippet(agent.confidence);
-  const suffix = conf ? ` · ${conf}` : '';
+  const progress = `batch ${agent.batch_index} of ${Math.max(agent.batch_index, totalBatches)}`;
+  const suffix = [conf, progress].filter(Boolean).join(' · ');
+  const factSuffix = suffix ? ` · ${suffix}` : '';
 
   if (agent.batch_verdict === 'authentic') {
-    return pickLine(`batch-ok-${agent.batch_index}`, BATCH_AUTHENTIC(agent.batch_index, suffix));
+    return pickLine(`batch-ok-${agent.batch_index}`, BATCH_AUTHENTIC(agent.batch_index, factSuffix));
   }
   if (agent.batch_verdict === 'deepfake') {
-    return pickLine(`batch-bad-${agent.batch_index}`, BATCH_DEEPFAKE(agent.batch_index, suffix));
+    return pickLine(`batch-bad-${agent.batch_index}`, BATCH_DEEPFAKE(agent.batch_index, factSuffix));
   }
-  return pickLine(`batch-weird-${agent.batch_index}`, BATCH_WEIRD(agent.batch_index, suffix));
+  return pickLine(`batch-weird-${agent.batch_index}`, BATCH_WEIRD(agent.batch_index, factSuffix));
 }

@@ -3,7 +3,8 @@ import type {
   FrameMarker,
   Platform,
   VerifyResult,
-  VideoMetadataPayload
+  VideoMetadataPayload,
+  VideoFramesBatchMessage
 } from '../shared/types';
 
 export type MediaElement = HTMLImageElement | HTMLVideoElement;
@@ -43,12 +44,16 @@ export type FrameCaptureSession = {
   batchIndex: number;
   capturedCount: number;
   pendingFrames: CapturedFrame[];
+  batchQueue: VideoFramesBatchMessage[];
+  activeBatchUploads: number;
+  batchDrainPromise: Promise<void> | null;
   captureTimerId: number | null;
   flushTimerId: number | null;
   inFlight: boolean;
   sendAuthorized: boolean;
   captureComplete: boolean;
   stopped: boolean;
+  truncated: boolean;
 };
 
 export type ShortsScanSession = {
