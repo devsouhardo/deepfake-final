@@ -198,6 +198,11 @@ export async function authorizeShortsFrameSending(
   session: FrameCaptureSession,
   media: HTMLVideoElement
 ): Promise<boolean> {
+  if (!contentStore.odinConsentAcceptedAt) {
+    session.sendAuthorized = false;
+    contentStore.shortsScanSession.sendAuthorized = false;
+    return false;
+  }
   const startOutcome = await authorizeCheckStartWithCache(media, session.metadata, session.platform, session.scanId);
   if (startOutcome === 'gated') {
     const contentIdentity = session.contentIdentity;
@@ -290,6 +295,10 @@ export async function authorizeRegularVideoFrameSending(
   media: HTMLVideoElement,
   metadata: VideoMetadataPayload
 ): Promise<boolean> {
+  if (!contentStore.odinConsentAcceptedAt) {
+    session.sendAuthorized = false;
+    return false;
+  }
   const startOutcome = await authorizeCheckStartWithCache(media, metadata, session.platform, session.scanId);
   if (startOutcome === 'gated') {
     const contentIdentity = session.contentIdentity;
@@ -472,6 +481,9 @@ export function findVisibleFeedVideo(): HTMLVideoElement | null {
 
 
 export async function sendVideoMetadataMessage(payload: VideoMetadataPayload): Promise<void> {
+  if (!contentStore.odinConsentAcceptedAt) {
+    return;
+  }
   const message: VideoMetadataMessage = {
     type: 'VIDEO_METADATA',
     payload
@@ -888,6 +900,9 @@ export function createFrameCaptureScanId(metadata: VideoMetadataPayload): string
 
 
 export async function sendFrameBatch(session: FrameCaptureSession, message: VideoFramesBatchMessage): Promise<void> {
+  if (!contentStore.odinConsentAcceptedAt) {
+    return;
+  }
   const batchIndex = message.payload.batch_index;
   try {
     const response = await sendRuntimeMessage(message);
@@ -1029,7 +1044,7 @@ export async function flushCapturedFrames(session: FrameCaptureSession, options?
     return;
   }
 
-  if (!session.sendAuthorized) {
+  if (!contentStore.odinConsentAcceptedAt || !session.sendAuthorized) {
     return;
   }
 
@@ -1615,7 +1630,7 @@ export function startFrameCaptureSession(
     captureTimerId: null,
     flushTimerId: null,
     inFlight: false,
-    sendAuthorized: options?.sendAuthorized ?? true,
+    sendAuthorized: Boolean(contentStore.odinConsentAcceptedAt) && (options?.sendAuthorized ?? true),
     captureComplete: false,
     stopped: false,
     truncated: false

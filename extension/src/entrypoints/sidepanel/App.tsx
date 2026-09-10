@@ -21,6 +21,36 @@ import { ThemeToggle } from './ThemeToggle';
 
 type Tab = 'history' | 'account' | 'scanning';
 
+const PRIVACY_POLICY_URL = 'https://odin-landing-484538001043.us-central1.run.app/privacy.html';
+
+function ConsentScreen({ onAgree }: { onAgree: () => void }) {
+  return (
+    <main className="sidebar" aria-labelledby="consent-title">
+      <header className="sidebar-header">
+        <OdinLogo className="logo-mark" />
+        <span className="logo-text">ODIN</span>
+      </header>
+      <section className="tab-panel consent-screen">
+        <div className="card">
+          <h1 id="consent-title" className="section-heading">Before you use ODIN</h1>
+          <p className="info-text">
+            While you are signed in, ODIN sends the address and title of videos you open on YouTube, TikTok, and X.
+          </p>
+          <p className="info-text">
+            When you click Check, ODIN uploads video frames and audio for analysis.
+          </p>
+          <p className="info-text">
+            <a href={PRIVACY_POLICY_URL} target="_blank" rel="noreferrer">Read the privacy policy</a>
+          </p>
+          <button className="primary-btn" type="button" onClick={onAgree}>
+            Agree and continue
+          </button>
+        </div>
+      </section>
+    </main>
+  );
+}
+
 function HistoryIcon({ size = 16 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
@@ -200,8 +230,9 @@ export function App() {
   const [enabled, setEnabled] = useState(true);
   const [saved, setSaved] = useState(false);
   const [pageStatus, setPageStatus] = useState<ActiveTabStatusResponse | null>(null);
+  const [consentAcceptedAt, setConsentAcceptedAt] = useState<string | null | undefined>(undefined);
   const { session } = useAuthSession();
-  const history = useCheckHistory(session);
+  const history = useCheckHistory(consentAcceptedAt ? session : null);
   const { theme, toggleTheme } = useTheme();
 
   const refreshActiveTabStatus = useCallback(() => {
@@ -217,6 +248,14 @@ export function App() {
   useEffect(() => {
     void browser.storage.sync.get('odinEnabled').then((data) => {
       setEnabled(data.odinEnabled !== false);
+    });
+  }, []);
+
+  useEffect(() => {
+    void browser.storage.sync.get('odinConsentAcceptedAt').then((data) => {
+      setConsentAcceptedAt(
+        typeof data.odinConsentAcceptedAt === 'string' ? data.odinConsentAcceptedAt : null
+      );
     });
   }, []);
 
@@ -273,6 +312,23 @@ export function App() {
     { id: 'account', label: 'Account', icon: <AccountIcon /> },
     { id: 'scanning', label: 'Scanning', icon: <ScanIcon /> }
   ];
+
+  if (consentAcceptedAt === undefined) {
+    return <div className="sidebar" aria-busy="true" aria-label="Loading ODIN" />;
+  }
+
+  if (!consentAcceptedAt) {
+    return (
+      <ConsentScreen
+        onAgree={() => {
+          const acceptedAt = new Date().toISOString();
+          void browser.storage.sync.set({ odinConsentAcceptedAt: acceptedAt }).then(() => {
+            setConsentAcceptedAt(acceptedAt);
+          });
+        }}
+      />
+    );
+  }
 
   return (
     <div className="sidebar">

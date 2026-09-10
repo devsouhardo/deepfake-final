@@ -89,6 +89,7 @@ function stubGlobals(): { intervalCallback: () => void; clearInterval: ReturnTyp
       onMessage: { addListener: vi.fn() }
     },
     storage: {
+      sync: { get: vi.fn().mockResolvedValue({}) },
       onChanged: { addListener: vi.fn() }
     }
   });

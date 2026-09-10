@@ -35,6 +35,7 @@ export const contentStore = {
   CHECK_FIRST_PREFETCH_TTL_MS: 60_000,
 
   extensionEnabled: true,
+  odinConsentAcceptedAt: null as string | null,
   nextId: 1,
   inFlightVerifications: 0,
   hoveredMedia: null as MediaElement | null,

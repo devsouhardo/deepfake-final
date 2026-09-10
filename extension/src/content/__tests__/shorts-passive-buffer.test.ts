@@ -198,6 +198,7 @@ describe('passive Shorts buffering (#145)', () => {
   it('drains buffered batches in FIFO order with at most two uploads in flight', async () => {
     stubGlobals();
     const { contentStore } = await import('../content-state');
+    contentStore.odinConsentAcceptedAt = new Date().toISOString();
     const { sendRuntimeMessage } = await import('../verification-flow');
     const { flushCapturedFrames } = await import('../frame-capture');
     const resolvers: Array<(response: unknown) => void> = [];
