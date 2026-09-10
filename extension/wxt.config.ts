@@ -62,6 +62,11 @@ export default defineConfig({
       }
     }
   },
+  zip: {
+    // AMO only needs source files required to reproduce the extension; the
+    // repository-level deployment/helpers are not part of that build.
+    excludeSources: ['scripts/**']
+  },
   // Backstop for #79: fails the build if a raw console.log/console.debug shows up
   // outside debugLog() (shared/debug.ts), so a future leak can't ship unnoticed.
   // (esbuild's `pure`/oxc's `dropConsole` were tried first: WXT's Vite 8 + oxc
@@ -83,7 +88,7 @@ export default defineConfig({
       }
     ]
   }),
-  // MV3 everywhere (incl. Firefox 109+) so the code has a single `browser.action` path.
+  // MV3 everywhere (incl. Firefox 142+) so the code has a single `browser.action` path.
   manifestVersion: 3,
   manifest: ({ browser, mode }) => ({
     name: 'ODIN Trust Indicator',
@@ -126,9 +131,10 @@ export default defineConfig({
       browser_specific_settings: {
         gecko: {
           id: 'odin@ledgercross.com',
-          // data_collection_permissions is read from Firefox 140 (addons-linter
-          // warns below that); `world: MAIN` content scripts need 128.
-          strict_min_version: '140.0',
+          // data_collection_permissions is supported from Firefox 142 on
+          // desktop and Android; the MAIN-world content script itself
+          // requires Firefox 128+.
+          strict_min_version: '142.0',
           // Required for new AMO listings since 2025-11-03. Each entry is a
           // thing the code actually sends off-device — under-declaring is a
           // policy violation, over-declaring costs installs at the consent

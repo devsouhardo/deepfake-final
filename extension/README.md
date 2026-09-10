@@ -11,7 +11,7 @@ All extension APIs go through WXT's unified `browser` global (Chrome's `chrome` 
 | Chrome | `chrome-mv3` (default) | Side panel |
 | Edge | `edge-mv3` (`pnpm build:edge`) | Same build as Chrome; separate zip for the Edge Add-ons store |
 | Brave / Opera / Vivaldi / Arc | use the Chrome zip | Chromium — no separate build needed |
-| Firefox | `firefox-mv3` (`pnpm build:firefox`) | Sidebar instead of side panel; MV3 `world: MAIN` content script needs Firefox 128+ |
+| Firefox | `firefox-mv3` (`pnpm build:firefox`) | Sidebar instead of side panel; data collection permissions require Firefox 142+ |
 | Safari | not supported | Requires macOS/Xcode app wrapper and has no side panel API — the UI would need a popup/tab redesign |
 
 ## Layout
@@ -49,6 +49,16 @@ pnpm zip              # store-ready zip into .output/
 pnpm zip:firefox      # AMO zip + sources zip into .output/
 pnpm compile          # typecheck only
 ```
+
+### Build for AMO reviewers
+
+From the `extension/` directory, use the following reproducible source build. Replace each quoted value with the corresponding value from the listing's reviewer notes:
+
+```bash
+corepack enable && pnpm install --frozen-lockfile && VITE_BACKEND_BASE="<listing reviewer-notes value>" VITE_SUPABASE_URL="<listing reviewer-notes value>" VITE_SUPABASE_ANON_KEY="<listing reviewer-notes value>" pnpm build:firefox
+```
+
+The generated Firefox build can be loaded from `.output/firefox-mv3/`; `pnpm zip:firefox` also creates the AMO source archive.
 
 ## Environment
 
