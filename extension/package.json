@@ -4,6 +4,9 @@
   "version": "0.1.0",
   "type": "module",
   "packageManager": "pnpm@10.33.0",
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "dev": "wxt",
     "dev:firefox": "wxt -b firefox",
@@ -14,10 +17,10 @@
     "zip": "wxt zip",
     "zip:firefox": "wxt zip -b firefox",
     "zip:edge": "wxt zip -b edge",
-    "audit": "wxt build -b firefox && pnpm dlx addons-linter .output/firefox-mv3",
+    "audit": "! rg -n '\\.innerHTML\\s*=' src && wxt build -b firefox && pnpm dlx addons-linter .output/firefox-mv3",
     "submit:init": "wxt-publish-extension init",
-    "submit:dry": "wxt-publish-extension --dry-run --chrome-zip .output/*-chrome.zip --firefox-zip .output/*-firefox.zip --firefox-sources-zip .output/*-sources.zip",
-    "submit": "wxt-publish-extension --chrome-zip .output/*-chrome.zip --firefox-zip .output/*-firefox.zip --firefox-sources-zip .output/*-sources.zip",
+    "submit:dry": "wxt-publish-extension --dry-run --chrome-zip .output/*-chrome.zip --firefox-zip .output/*-firefox.zip --firefox-sources-zip .output/*-sources.zip --edge-zip .output/*-edge.zip",
+    "submit": "wxt-publish-extension --chrome-zip .output/*-chrome.zip --firefox-zip .output/*-firefox.zip --firefox-sources-zip .output/*-sources.zip --edge-zip .output/*-edge.zip",
     "lint": "eslint .",
     "compile": "tsc --noEmit",
     "test": "vitest run",

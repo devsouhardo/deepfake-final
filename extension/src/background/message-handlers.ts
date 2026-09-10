@@ -142,7 +142,15 @@ export function registerMessageHandlers(): void {
             await browser.sidePanel.open({ tabId });
           } else {
             // Firefox: sidebar_action instead of sidePanel.
-            await (browser as { sidebarAction?: { open(): Promise<void> } }).sidebarAction?.open();
+            try {
+              await (browser as { sidebarAction?: { open(): Promise<void> } }).sidebarAction?.open();
+            } catch {
+              // Firefox only permits sidebarAction.open() from a user input
+              // handler. This message can arrive after an async check, so
+              // leave an actionable badge/title instead of failing sign-in.
+              await browser.action.setBadgeText({ text: '!' });
+              await browser.action.setTitle({ title: 'Open the ODIN sidebar to finish sign-in' });
+            }
           }
           await browser.storage.local.set({ [PENDING_ACCOUNT_FOCUS_KEY]: true });
           await browser.action.setBadgeText({ text: '!' });

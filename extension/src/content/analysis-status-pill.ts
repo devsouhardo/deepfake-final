@@ -470,10 +470,16 @@ export function ensureAnalysisPillInRoot(overlayRoot: HTMLElement): void {
   if (!existing) {
     existing = document.createElement('div');
     existing.id = PILL_ID;
-    existing.innerHTML = `
-      <span class="odin-analysis-pill__primary" role="status" aria-live="polite"></span>
-      <div class="odin-analysis-pill__secondary" aria-hidden="true"></div>
-    `;
+    const primary = document.createElement('span');
+    primary.className = 'odin-analysis-pill__primary';
+    primary.setAttribute('role', 'status');
+    primary.setAttribute('aria-live', 'polite');
+
+    const secondary = document.createElement('div');
+    secondary.className = 'odin-analysis-pill__secondary';
+    secondary.setAttribute('aria-hidden', 'true');
+
+    existing.replaceChildren(primary, secondary);
     overlayRoot.appendChild(existing);
   }
 
