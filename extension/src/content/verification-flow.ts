@@ -60,6 +60,7 @@ import {
 } from './overlay-ui';
 import { contentStore } from './content-state';
 import type { MediaElement, VerificationIdentityState } from './content-types';
+import { shutdownAfterContextLoss } from './bootstrap';
 
 type CheckFirstLookupResponse = {
   ok?: boolean;
@@ -519,6 +520,7 @@ export async function requestCheckStart(
   scanId?: string
 ): Promise<CheckStartOutcome> {
   if (!hasChromeRuntimeApi()) {
+    shutdownAfterContextLoss();
     return null;
   }
 
@@ -564,6 +566,10 @@ export async function requestCheckStart(
     };
   } catch (err) {
     console.warn('[ODIN] check/start skipped:', err);
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    if (isExtensionReloadError(errorMessage)) {
+      shutdownAfterContextLoss();
+    }
     return null;
   }
 }
@@ -599,6 +605,10 @@ export async function lookupCheckFirstFromBackend(
     return response;
   } catch (err) {
     console.warn('[ODIN] check_first lookup skipped:', err);
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    if (isExtensionReloadError(errorMessage)) {
+      shutdownAfterContextLoss();
+    }
     return null;
   }
 }
@@ -654,6 +664,11 @@ export function applyCheckFirstCachedState(
 
 
 export async function maybeVerifyMedia(media: MediaElement, force = false): Promise<void> {
+  if (!hasChromeRuntimeApi()) {
+    shutdownAfterContextLoss();
+    return;
+  }
+
   if (contentStore.extensionContextInvalid && contentStore.contextRecoveryAttempts >= contentStore.MAX_CONTEXT_RECOVERY_ATTEMPTS) {
     console.warn('[ODIN] Extension context invalid, recovery attempts exhausted');
     return;
@@ -1019,6 +1034,7 @@ export function drawToDataUrl(source: CanvasImageSource, width: number, height: 
 export async function sendVerifyMessage(message: VerifyMediaMessage): Promise<VerifyResult> {
   // Check if extension context is still valid
   if (!hasChromeRuntimeApi()) {
+    shutdownAfterContextLoss();
     throw new Error('Extension context invalidated.');
   }
 
@@ -1050,6 +1066,7 @@ export async function sendVerifyMessage(message: VerifyMediaMessage): Promise<Ve
     // Check if this is a context invalidation error
     if (isExtensionReloadError(errorMsg)) {
       console.error('[ODIN] Extension context invalidated:', err);
+      shutdownAfterContextLoss();
       throw new Error('Extension context invalidated.');
     }
     
@@ -1077,6 +1094,7 @@ export function sleep(ms: number): Promise<void> {
 
 export async function sendRuntimeMessage(message: RuntimeMessage): Promise<unknown> {
   if (!hasChromeRuntimeApi()) {
+    shutdownAfterContextLoss();
     return { ok: false, error: 'Chrome runtime API is unavailable.' };
   }
 
@@ -1084,9 +1102,13 @@ export async function sendRuntimeMessage(message: RuntimeMessage): Promise<unkno
     return await browser.runtime.sendMessage(message);
   } catch (err) {
     console.warn('[ODIN] Failed to send runtime message:', err);
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    if (isExtensionReloadError(errorMessage)) {
+      shutdownAfterContextLoss();
+    }
     return {
       ok: false,
-      error: err instanceof Error ? err.message : String(err)
+      error: errorMessage
     };
   }
 }

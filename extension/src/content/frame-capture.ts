@@ -217,6 +217,25 @@ export async function authorizeShortsFrameSending(
     stopFrameCaptureSession('account-gate');
     return false;
   }
+  if (startOutcome === null) {
+    const contentIdentity = session.contentIdentity;
+    const current = contentStore.verificationByIdentity.get(contentIdentity);
+    upsertIdentityState(contentIdentity, {
+      status: 'error',
+      result: {
+        trustLevel: 'gray',
+        label: 'Error',
+        reason: "Couldn't reach ODIN. Check your connection and try again.",
+        source: 'extension'
+      },
+      startedAt: current?.startedAt ?? Date.now(),
+      requestId: current?.requestId ?? contentStore.nextVerificationRequestId++,
+      lastMediaRef: media
+    });
+    syncActiveStateFromVisibleMedia(contentIdentity);
+    stopFrameCaptureSession('check-start-failed', { session });
+    return false;
+  }
 
   if (startOutcome && startOutcome.found && startOutcome.verifyResult) {
     applyCheckFirstCachedState(media, session.metadata, session.contentIdentity, startOutcome);
@@ -288,6 +307,25 @@ export async function authorizeRegularVideoFrameSending(
     });
     syncActiveStateFromVisibleMedia(contentIdentity);
     stopFrameCaptureSession('account-gate');
+    return false;
+  }
+  if (startOutcome === null) {
+    const contentIdentity = session.contentIdentity;
+    const current = contentStore.verificationByIdentity.get(contentIdentity);
+    upsertIdentityState(contentIdentity, {
+      status: 'error',
+      result: {
+        trustLevel: 'gray',
+        label: 'Error',
+        reason: "Couldn't reach ODIN. Check your connection and try again.",
+        source: 'extension'
+      },
+      startedAt: current?.startedAt ?? Date.now(),
+      requestId: current?.requestId ?? contentStore.nextVerificationRequestId++,
+      lastMediaRef: media
+    });
+    syncActiveStateFromVisibleMedia(contentIdentity);
+    stopFrameCaptureSession('check-start-failed', { session });
     return false;
   }
   if (startOutcome && startOutcome.found && startOutcome.verifyResult) {
@@ -373,13 +411,6 @@ export async function startShortsScanForMedia(
     return true;
   }
 
-  if (
-    contentStore.activeFrameCaptureSession &&
-    contentStore.activeFrameCaptureSession.metadata.video_id !== metadata.video_id
-  ) {
-    await flushAndStopActiveFrameCapture(`${options.reason}-restart`);
-  }
-
   const canScan = options.userInitiated ? prepareShortsVideoForScan(media) : true;
   if (!canScan) {
     contentStore.shortsScanSession.currentVideoId = metadata.video_id;
@@ -389,6 +420,13 @@ export async function startShortsScanForMedia(
       reason: options.reason
     });
     return false;
+  }
+
+  if (
+    contentStore.activeFrameCaptureSession &&
+    contentStore.activeFrameCaptureSession.metadata.video_id !== metadata.video_id
+  ) {
+    await flushAndStopActiveFrameCapture(`${options.reason}-restart`);
   }
 
   contentStore.hoveredMedia = media;
@@ -853,8 +891,14 @@ export async function sendFrameBatch(session: FrameCaptureSession, message: Vide
   const batchIndex = message.payload.batch_index;
   try {
     const response = await sendRuntimeMessage(message);
+    if (session.stopped) {
+      return;
+    }
     applyFrameBatchRuntimeResponse(session, response, batchIndex);
   } catch (err) {
+    if (session.stopped) {
+      return;
+    }
     applyFrameBatchRuntimeResponse(session, {
       ok: false,
       error: err instanceof Error ? err.message : String(err)
@@ -1425,11 +1469,11 @@ export async function captureFrameTick(session: FrameCaptureSession, tickStart =
             size_bytes: finalFrame.size_bytes
           });
 
-          await flushCapturedFrames(session);
           if (session.capturedCount >= contentStore.MAX_FRAMES_PER_SCAN) {
             await completeFrameLimit(session);
             return;
           }
+          await flushCapturedFrames(session);
         }
       }
 

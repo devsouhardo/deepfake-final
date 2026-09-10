@@ -150,6 +150,20 @@ describe('passive Shorts buffering (#145)', () => {
     expect(contentStore.shortsScanSession.startedByUser).toBe(false);
   });
 
+  it('keeps the rewind decision on the user click path', async () => {
+    stubGlobals();
+    const { startShortsScanForMedia } = await import('../frame-capture');
+    const media = new PassiveBufferVideo();
+
+    await startShortsScanForMedia(media as unknown as HTMLVideoElement, {
+      userInitiated: true,
+      authorizeSending: false,
+      reason: 'button-click'
+    });
+
+    expect(media.currentTimeAccesses).toBeGreaterThan(0);
+  });
+
   it('bounds the passive pending frame buffer and tracks only a count', async () => {
     stubGlobals(true);
     const { contentStore } = await import('../content-state');

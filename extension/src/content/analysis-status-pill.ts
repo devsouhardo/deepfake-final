@@ -18,6 +18,7 @@ let lastSecondaryText = '';
 let lastSecondaryPoolKey = '';
 let cachedSecondaryBucket = '';
 let cachedSecondaryLine = '';
+let persistentMessage: string | null = null;
 
 const shyConfidenceLines = (pct: string): readonly string[] => [
   `I think ${pct}%?`,
@@ -683,6 +684,11 @@ export function resetAnalysisPillSession(): void {
   cachedPillWidth = 0;
   lastSecondaryText = '';
   resetVariationState();
+  if (persistentMessage) {
+    setPrimaryText(persistentMessage);
+    setSecondaryText('');
+    return;
+  }
   if (primaryEl) {
     primaryEl.textContent = '';
     primaryEl.classList.remove('odin-analysis-pill__primary--dim');
@@ -707,6 +713,23 @@ export function syncAnalysisStatusPill(options: {
 }): void {
   const { enabled, checking, media } = options;
 
+  if (enabled && persistentMessage) {
+    const overlay = document.getElementById('odin-overlay-root') as HTMLElement | null;
+    if (overlay) {
+      ensureAnalysisPillInRoot(overlay);
+      setPrimaryText(persistentMessage);
+      setSecondaryText('');
+      if (pillRoot) {
+        pillRoot.classList.remove('odin-analysis-pill--pulse');
+        pillRoot.style.display = 'flex';
+        if (media) {
+          positionPill(media);
+        }
+      }
+    }
+    return;
+  }
+
   if (!enabled || !checking || !media || !media.isConnected) {
     if (pillRoot) {
       pillRoot.classList.remove('odin-analysis-pill--pulse');
@@ -729,6 +752,10 @@ export function syncAnalysisStatusPill(options: {
 }
 
 export function pushAnalysisPillFact(text: string): void {
+  if (persistentMessage) {
+    return;
+  }
+
   const overlay = document.getElementById('odin-overlay-root') as HTMLElement | null;
   if (overlay) {
     ensureAnalysisPillInRoot(overlay);
@@ -743,11 +770,31 @@ export function pushAnalysisPillFact(text: string): void {
   syncPillSecondaryFromSystem();
 }
 
+
+export function showAnalysisPillMessage(message: string, media: MediaElement | null = null): void {
+  persistentMessage = message;
+  const overlay = document.getElementById('odin-overlay-root') as HTMLElement | null;
+  if (!overlay) {
+    return;
+  }
+  ensureAnalysisPillInRoot(overlay);
+  setPrimaryText(message);
+  setSecondaryText('');
+  if (pillRoot) {
+    pillRoot.classList.remove('odin-analysis-pill--pulse');
+    pillRoot.style.display = 'flex';
+    if (media) {
+      positionPill(media);
+    }
+  }
+}
+
 export function disposeAnalysisPill(): void {
   primaryFadeToken++;
   cachedPillWidth = 0;
   lastSecondaryText = '';
   resetVariationState();
+  persistentMessage = null;
   pillRoot?.remove();
   pillRoot = null;
   primaryEl = null;
