@@ -22,6 +22,9 @@ export async function refreshSupabaseSession(
   anonKey: string,
   refreshToken: string
 ): Promise<SupabaseSessionPayload | null> {
+  // Refresh-token rotation belongs exclusively to the service worker. The
+  // side panel receives the resulting snapshot through browser.storage.local
+  // and must never exchange a refresh token independently.
   const res = await fetch(`${supabaseUrl.replace(/\/$/, '')}/auth/v1/token?grant_type=refresh_token`, {
     method: 'POST',
     headers: {

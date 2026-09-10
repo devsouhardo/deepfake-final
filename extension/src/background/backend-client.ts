@@ -177,17 +177,22 @@ export async function postCheckStart(payload: CheckStartPayload): Promise<CheckS
     }
 
     if (res.status === 403) {
+      const detail = raw.detail;
+      const detailObject =
+        detail && typeof detail === 'object' ? (detail as Record<string, unknown>) : undefined;
       const code =
-        typeof raw.code === 'string'
-          ? raw.code
-          : typeof raw.detail === 'string'
-            ? raw.detail
-            : 'forbidden';
+        typeof detailObject?.code === 'string'
+          ? detailObject.code
+          : typeof detail === 'string'
+            ? detail
+            : typeof raw.code === 'string'
+              ? raw.code
+              : 'forbidden';
       return {
         ok: false,
         gate: true,
         code,
-        message: typeof raw.message === 'string' ? raw.message : undefined
+        message: typeof detailObject?.message === 'string' ? detailObject.message : undefined
       };
     }
 
