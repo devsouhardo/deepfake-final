@@ -165,6 +165,7 @@ describe('capture and verification failure flow (#147)', () => {
     });
 
     const { contentStore } = await import('../content-state');
+    contentStore.odinConsentAcceptedAt = new Date().toISOString();
     const { maybeVerifyMedia } = await import('../verification-flow');
     const { captureFrameTick, stopFrameCaptureSession } = await import('../frame-capture');
     const media = new FlowVideo();
@@ -204,6 +205,7 @@ describe('capture and verification failure flow (#147)', () => {
   it('turns repeated tainted-video capture failures into one terminal error', async () => {
     stubGlobals(true);
     const { contentStore } = await import('../content-state');
+    contentStore.odinConsentAcceptedAt = new Date().toISOString();
     const { captureFrameTick, startFrameCaptureSession } = await import('../frame-capture');
     const media = new FlowVideo();
     const session = startFrameCaptureSession(media as unknown as HTMLVideoElement, {
@@ -251,6 +253,7 @@ describe('capture and verification failure flow (#147)', () => {
 
     const { contentStore } = await import('../content-state');
     const { maybeVerifyMedia } = await import('../verification-flow');
+    contentStore.odinConsentAcceptedAt = new Date().toISOString();
     await maybeVerifyMedia(new FlowVideo() as unknown as HTMLVideoElement, true);
 
     const state = contentStore.verificationByIdentity.get('video|video-1');

@@ -150,6 +150,9 @@ export async function prefetchCheckFirst(
   platform: Platform
 ): Promise<void> {
   try {
+    if (!contentStore.odinConsentAcceptedAt) {
+      return;
+    }
     if (!contentStore.extensionEnabled) {
       return;
     }
@@ -196,6 +199,9 @@ export async function resolveCheckFirstForClick(
   metadata: VideoMetadataPayload,
   platform: Platform
 ): Promise<CheckFirstLookupResponse | null> {
+  if (!contentStore.odinConsentAcceptedAt) {
+    return null;
+  }
   const videoUuid = buildVideoUuid(platform, metadata.video_id);
   const cached = getCachedCheckFirstLookup(videoUuid);
   if (cached) {
@@ -519,6 +525,9 @@ export async function requestCheckStart(
   platform: Platform,
   scanId?: string
 ): Promise<CheckStartOutcome> {
+  if (!contentStore.odinConsentAcceptedAt) {
+    return null;
+  }
   if (!hasChromeRuntimeApi()) {
     shutdownAfterContextLoss();
     return null;
@@ -580,6 +589,9 @@ export async function lookupCheckFirstFromBackend(
   metadata: VideoMetadataPayload,
   platform: Platform = 'youtube'
 ): Promise<CheckFirstLookupResponse | null> {
+  if (!contentStore.odinConsentAcceptedAt) {
+    return null;
+  }
   if (!hasChromeRuntimeApi()) {
     return null;
   }
@@ -664,6 +676,9 @@ export function applyCheckFirstCachedState(
 
 
 export async function maybeVerifyMedia(media: MediaElement, force = false): Promise<void> {
+  if (!contentStore.odinConsentAcceptedAt) {
+    return;
+  }
   if (!hasChromeRuntimeApi()) {
     shutdownAfterContextLoss();
     return;
@@ -1032,6 +1047,9 @@ export function drawToDataUrl(source: CanvasImageSource, width: number, height: 
 
 
 export async function sendVerifyMessage(message: VerifyMediaMessage): Promise<VerifyResult> {
+  if (!contentStore.odinConsentAcceptedAt) {
+    throw new Error('Consent required before sending media for analysis.');
+  }
   // Check if extension context is still valid
   if (!hasChromeRuntimeApi()) {
     shutdownAfterContextLoss();
@@ -1093,6 +1111,9 @@ export function sleep(ms: number): Promise<void> {
 
 
 export async function sendRuntimeMessage(message: RuntimeMessage): Promise<unknown> {
+  if (!contentStore.odinConsentAcceptedAt) {
+    return { ok: false, error: 'Consent required before sending media.' };
+  }
   if (!hasChromeRuntimeApi()) {
     shutdownAfterContextLoss();
     return { ok: false, error: 'Chrome runtime API is unavailable.' };

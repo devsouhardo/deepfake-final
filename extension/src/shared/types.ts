@@ -198,6 +198,7 @@ export interface PingMessage {
 
 export type ActiveTabScanState =
   | 'unsupported'
+  | 'no-access'
   | 'no_video'
   | 'ready'
   | 'checking'
@@ -217,6 +218,7 @@ export interface ActiveTabStatusResponse {
   label?: string;
   reason?: string;
   trustLevel?: TrustLevel;
+  accessPattern?: string;
 }
 
 export type RuntimeMessage =

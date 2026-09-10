@@ -5,6 +5,7 @@ import type {
 } from '../shared/types';
 import { buildVideoUuid } from '../shared/platform';
 import { checkFirstToVerifyResult } from '../shared/trust';
+import { debugLog } from '../shared/debug';
 import type { AgentBatchAnalysisResponse } from './agent-client';
 import type { BackendFrameBatchResult } from './backend-client';
 import { fetchCheckFirst, postFrameBatchThroughBackend } from './backend-client';
@@ -23,7 +24,74 @@ type VideoAgentAnalysisState = {
   lastUpdatedAt: number;
 };
 
-const videoAgentAnalysisState = new Map<string, VideoAgentAnalysisState>();
+const VIDEO_AGENT_ANALYSIS_STATE_STORAGE_KEY = 'odinVideoAgentAnalysisState';
+
+type StoredVideoAgentAnalysisState = Omit<
+  VideoAgentAnalysisState,
+  'seenBatches' | 'suspiciousFrames'
+> & {
+  seenBatches: number[];
+  suspiciousFrames: number[];
+};
+
+function serializeVideoAgentAnalysisState(state: VideoAgentAnalysisState): StoredVideoAgentAnalysisState {
+  return {
+    ...state,
+    seenBatches: Array.from(state.seenBatches),
+    suspiciousFrames: Array.from(state.suspiciousFrames)
+  };
+}
+
+function deserializeVideoAgentAnalysisState(value: unknown): VideoAgentAnalysisState | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) {
+    return undefined;
+  }
+
+  const state = value as Partial<StoredVideoAgentAnalysisState>;
+  if (typeof state.uid !== 'string' || typeof state.videoId !== 'string') {
+    return undefined;
+  }
+
+  return {
+    uid: state.uid,
+    videoId: state.videoId,
+    seenBatches: new Set(
+      Array.isArray(state.seenBatches) ? state.seenBatches.filter((value) => typeof value === 'number') : []
+    ),
+    finalBatchSeen: state.finalBatchSeen === true,
+    deepfakeFound: state.deepfakeFound === true,
+    maxConfidence: typeof state.maxConfidence === 'number' ? state.maxConfidence : 0,
+    suspiciousFrames: new Set(
+      Array.isArray(state.suspiciousFrames)
+        ? state.suspiciousFrames.filter((value) => typeof value === 'number')
+        : []
+    ),
+    lastUpdatedAt: typeof state.lastUpdatedAt === 'number' ? state.lastUpdatedAt : Date.now()
+  };
+}
+
+async function readVideoAgentAnalysisState(key: string): Promise<VideoAgentAnalysisState | undefined> {
+  const data = await browser.storage.session.get(VIDEO_AGENT_ANALYSIS_STATE_STORAGE_KEY);
+  const stored = data[VIDEO_AGENT_ANALYSIS_STATE_STORAGE_KEY];
+  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) {
+    return undefined;
+  }
+
+  return deserializeVideoAgentAnalysisState((stored as Record<string, unknown>)[key]);
+}
+
+async function writeVideoAgentAnalysisState(key: string, state: VideoAgentAnalysisState): Promise<void> {
+  const data = await browser.storage.session.get(VIDEO_AGENT_ANALYSIS_STATE_STORAGE_KEY);
+  const stored =
+    data[VIDEO_AGENT_ANALYSIS_STATE_STORAGE_KEY] &&
+    typeof data[VIDEO_AGENT_ANALYSIS_STATE_STORAGE_KEY] === 'object' &&
+    !Array.isArray(data[VIDEO_AGENT_ANALYSIS_STATE_STORAGE_KEY])
+      ? (data[VIDEO_AGENT_ANALYSIS_STATE_STORAGE_KEY] as Record<string, unknown>)
+      : {};
+
+  stored[key] = serializeVideoAgentAnalysisState(state);
+  await browser.storage.session.set({ [VIDEO_AGENT_ANALYSIS_STATE_STORAGE_KEY]: stored });
+}
 
 export function computeFrameMarkers(
   payload: VideoFramesBatchPayload,
@@ -63,34 +131,37 @@ export function computeFrameMarkers(
 function trackAgentBatchProgress(
   payload: VideoFramesBatchPayload,
   response: AgentBatchAnalysisResponse
-): void {
+): Promise<VideoAgentAnalysisState> {
   const key = payload.scan_id || buildVideoUuid(payload.platform, payload.video_id);
-  const state =
-    videoAgentAnalysisState.get(key) ??
-    {
-      uid: response.uid,
-      videoId: payload.video_id,
-      seenBatches: new Set<number>(),
-      finalBatchSeen: false,
-      deepfakeFound: false,
-      maxConfidence: 0,
-      suspiciousFrames: new Set<number>(),
-      lastUpdatedAt: Date.now()
-    };
+  return readVideoAgentAnalysisState(key).then(async (existingState) => {
+    const state =
+      existingState ??
+      {
+        uid: response.uid,
+        videoId: payload.video_id,
+        seenBatches: new Set<number>(),
+        finalBatchSeen: false,
+        deepfakeFound: false,
+        maxConfidence: 0,
+        suspiciousFrames: new Set<number>(),
+        lastUpdatedAt: Date.now()
+      };
 
-  state.seenBatches.add(response.batch_index);
-  state.finalBatchSeen = state.finalBatchSeen || payload.is_final_batch;
-  state.maxConfidence = Math.max(state.maxConfidence, response.confidence);
-  state.lastUpdatedAt = Date.now();
+    state.seenBatches.add(response.batch_index);
+    state.finalBatchSeen = state.finalBatchSeen || payload.is_final_batch;
+    state.maxConfidence = Math.max(state.maxConfidence, response.confidence);
+    state.lastUpdatedAt = Date.now();
 
-  if (response.batch_verdict === 'deepfake') {
-    state.deepfakeFound = true;
-    for (const frameNumber of response.suspicious_frame_numbers) {
-      state.suspiciousFrames.add(frameNumber);
+    if (response.batch_verdict === 'deepfake') {
+      state.deepfakeFound = true;
+      for (const frameNumber of response.suspicious_frame_numbers) {
+        state.suspiciousFrames.add(frameNumber);
+      }
     }
-  }
 
-  videoAgentAnalysisState.set(key, state);
+    await writeVideoAgentAnalysisState(key, state);
+    return state;
+  });
 }
 
 function agentProgressVerifyResult(state: VideoAgentAnalysisState): VerifyResult {
@@ -129,32 +200,19 @@ function agentProgressVerifyResult(state: VideoAgentAnalysisState): VerifyResult
   };
 }
 
-function buildAgentAggregate(
+async function buildAgentAggregate(
   payload: VideoFramesBatchPayload,
   agentResponse: AgentBatchAnalysisResponse
-): VerifyResult {
-  trackAgentBatchProgress(payload, agentResponse);
-  const key = payload.scan_id || buildVideoUuid(payload.platform, payload.video_id);
-  const state = videoAgentAnalysisState.get(key);
-  return state
-    ? agentProgressVerifyResult(state)
-    : agentProgressVerifyResult({
-        uid: agentResponse.uid,
-        videoId: payload.video_id,
-        seenBatches: new Set([agentResponse.batch_index]),
-        finalBatchSeen: payload.is_final_batch,
-        deepfakeFound: agentResponse.batch_verdict === 'deepfake',
-        maxConfidence: agentResponse.confidence,
-        suspiciousFrames: new Set(agentResponse.suspicious_frame_numbers),
-        lastUpdatedAt: Date.now()
-      });
+): Promise<VerifyResult> {
+  const state = await trackAgentBatchProgress(payload, agentResponse);
+  return agentProgressVerifyResult(state);
 }
 
 async function resolveBatchAggregate(
   payload: VideoFramesBatchPayload,
   agentResponse: AgentBatchAnalysisResponse
 ): Promise<VerifyResult> {
-  const agentAggregate = buildAgentAggregate(payload, agentResponse);
+  const agentAggregate = await buildAgentAggregate(payload, agentResponse);
 
   const videoUuid = buildVideoUuid(payload.platform, payload.video_id);
   const record = await fetchCheckFirst(videoUuid, payload.url);
@@ -200,7 +258,7 @@ export async function handleVideoFramesBatch(
     latestVideoScanByTab.set(tabId, payload.scan_id);
   }
 
-  console.log('[ODIN] Frame batch payload:', {
+  debugLog('[ODIN] Frame batch payload:', {
     timestamp: new Date().toISOString(),
     scan_id: payload.scan_id,
     url: payload.url,
@@ -224,7 +282,7 @@ export async function handleVideoFramesBatch(
     await setTabIconTrust(tabId, aggregate.trustLevel).catch(() => {});
   }
 
-  console.log('[ODIN] Agent frame batch result:', {
+  debugLog('[ODIN] Agent frame batch result:', {
     video_id: payload.video_id,
     batch_index: agentResponse.batch_index,
     batch_verdict: agentResponse.batch_verdict,

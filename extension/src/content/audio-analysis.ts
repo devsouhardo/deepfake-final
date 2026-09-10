@@ -153,6 +153,10 @@ function audioBlobToDataUrl(blob: Blob): Promise<string> {
 
 
 export function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
+  if (!contentStore.odinConsentAcceptedAt) {
+    discardAudioCapture();
+    return;
+  }
   if (contentStore.deepfakeDetectedScanIds.has(frameSession.scanId)) {
     discardAudioCapture();
     return;

@@ -158,6 +158,9 @@ export async function bootstrap(): Promise<void> {
   }
   warmServiceWorker();
   await hydrateEnabledState();
+  const consentState = await browser.storage.sync.get('odinConsentAcceptedAt');
+  contentStore.odinConsentAcceptedAt =
+    typeof consentState.odinConsentAcceptedAt === 'string' ? consentState.odinConsentAcceptedAt : null;
   debugLog('[ODIN] Extension enabled state:', contentStore.extensionEnabled);
   updateUiVisibility();
 
@@ -253,6 +256,13 @@ export async function bootstrap(): Promise<void> {
 
     if (changes.odinEnabled) {
       contentStore.extensionEnabled = Boolean(changes.odinEnabled.newValue);
+    }
+
+    if (changes.odinConsentAcceptedAt) {
+      contentStore.odinConsentAcceptedAt =
+        typeof changes.odinConsentAcceptedAt.newValue === 'string'
+          ? changes.odinConsentAcceptedAt.newValue
+          : null;
     }
 
     if (contentStore.extensionEnabled) {

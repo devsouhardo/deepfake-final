@@ -1,4 +1,5 @@
 import { BACKEND_BASE } from '../shared/config';
+import { debugLog } from '../shared/debug';
 import { friendlyApiError } from './onboarding-errors';
 
 export type UserAccount = {
@@ -43,10 +44,8 @@ function authHeaders(accessToken: string): HeadersInit {
 }
 
 export function backendUnreachableMessage(): string {
-  return (
-    `Cannot reach backend at ${BACKEND_BASE}. ` +
-    'Ensure the backend is running and VITE_BACKEND_BASE is correct.'
-  );
+  debugLog('[ODIN] Backend unreachable at:', BACKEND_BASE);
+  return "Can't reach ODIN right now. Check your connection and try again.";
 }
 
 export async function getAccount(accessToken: string): Promise<UserAccount> {
@@ -189,7 +188,7 @@ export async function getUserCheckHistoryAll(
   return res.json() as Promise<UserCheckHistoryResponse>;
 }
 
-export type BillingPeriod = 'monthly' | 'yearly' | 'testing';
+export type BillingPeriod = 'monthly' | 'yearly';
 
 export async function createCheckoutSession(
   accessToken: string,

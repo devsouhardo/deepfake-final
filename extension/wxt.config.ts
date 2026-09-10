@@ -1,34 +1,22 @@
 import { readFileSync } from 'node:fs';
 
 import { defineConfig } from 'wxt';
+import { PLATFORM_MATCHES } from './src/shared/platform';
 
 const SRC_DIR = 'src';
 const DEV_EXTENSION_KEY = readFileSync(new URL('./dev-extension-key.pub', import.meta.url), 'utf8').trim();
 
 // shared/debug.ts is the helper itself; the two tiktok files gate their own
 // console.debug behind a localStorage opt-in flag (unrelated to #79's leak) and
-// predate this issue; check-first-sync.ts logs already-safe summaries (no
-// tokens/frame data) but sits outside #79's file allowlist, so it's left alone.
+// predate this issue.
 const RAW_CONSOLE_LOG_ALLOWLIST = [
   /\/shared\/debug\.ts$/,
   /\/content\/tiktok-api-intercept\.ts$/,
-  /\/content\/tiktok-page-hook\.ts$/,
-  /\/background\/check-first-sync\.ts$/
+  /\/content\/tiktok-page-hook\.ts$/
 ];
 
 /** Landing site; also hosts the privacy policy the store listings link to. */
 const HOMEPAGE_URL = 'https://odin-landing-484538001043.us-central1.run.app';
-
-const PLATFORM_MATCHES = [
-  'https://x.com/*',
-  'https://twitter.com/*',
-  'https://www.youtube.com/*',
-  'https://youtube.com/*',
-  'https://m.youtube.com/*',
-  'https://www.tiktok.com/*',
-  'https://tiktok.com/*',
-  'https://m.tiktok.com/*'
-];
 
 // The extension only ever talks to the backend (and Supabase). Port 8002 -- the
 // agent -- was needed by the agent-only mode removed in #117; the backend reaches
