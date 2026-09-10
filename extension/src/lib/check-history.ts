@@ -5,6 +5,20 @@ import type { UserCheckHistoryItem } from './backend-api';
 
 export { platformLabelFromUuid };
 
+/** Synthetic TikTok feed URLs preserve scanning IDs but do not identify a real post. */
+export function isSyntheticTikTokUrl(url: string | null | undefined): boolean {
+  if (!url) return false;
+  try {
+    const parsed = new URL(url);
+    return (
+      (parsed.hostname === 'www.tiktok.com' || parsed.hostname === 'tiktok.com') &&
+      /^\/@unknown\/video\/\d+$/i.test(parsed.pathname)
+    );
+  } catch {
+    return false;
+  }
+}
+
 export function upsertHistoryCheck(
   checks: UserCheckHistoryItem[],
   item: UserCheckHistoryItem

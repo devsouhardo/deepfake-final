@@ -9,6 +9,8 @@
 
   const SOURCE = 'odin-tiktok-intercept';
   const MESSAGE_TYPE = 'ODIN_TIKTOK_ITEMS';
+  const NONCE_EVENT = 'odin-tiktok-bridge-nonce';
+  const NONCE_REQUEST_EVENT = 'odin-tiktok-bridge-nonce-request';
   const PATTERNS = [
     '/api/recommend/item_list/',
     '/api/post/item_list/',
@@ -29,13 +31,29 @@
     }
   }
 
+  let bridgeNonce: string | null = null;
+  window.addEventListener(NONCE_EVENT, (event: Event) => {
+    const nonce = (event as CustomEvent<unknown>).detail;
+    if (typeof nonce === 'string' && nonce.length > 0) {
+      bridgeNonce = nonce;
+    }
+  });
+  // Ask the isolated world for its nonce in case it initialized before this
+  // MAIN-world hook. The isolated side also announces once on initialization
+  // for the opposite ordering.
+  window.dispatchEvent(new CustomEvent(NONCE_REQUEST_EVENT));
+
   function shouldIntercept(url: string): boolean {
     const value = String(url || '');
     return PATTERNS.some((pattern) => value.includes(pattern));
   }
 
   function emitPayload(payload: unknown): void {
-    window.postMessage({ source: SOURCE, type: MESSAGE_TYPE, payload }, '*');
+    if (!bridgeNonce) {
+      debugLog('dropping intercepted payload before nonce handshake');
+      return;
+    }
+    window.postMessage({ source: SOURCE, type: MESSAGE_TYPE, nonce: bridgeNonce, payload }, '*');
   }
 
   function parseJson(text: string): unknown | null {
