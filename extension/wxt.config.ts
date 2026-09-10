@@ -1,6 +1,9 @@
+import { readFileSync } from 'node:fs';
+
 import { defineConfig } from 'wxt';
 
 const SRC_DIR = 'src';
+const DEV_EXTENSION_KEY = readFileSync(new URL('./dev-extension-key.pub', import.meta.url), 'utf8').trim();
 
 // shared/debug.ts is the helper itself; the two tiktok files gate their own
 // console.debug behind a localStorage opt-in flag (unrelated to #79's leak) and
@@ -127,6 +130,7 @@ export default defineConfig({
     ],
     // sidePanel + setPanelBehavior (114); content_scripts `world: MAIN` (111).
     ...(browser !== 'firefox' && { minimum_chrome_version: '114' }),
+    ...(browser !== 'firefox' && mode !== 'production' && { key: DEV_EXTENSION_KEY }),
     ...(browser === 'firefox' && {
       browser_specific_settings: {
         gecko: {
