@@ -838,20 +838,20 @@ export function odinPillAudioDeepfake(): string {
 }
 
 export function odinPillGate(code: string, backendMessage?: string): string {
-  if (
-    backendMessage &&
-    code !== 'unauthorized' &&
-    code !== 'card_required'
-  ) {
-    return backendMessage;
+  switch (code) {
+    case 'unauthorized':
+      return pickLine('gate-signin', GATE_SIGN_IN);
+    case 'card_required':
+      return pickLine('gate-card', GATE_CARD);
+    case 'phone_required':
+    case 'account_blocked':
+    case 'onboarding_incomplete':
+    case 'payment_required':
+    case 'trial_expired':
+    case 'daily_limit':
+    default:
+      return backendMessage ?? pickLine('gate-setup', GATE_SETUP);
   }
-  if (code === 'unauthorized') {
-    return pickLine('gate-signin', GATE_SIGN_IN);
-  }
-  if (code === 'card_required') {
-    return pickLine('gate-card', GATE_CARD);
-  }
-  return backendMessage ?? pickLine('gate-setup', GATE_SETUP);
 }
 
 export function formatAgentBatchPillFact(agent: {
