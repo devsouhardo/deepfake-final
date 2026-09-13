@@ -218,7 +218,9 @@ orientation:
 - **Style**: TS — kebab-case files, PascalCase React exports, `use-*` hooks, 2-space indent.
   Python — `src/` layout, snake_case, 4-space indent. Match surrounding code.
 - **Tests**: add pytest coverage beside the package you touch; extension changes must pass
-  `pnpm compile`, `pnpm test`, and `pnpm build` — CI enforces all three before anything can reach `main`.
+  `pnpm compile`, `pnpm test`, and `pnpm build`. The `main-merge` and `dev-merge` branch rulesets
+  require every CI job green before a PR can merge into either branch — a red PR is blocked at
+  the GitHub level, not just by convention.
 - **Secrets**: never commit `.env` — only `.env.example` templates are tracked. Production secrets
   live in Doppler, not in the repo or in GitHub secrets (only `DOPPLER_TOKEN` itself is a repo secret).
 
