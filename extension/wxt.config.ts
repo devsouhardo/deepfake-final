@@ -16,7 +16,7 @@ const RAW_CONSOLE_LOG_ALLOWLIST = [
 ];
 
 /** Landing site; also hosts the privacy policy the store listings link to. */
-const HOMEPAGE_URL = 'https://odin-landing-484538001043.us-central1.run.app';
+const HOMEPAGE_URL = 'https://odinfinds.com';
 
 // The extension only ever talks to the backend (and Supabase). Port 8002 -- the
 // agent -- was needed by the agent-only mode removed in #117; the backend reaches

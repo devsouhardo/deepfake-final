@@ -42,7 +42,7 @@ ODIN requires a paid plan to run checks. A free preview is not currently offered
   uploaded before that click.
 - Your account email and authentication token are used to identify your account and plan.
 
-See the full privacy policy at TODO-PRIVACY-URL for exactly what is collected and why.
+See the full privacy policy at https://odinfinds.com/privacy.html for exactly what is collected and why.
 
 ## Single purpose statement
 
@@ -97,9 +97,8 @@ Commit alongside this file once produced:
   `support@<your-domain>`).
 - Developer/publisher name: TODO (register under a Workspace or shared org account, not a
   personal one — see "Developer account" below).
-- Homepage URL: TODO (needs the stable domain from the "Stable URLs" section of issue #133;
-  currently a Cloud Run auto-URL, which must not be used for a store submission).
-- Privacy policy URL: TODO (same stable-domain dependency; source file is
+- Homepage URL: `https://odinfinds.com`
+- Privacy policy URL: `https://odinfinds.com/privacy.html` (source file is
   `landing/public/privacy.html`).
 
 ## Developer account (owner action, not code)
