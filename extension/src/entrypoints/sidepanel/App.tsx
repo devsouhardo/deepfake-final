@@ -21,7 +21,7 @@ import { ThemeToggle } from './ThemeToggle';
 
 type Tab = 'history' | 'account' | 'scanning';
 
-const PRIVACY_POLICY_URL = 'https://odin-landing-484538001043.us-central1.run.app/privacy.html';
+const PRIVACY_POLICY_URL = 'https://odinfinds.com/privacy.html';
 
 function ConsentScreen({ onAgree }: { onAgree: () => void }) {
   return (

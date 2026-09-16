@@ -111,7 +111,7 @@ Bump `version` in `package.json` before every upload; stores reject a re-used ve
 
 Chrome Web Store checklist (Developer Dashboard, first submission):
 
-- Privacy policy URL: `https://odin-landing-484538001043.us-central1.run.app/privacy.html` (source: `landing/public/privacy.html`).
+- Privacy policy URL: `https://odinfinds.com/privacy.html` (source: `landing/public/privacy.html`).
 - Privacy practices tab: declare *website content*, *web history* (checked video URLs), *authentication information*, *personally identifiable information* (email). Must match `data_collection_permissions` in `wxt.config.ts` and the policy page.
 - Permission justifications: `storage` (settings + session), `activeTab` (read the current tab URL for the panel status), `identity` (Google sign-in via `launchWebAuthFlow`), `sidePanel` (the UI), host permissions (three video sites + backend/Supabase origins).
 - Single purpose: synthetic-media detection on YouTube, TikTok, and X.

@@ -6,7 +6,7 @@ a Gemini-powered analysis pipeline running on GCP Cloud Run.
 **Status**: live in production on `odin-deepfake` (Cloud Run, `us-central1`). Every push to `main`
 auto-deploys via GitHub Actions. See [Production](#production) below.
 
-**Live frontend**: https://odin-landing-484538001043.us-central1.run.app
+**Live frontend**: https://odinfinds.com
 
 | Directory | What it is |
 |-----------|------------|
@@ -51,7 +51,7 @@ Full request/response contract between extension, backend, and agent: [`BATCH_CO
 | Cache/queue state | Memorystore Redis, Basic tier, 1 GiB (`odin-redis`) |
 | Frame/thumbnail storage | GCS (`odin-frames`, `odin-thumbnails`) via ADC — no static keys anywhere |
 | Secrets | Doppler (`odin-deepfake` project, `prd` config) → synced into Secret Manager at deploy time |
-| Landing page | `odin-landing` on Cloud Run, `--allow-unauthenticated`, same deploy as backend/agent — https://odin-landing-484538001043.us-central1.run.app |
+| Landing page | `odin-landing` on Cloud Run, `--allow-unauthenticated`, same deploy as backend/agent — https://odinfinds.com |
 
 ### CI/CD
 
@@ -67,12 +67,10 @@ Full request/response contract between extension, backend, and agent: [`BATCH_CO
    only), pulls deploy secrets from Doppler, and runs
    `scripts/gcp-deploy.sh all all` — the same command a human would run locally.
 
-`dev` is the integration branch and never deploys. `main` has a repository ruleset requiring PRs —
-**no direct pushes**, including from admin accounts. Note that CI on `dev` is currently
-**advisory only** — no required status checks are wired up there yet, so a PR can merge into `dev`
-without the suite passing (tracked as an open item in
-[`PRODUCTION_READINESS_PLAN.md`](PRODUCTION_READINESS_PLAN.md#phase-1--ci-47--done)). What actually
-gates production is the `deploy` job's `needs: [python, backend, extension]` on `main`.
+`dev` is the integration branch and never deploys. Both `main` and `dev` carry a repository
+ruleset requiring every CI job green — **no direct pushes**, including from admin accounts, and
+no merging a red PR into either branch. What actually gates production on top of that is the
+`deploy` job's `needs: [python, backend, extension]` on `main`.
 
 To deploy by hand:
 
