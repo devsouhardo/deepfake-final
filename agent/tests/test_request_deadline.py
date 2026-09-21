@@ -30,34 +30,56 @@ class _FakeResponse:
         self.text = text
 
 
+class _FakeClock:
+    """A monotonic clock that only moves when told to. Deadline checks compare
+    against this instead of the real clock, so a scripted "call stalled past
+    the deadline" is exact regardless of how much real CPU time the test
+    happens to get under CI load (#162: a real time.sleep race let the
+    deadline expire before the first Gemini attempt even started, on a loaded
+    runner, giving a call count of 0 instead of 1)."""
+
+    def __init__(self, start: float = 0.0) -> None:
+        self._now = start
+
+    def now(self) -> float:
+        return self._now
+
+    def advance(self, seconds: float) -> None:
+        self._now += seconds
+
+
 class _ScriptedModels:
     """Each entry is (sleep_seconds, outcome) -- outcome is either response text
-    or an Exception to raise, after sleeping for sleep_seconds first."""
+    or an Exception to raise, after advancing the fake clock by sleep_seconds
+    first (no real sleeping, so the deadline race is deterministic)."""
 
-    def __init__(self, steps: list[tuple[float, str | Exception]]) -> None:
+    def __init__(self, steps: list[tuple[float, str | Exception]], clock: _FakeClock) -> None:
         self._steps = steps
+        self._clock = clock
         self.calls = 0
 
     def generate_content(self, **kwargs):
         sleep_seconds, outcome = self._steps[self.calls]
         self.calls += 1
         if sleep_seconds:
-            time.sleep(sleep_seconds)
+            self._clock.advance(sleep_seconds)
         if isinstance(outcome, Exception):
             raise outcome
         return _FakeResponse(outcome)
 
 
 class _ScriptedClient:
-    def __init__(self, steps: list[tuple[float, str | Exception]]) -> None:
-        self.models = _ScriptedModels(steps)
+    def __init__(self, steps: list[tuple[float, str | Exception]], clock: _FakeClock) -> None:
+        self.models = _ScriptedModels(steps, clock)
 
 
-def test_deadline_blocks_fallback_once_it_has_passed(tmp_path: Path) -> None:
+def test_deadline_blocks_fallback_once_it_has_passed(tmp_path: Path, monkeypatch) -> None:
     """The primary call alone sleeps past the deadline before failing -- the
     fallback model must never be attempted once the deadline has passed."""
+    clock = _FakeClock()
+    monkeypatch.setattr(time, "monotonic", clock.now)
     grid = _make_grid(tmp_path / "grid_001.png")
-    fake_client = _ScriptedClient([(0.15, TimeoutError("primary stalled"))])
+    fake_client = _ScriptedClient([(0.15, TimeoutError("primary stalled"))], clock)
     tracker = GeminiCallTracker()
     deadline = time.monotonic() + 0.05
 
@@ -88,10 +110,11 @@ def test_deadline_already_expired_is_not_retried_and_not_converted_to_fallback(t
     exception classification runs entirely inside the except block of
     _generate_content_with_fallback's primary attempt, which this deadline check
     (deliberately placed before that try) must never reach."""
+    clock = _FakeClock()
     grid = _make_grid(tmp_path / "grid_001.png")
-    fake_client = _ScriptedClient([(0.0, "unused -- must never be called")])
+    fake_client = _ScriptedClient([(0.0, "unused -- must never be called")], clock)
     tracker = GeminiCallTracker()
-    deadline = time.monotonic() - 1.0
+    deadline = clock.now() - 1.0
 
     with pytest.raises(RequestDeadlineExceededError):
         analyze_grids_with_gemini(
@@ -112,17 +135,22 @@ def test_deadline_already_expired_is_not_retried_and_not_converted_to_fallback(t
     assert tracker.count == 0
 
 
-def test_deadline_blocks_second_tenacity_attempt_and_reports_real_call_count(tmp_path: Path) -> None:
+def test_deadline_blocks_second_tenacity_attempt_and_reports_real_call_count(
+    tmp_path: Path, monkeypatch
+) -> None:
     """Primary fails fast, fallback sleeps past the deadline before also
     failing -- tenacity must not start a second retry attempt once the
     deadline has passed, and the reported count must match the two real
     calls that actually happened (not the three tenacity attempts allowed)."""
+    clock = _FakeClock()
+    monkeypatch.setattr(time, "monotonic", clock.now)
     grid = _make_grid(tmp_path / "grid_001.png")
     fake_client = _ScriptedClient(
         [
             (0.0, TimeoutError("primary down")),
             (0.15, TimeoutError("fallback stalled too")),
-        ]
+        ],
+        clock,
     )
     tracker = GeminiCallTracker()
     deadline = time.monotonic() + 0.1
@@ -193,7 +221,9 @@ def _payload() -> dict[str, object]:
 def test_handler_returns_non_200_within_deadline_plus_small_margin(monkeypatch) -> None:
     """A request that would previously have run for minutes now returns
     promptly once its deadline passes, still carrying the real call count."""
-    fake_client = _ScriptedClient([(0.15, TimeoutError("primary stalled"))])
+    clock = _FakeClock()
+    monkeypatch.setattr(time, "monotonic", clock.now)
+    fake_client = _ScriptedClient([(0.15, TimeoutError("primary stalled"))], clock)
     monkeypatch.setattr("deepfake_grid_analyzer.analyzer.create_gemini_client", lambda settings: fake_client)
 
     monkeypatch.setattr(
