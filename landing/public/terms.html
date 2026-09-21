@@ -7,8 +7,7 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Odin Terms of Service</title>
     <!-- Linked from the landing page footer (Sections.tsx) and the Chrome Web
-         Store / AMO listings alongside privacy.html. Keep product facts (what
-         Odin does, billing model, supported sites) in sync with that file. -->
+         Store / AMO listings alongside privacy.html. -->
     <style>
       @font-face {
         font-family: 'Satoshi';
@@ -28,58 +27,86 @@
       p, li { margin: 0 0 0.75rem; }
       .meta { color: oklch(0.55 0.012 268); margin-bottom: 2rem; }
       a { color: inherit; }
+      strong.caps { font-weight: 600; }
+      nav.toc { background: oklch(0.94 0.008 85); border-radius: 0.75rem; padding: 1.25rem 1.5rem; margin-bottom: 2.5rem; }
+      nav.toc p { font-weight: 600; margin-bottom: 0.5rem; }
+      nav.toc ol { margin: 0; padding-left: 1.25rem; }
+      nav.toc li { margin-bottom: 0.25rem; }
+      nav.toc a { text-decoration: underline; text-underline-offset: 2px; }
     </style>
   </head>
   <body>
     <main>
       <h1>Odin Terms of Service</h1>
-      <p class="meta">Odin Trust Indicator browser extension. Last updated 21 September 2026.</p>
+      <p class="meta">Odin Trust Indicator browser extension. Effective 21 September 2026. Last updated 21 September 2026.</p>
 
-      <h2>Acceptance</h2>
-      <p>By installing or using Odin, the browser extension built by LedgerCross, you agree to these terms. If you don't agree, don't install or use it.</p>
+      <nav class="toc" aria-label="Table of contents">
+        <p>Contents</p>
+        <ol>
+          <li><a href="#agreement">Agreement</a></li>
+          <li><a href="#limitations">Limitations</a></li>
+          <li><a href="#privacy">Privacy Policy</a></li>
+          <li><a href="#automated">Limitations on Automated Use</a></li>
+          <li><a href="#billing">Plans and Billing</a></li>
+          <li><a href="#ip">Intellectual Property</a></li>
+          <li><a href="#links">Links, Changes, and Disclaimer</a></li>
+          <li><a href="#liability">Limitation of Liability</a></li>
+          <li><a href="#contact">Contact</a></li>
+        </ol>
+      </nav>
 
-      <h2>What Odin does</h2>
-      <p>Odin checks videos on YouTube, TikTok, and X for synthetic media and shows a verdict — Real, Deepfake, or Not Sure — next to the player. See the <a href="/privacy.html">Privacy Policy</a> for what data that involves.</p>
+      <h2 id="agreement">Agreement</h2>
+      <p>By installing, accessing, or using Odin, the browser extension operated by Ledgercross ("Ledgercross," "we," "us," or "our"), together with any related website, account, or support channel (the "Service"), you agree to be bound by these Terms of Service ("Terms") and by our <a href="/privacy.html">Privacy Policy</a>. <strong class="caps">IF YOU DO NOT AGREE TO ALL OF THE TERMS AND CONDITIONS OF THIS AGREEMENT, YOU ARE NOT PERMITTED TO ACCESS OR USE THE SERVICE.</strong> We may add, remove, or modify features of the Service at any time.</p>
 
-      <h2>Accounts</h2>
-      <p>You need an account, created with an email and password or Google sign-in, to use Odin. You're responsible for keeping your credentials secure and for activity on your account. Tell us if you suspect unauthorized use.</p>
+      <h2 id="limitations">Limitations</h2>
+      <p>You are responsible for keeping your account secure and for all activity that happens under it, and for complying with all applicable laws while using the Service. We may remove a check, and may suspend or terminate access to the Service, without notice, where we reasonably believe these Terms have been violated.</p>
+      <p>Odin only analyzes media that you affirmatively submit for a check, at the moment you request it. It does not scan, monitor, or record content on your device or the pages you visit outside of that request, and it is an analysis tool only: it does not create, generate, or produce synthetic or AI-generated media of its own.</p>
+      <p>You must not:</p>
+      <ol>
+        <li>submit, or attempt to have the Service analyze, media that is protected by digital rights management (DRM) or another access control, or that you do not otherwise have the right to access or submit;</li>
+        <li>use the Service to circumvent, defeat, or work around any DRM, encryption, or access control applied to media;</li>
+        <li>submit content that infringes the intellectual property or other rights of any third party;</li>
+        <li>present or rely on a result produced by the Service as a legal, forensic, or otherwise authoritative determination;</li>
+        <li>use a result produced by the Service to harass, defame, or make an unsupported claim about a specific person's likeness;</li>
+        <li>attempt to disrupt, overburden, or impair our infrastructure;</li>
+        <li>impersonate any person or entity, or misrepresent your affiliation with one; or</li>
+        <li>use the Service in any way not permitted by these Terms.</li>
+      </ol>
 
-      <h2>Plans and billing</h2>
-      <p>Odin requires a paid plan to run checks; no free preview is currently offered. Billing is handled by Stripe — plans, pricing, and renewal terms are shown at checkout before you pay. Subscriptions renew automatically until cancelled; you can cancel anytime from your account settings or the Stripe billing portal, and cancellation takes effect at the end of the current billing period. Odin never sees your card details.</p>
+      <h2 id="privacy">Privacy Policy</h2>
+      <p>Your use of the Service is also governed by our <a href="/privacy.html">Privacy Policy</a>, incorporated into these Terms by reference. By using the Service, you acknowledge that you have read and understood it. If you submit, or cause the Service to process, personal information about another individual, you are responsible for having any right or consent necessary to do so.</p>
 
-      <h2>Acceptable use</h2>
-      <ul>
-        <li>Don't reverse-engineer, decompile, or circumvent the extension's technical limits.</li>
-        <li>Don't use automated tools to query the service outside of normal extension use.</li>
-        <li>Don't use Odin for anything unlawful, or to harass, defame, or make claims about a specific person's likeness that you can't support.</li>
-      </ul>
+      <h2 id="automated">Limitations on Automated Use</h2>
+      <p>You must not:</p>
+      <ol>
+        <li>use a bot, script, or other automated means to access or interact with the Service;</li>
+        <li>attempt to gain unauthorized access to the Service or any related system;</li>
+        <li>probe, scan, or test the vulnerability of the Service or any related system;</li>
+        <li>interfere with or disrupt the integrity or performance of the Service;</li>
+        <li>use the Service to build or train a competing product;</li>
+        <li>scrape, harvest, or bulk-extract data from the Service;</li>
+        <li>send spoofed or misleading communications purporting to originate from the Service; or</li>
+        <li>otherwise interfere with another user's use of the Service.</li>
+      </ol>
 
-      <h2>Verdicts are not guarantees</h2>
-      <p>Odin's verdicts are the output of an automated analysis pipeline and can be wrong in either direction — a real video can be flagged, and a manipulated one can pass. A verdict is a signal, not a forensic or legal conclusion. Don't rely on it as the sole basis for a legal, financial, journalistic, or safety decision — verify independently when it matters.</p>
+      <h2 id="billing">Plans and Billing</h2>
+      <p>Access to some or all of Odin's functionality requires a paid plan. Pricing, billing frequency, and any trial or introductory terms are presented to you before you are charged, and are subject to change on a going-forward basis. Payment is processed through a third-party payment mechanism outside the Service; we do not receive or store your full card details. Unless stated otherwise at the time of purchase, plans renew automatically at the end of each billing period until cancelled; you may cancel at any time through your account settings or an associated billing portal, with cancellation taking effect at the end of the then-current billing period.</p>
+      <p><strong class="caps">ALL PURCHASES ARE FINAL. FEES ALREADY PAID ARE NON-REFUNDABLE, INCLUDING FOR PARTIAL BILLING PERIODS, UNUSED CHECKS, OR EARLY CANCELLATION, EXCEPT WHERE REQUIRED BY APPLICABLE LAW.</strong> 
+      <br>Cancelling a plan stops future charges; it does not refund amounts already paid.</p>
 
-      <h2>Third-party platforms</h2>
-      <p>Odin runs on YouTube, TikTok, and X but isn't affiliated with, endorsed by, or operated by any of them. Your use of those platforms is governed by their own terms, separate from these.</p>
+      <h2 id="ip">Intellectual Property</h2>
+      <p>Odin, its software, design, and branding are owned by Ledgercross or its licensors. Your plan grants you a limited, personal, non-transferable license to use the Service; it does not transfer any ownership to you.</p>
 
-      <h2>Intellectual property</h2>
-      <p>Odin, its code, and its branding belong to LedgerCross. Your subscription gives you a personal, non-transferable license to use the extension — it doesn't transfer any ownership.</p>
+      <h2 id="links">Links, Changes, and Disclaimer</h2>
+      <p>Odin is designed to run alongside, and may link to, third-party websites and services outside our control. We are not responsible for the content, policies, or practices of any such third party; your use of them is governed by their own terms. We may modify or discontinue any part of the Service, and may revise these Terms, at any time; the updated Terms will be posted here with a new date, and your continued use of the Service after that means you accept them.</p>
+      <p><strong class="caps">THE SERVICE IS PROVIDED "AS IS" AND "AS AVAILABLE," WITHOUT WARRANTY OF ANY KIND, WHETHER EXPRESS OR IMPLIED, INCLUDING ANY IMPLIED WARRANTY OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, OR NON-INFRINGEMENT. WE DO NOT WARRANT THAT THE SERVICE WILL BE UNINTERRUPTED, TIMELY, SECURE, OR ERROR-FREE, OR THAT ANY RESULT PRODUCED BY THE SERVICE WILL BE ACCURATE OR RELIABLE.</strong> A result produced by the Service is an automated indication, not a forensic or legal conclusion, and should not be relied on as the sole basis for any legal, financial, safety, or other consequential decision. We do not claim, and you should not treat, any result produced by the Service as absolute truth or a guarantee of accuracy.</p>
 
-      <h2>Termination</h2>
-      <p>You can stop using Odin and cancel your subscription at any time. We may suspend or terminate an account for violating these terms, non-payment, or abuse of the service.</p>
+      <h2 id="liability">Limitation of Liability</h2>
+      <p><strong class="caps">TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, LEDGERCROSS WILL NOT BE LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL, CONSEQUENTIAL, OR PUNITIVE DAMAGES, OR FOR ANY LOSS OF PROFITS, REVENUE, DATA, OR GOODWILL, ARISING OUT OF OR RELATING TO YOUR USE OF THE SERVICE.</strong> Our total liability for any claim arising out of or relating to these Terms or the Service will not exceed the amount you paid us for the Service in the twelve months before the claim arose. Some jurisdictions do not allow certain warranty exclusions or liability limitations, so some of the above may not apply to you.</p>
+      <p>These Terms are governed by the laws of the United States, without regard to conflict-of-law principles.</p>
 
-      <h2>Disclaimer of warranties</h2>
-      <p>Odin is provided "as is," without warranties of any kind, including accuracy, availability, or fitness for a particular purpose, to the extent permitted by law.</p>
-
-      <h2>Limitation of liability</h2>
-      <p>To the extent permitted by law, LedgerCross isn't liable for indirect, incidental, or consequential damages arising from your use of Odin, and our total liability for any claim is limited to the amount you paid us in the 12 months before the claim arose.</p>
-
-      <h2>Changes to these terms</h2>
-      <p>We may update these terms as the product changes. We'll update the date above when we do; continued use after a change means you accept the update.</p>
-
-      <h2>Governing law</h2>
-      <p>These terms are governed by the laws of the United States, without regard to conflict-of-law principles.</p>
-
-      <h2>Contact</h2>
-      <p><a href="mailto:odin@ledgercross.com">odin@ledgercross.com</a>, or <a href="https://www.ledgercross.com/">LedgerCross</a>, the company behind Odin.</p>
+      <h2 id="contact">Contact</h2>
+      <p>Questions about these Terms can be sent to <a href="mailto:info@ledgercross.com">info@ledgercross.com</a>, or through <a href="https://www.ledgercross.com/">Ledgercross</a>, the company behind Odin.</p>
     </main>
   </body>
 </html>

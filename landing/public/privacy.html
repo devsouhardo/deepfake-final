@@ -6,8 +6,10 @@
     <meta name="theme-color" content="#f8f6f2" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>Odin Privacy Policy</title>
-    <!-- Linked from the Chrome Web Store and AMO listings. Keep in sync with
-         data_collection_permissions in extension/wxt.config.ts. -->
+    <!-- Linked from the Chrome Web Store and AMO listings. The substance here
+         (what categories of data leave the device, and why) must keep
+         covering everything declared in data_collection_permissions in
+         extension/wxt.config.ts. -->
     <style>
       @font-face {
         font-family: 'Satoshi';
@@ -27,39 +29,94 @@
       p, li { margin: 0 0 0.75rem; }
       .meta { color: oklch(0.55 0.012 268); margin-bottom: 2rem; }
       a { color: inherit; }
+      nav.toc { background: oklch(0.94 0.008 85); border-radius: 0.75rem; padding: 1.25rem 1.5rem; margin-bottom: 2.5rem; }
+      nav.toc p { font-weight: 600; margin-bottom: 0.5rem; }
+      nav.toc ol { margin: 0; padding-left: 1.25rem; }
+      nav.toc li { margin-bottom: 0.25rem; }
+      nav.toc a { text-decoration: underline; text-underline-offset: 2px; }
     </style>
   </head>
   <body>
     <main>
       <h1>Odin Privacy Policy</h1>
-      <p class="meta">Odin Trust Indicator browser extension. Last updated 10 September 2026.</p>
+      <p class="meta">Odin Trust Indicator browser extension. Effective 21 September 2026. Last updated 21 September 2026.</p>
 
-      <h2>What Odin does</h2>
-      <p>Odin checks videos on YouTube, TikTok, and X for synthetic media and shows a verdict next to the player. It runs only on those three sites and only while it is switched on.</p>
+      <nav class="toc" aria-label="Table of contents">
+        <p>Contents</p>
+        <ol>
+          <li><a href="#introduction">Introduction</a></li>
+          <li><a href="#collect">Information We Collect</a></li>
+          <li><a href="#collect-how">How We Collect Information</a></li>
+          <li><a href="#use">How We Use Information</a></li>
+          <li><a href="#storage">Data Storage</a></li>
+          <li><a href="#rights">Your Data Protection Rights</a></li>
+          <li><a href="#analytics">Analytics</a></li>
+          <li><a href="#diagnostics">Diagnostics and Crash Reporting</a></li>
+          <li><a href="#advertising">Advertising</a></li>
+          <li><a href="#cookies">Cookies and Similar Technologies</a></li>
+          <li><a href="#links">Third-Party Links and Services</a></li>
+          <li><a href="#international">International Data Handling</a></li>
+          <li><a href="#changes">Changes to This Policy</a></li>
+          <li><a href="#contact">Contact</a></li>
+        </ol>
+      </nav>
 
-      <h2>Data sent off your device</h2>
+      <h2 id="introduction">Introduction</h2>
+      <p>Ledgercross ("Ledgercross," "we," "us," or "our") builds and operates Odin, a browser extension designed to help people assess whether video content they encounter online shows signs of synthetic or manipulated media. This Privacy Policy explains what information we collect through Odin and any related website, account, or support channel, how we use and share it, and the choices available to you. By using the Service, you accept the practices described in this policy.</p>
+
+      <h2 id="collect">Information We Collect</h2>
+      <p>Depending on how you use Odin, we may collect:</p>
       <ul>
-        <li><strong>Video frames and audio</strong> from the video being checked, sent to Odin's analysis service. This is the core function of the extension.</li>
-        <li><strong>The video and page URL</strong> being checked, stored with the result so it appears in your check history.</li>
-        <li><strong>Account details</strong>: your email and password, or a Google sign-in token, handled by Supabase Auth. If you sign in with Google, Odin receives only your email address and uses it to identify your account. Use of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</li>
-        <li><strong>Billing</strong> is handled by Stripe in a normal browser tab. Odin never sees card details.</li>
+        <li>An <strong>email address</strong>, and an authentication token issued by the identity provider you choose to sign in with.</li>
+        <li><strong>Content submitted for analysis</strong>: frames, audio, or other signal derived from video content you ask Odin to check.</li>
+        <li>The <strong>address, title, and timestamp</strong> of content you check, kept so it can be shown back to you as a history of past checks.</li>
+        <li><strong>Billing information</strong>, where a paid plan applies, handled by a third-party payment processor outside the Service; we do not receive or store your full card details.</li>
+        <li><strong>Technical information</strong> generated in the course of operating the Service, such as device and browser type, error and diagnostic logs, and approximate timing of requests.</li>
+        <li>Any <strong>correspondence</strong> you send us, such as a support request.</li>
       </ul>
+      <p>Some settings and preferences, such as whether Odin is switched on and your display theme, are kept only in your browser's local extension storage and are never sent to us.</p>
 
-      <h2>Data kept on your device</h2>
-      <p>Your on/off setting, theme, and sign-in session, in browser extension storage.</p>
+      <h2 id="collect-how">How We Collect Information</h2>
+      <p>We collect information directly from you, when you create an account, sign in, submit content for a check, adjust a setting, or contact us, and automatically, through your ordinary use of the Service.</p>
 
-      <h2>What Odin does not do</h2>
+      <h2 id="use">How We Use Information</h2>
+      <p>We use the information described above to operate the core functionality of the Service, maintain your account and check history, process payment where a paid plan applies, keep the Service secure and reliable, and communicate with you. Where we detect abuse of the Service, we may retain limited account identifiers for as long as reasonably necessary to prevent that account, or a related one, from continuing to abuse it. We do not use this information to build advertising profiles about you, and we do not sell your personal information.</p>
+
+      <h2 id="storage">Data Storage</h2>
+      <p>We store your information using industry-standard database and infrastructure providers, secured with reasonable technical and organizational measures intended to protect it from unauthorized access, disclosure, alteration, or destruction.</p>
+
+      <h2 id="rights">Your Data Protection Rights</h2>
+      <p>Depending on where you live, you may have the right to:</p>
       <ul>
-        <li>No browsing data is collected outside the three supported sites.</li>
-        <li>No data is sold or shared with third parties for advertising.</li>
-        <li>No tracking pixels, analytics, or third-party scripts run inside the extension.</li>
+        <li><strong>Access</strong> the personal information we hold about you.</li>
+        <li><strong>Rectify</strong> information that is inaccurate or incomplete.</li>
+        <li><strong>Erase</strong> your information, subject to exceptions such as fraud prevention or a legal obligation to retain it.</li>
       </ul>
+      <p>You can exercise any of these rights, or delete your account outright, by contacting us using the details below. We may need to verify your identity before acting on a request. We aim to address erasure requests within 30 days.</p>
 
-      <h2>Retention and deletion</h2>
-      <p>Check results and account records are kept while your account exists. To delete your account and its data, contact us and we will remove them.</p>
+      <h2 id="analytics">Analytics</h2>
+      <p>We may use a third-party analytics tool that collects information your browser sends when you visit a website associated with Odin, such as approximate location, browser type, and time spent on a page. This does not include your name or contact details and is used to understand usage trends, not to identify you individually.</p>
 
-      <h2>Contact</h2>
-      <p><a href="https://www.ledgercross.com/">LedgerCross</a>, the company behind Odin.</p>
+      <h2 id="diagnostics">Diagnostics and Crash Reporting</h2>
+      <p>We may use a third-party crash-reporting tool to help us find and fix errors. This can include information about your device and browser and, in some cases, an anonymized record of the steps that led to an error, used solely to diagnose and resolve the issue.</p>
+
+      <h2 id="advertising">Advertising</h2>
+      <p>Odin does not currently display third-party advertising. If we introduce advertising, or advertising-related cookies, on any website associated with Odin in the future, we will update this policy to describe what is collected and the choices available to you.</p>
+
+      <h2 id="cookies">Cookies and Similar Technologies</h2>
+      <p>Cookies are small text files placed on your device to store information about your visit. Where we use them, on a website associated with Odin rather than inside the extension itself, they may help keep you signed in, remember your settings, and let us understand how the site is used. Most browsers let you block or delete cookies through their settings; doing so may affect how well parts of the Service work.</p>
+
+      <h2 id="links">Third-Party Links and Services</h2>
+      <p>This policy applies only to Odin. Odin is designed to run alongside, and may link to, third-party websites and services outside our control. Any information you provide to, or that is collected by, those third parties is governed by their own privacy policies, not this one.</p>
+
+      <h2 id="international">International Data Handling</h2>
+      <p>Your information may be processed or stored in a country other than the one in which you reside, which may have data protection laws different from those of your home jurisdiction. Where we transfer information internationally, we take steps intended to keep it protected consistently with this policy and applicable law.</p>
+
+      <h2 id="changes">Changes to This Policy</h2>
+      <p>We keep this policy under regular review and may update it at any time to reflect changes to the Service, our practices, or legal requirements. We will post the updated version here and revise the date above; continued use of Odin after an update takes effect means you accept the revised policy.</p>
+
+      <h2 id="contact">Contact</h2>
+      <p>Questions about this policy, or requests relating to your information, can be sent to <a href="mailto:info@ledgercross.com">info@ledgercross.com</a>, or through <a href="https://www.ledgercross.com/">Ledgercross</a>, the company behind Odin.</p>
     </main>
   </body>
 </html>
