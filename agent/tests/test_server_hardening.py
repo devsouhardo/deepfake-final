@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 import http.client
 import json
 import socket
@@ -15,10 +14,10 @@ from deepfake_grid_analyzer.config import Settings
 from deepfake_grid_analyzer.server import DeepfakeAgentHTTPServer
 
 
-def _encode_image(color: str = "white") -> str:
+def _frame_png(color: str = "white") -> bytes:
     buffer = BytesIO()
     Image.new("RGB", (32, 32), color=color).save(buffer, format="PNG")
-    return base64.b64encode(buffer.getvalue()).decode("ascii")
+    return buffer.getvalue()
 
 
 class _FakeResponse:
@@ -68,7 +67,7 @@ def test_oversized_content_length_rejected_with_413_before_body_read(monkeypatch
             # If the server read before checking the cap, this would hang until
             # the socket timeout instead of responding immediately.
             request = (
-                "POST /v1/analyze/batch HTTP/1.1\r\n"
+                "POST /v1/analyze/batch/s3 HTTP/1.1\r\n"
                 "Host: test\r\n"
                 "Content-Type: application/json\r\n"
                 f"Content-Length: {10 * 1024 * 1024}\r\n"
@@ -113,7 +112,7 @@ def test_stalled_client_is_disconnected_within_configured_timeout(monkeypatch) -
         try:
             # Send headers announcing a body, then stall forever.
             request = (
-                "POST /v1/analyze/batch HTTP/1.1\r\n"
+                "POST /v1/analyze/batch/s3 HTTP/1.1\r\n"
                 "Host: test\r\n"
                 "Content-Type: application/json\r\n"
                 "Content-Length: 1000\r\n"
@@ -155,7 +154,7 @@ def test_ninth_queued_request_still_gets_a_response_after_pool_frees_up(monkeypa
         for _ in range(settings.max_concurrent_requests):
             sock = socket.create_connection((host, port), timeout=5)
             request = (
-                "POST /v1/analyze/batch HTTP/1.1\r\n"
+                "POST /v1/analyze/batch/s3 HTTP/1.1\r\n"
                 "Host: test\r\n"
                 "Content-Type: application/json\r\n"
                 "Content-Length: 1000\r\n"
@@ -195,11 +194,17 @@ def test_health_returns_200_while_requests_are_in_flight(monkeypatch) -> None:
     fake_client.models.generate_content = _slow_generate_content
     monkeypatch.setattr("deepfake_grid_analyzer.analyzer.create_gemini_client", lambda settings: fake_client)
 
+    monkeypatch.setattr(
+        "deepfake_grid_analyzer.gcs_io.download_object_bytes",
+        lambda key, settings: _frame_png(),  # noqa: ARG005
+    )
+
     settings = Settings(
         gemini_api_key="test-key",
         gemini_model="gemini-3.1-flash-lite-preview",
         request_timeout_seconds=90,
         max_concurrent_requests=4,
+        gcs_bucket="test-bucket",
     )
     server, thread = _start_server(settings)
 
@@ -220,7 +225,7 @@ def test_health_returns_200_while_requests_are_in_flight(monkeypatch) -> None:
                     "frame_number": 1,
                     "timestamp_ms": 0,
                     "content_type": "image/png",
-                    "image_base64": _encode_image(),
+                    "object_key": "users/u1/videos/v1/scans/s1/frames/000001.png",
                 }
             ],
         }
@@ -229,7 +234,7 @@ def test_health_returns_200_while_requests_are_in_flight(monkeypatch) -> None:
             connection = http.client.HTTPConnection(host, port, timeout=10)
             connection.request(
                 "POST",
-                "/v1/analyze/batch",
+                "/v1/analyze/batch/s3",
                 body=json.dumps(payload),
                 headers={"Content-Type": "application/json"},
             )

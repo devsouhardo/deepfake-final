@@ -4,7 +4,9 @@ This document summarizes the recent agent-only upgrades.
 
 ## Binary Frame Transport
 
-`POST /v1/analyze/batch` now supports multipart binary frame uploads.
+`POST /v1/analyze/batch` supported multipart binary frame uploads. The route was removed in
+#118 once its only two callers (the CLI harness and the extension's agent-only mode) were gone;
+`POST /v1/analyze/audio` still accepts multipart. Kept here as history.
 
 Preferred request format:
 

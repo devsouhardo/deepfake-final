@@ -263,10 +263,7 @@ export function ensureCheckButton(media: MediaElement): HTMLButtonElement {
     const deepfakeText = normalized.isDeepfake === true ? 'True' : normalized.isDeepfake === false ? 'False' : 'Unknown';
     const confidenceText = formatConfidence(normalized.confidence);
     
-    contentStore.statusTooltipEl.innerHTML = [
-      `<div class="odin-tooltip-title">Deepfake: ${escapeHtml(deepfakeText)}</div>`,
-      `<div class="odin-tooltip-sub">${escapeHtml(confidenceText)}</div>`
-    ].join('');
+    setStatusTooltipContent(contentStore.statusTooltipEl, `Deepfake: ${deepfakeText}`, confidenceText);
     contentStore.statusTooltipEl.dataset.trustLevel = normalized.trustLevel;
     contentStore.statusTooltipEl.style.display = 'block';
     positionStatusTooltip(media, contentStore.statusTooltipEl);
@@ -407,7 +404,9 @@ export function ensureUiElements(): void {
     dot.type = 'button';
     dot.className = `${contentStore.CLASS_BADGE} ${contentStore.CLASS_STATUS_DOT}`;
     dot.style.display = 'none';
-    dot.innerHTML = `<span class="odin-status-dot-core"></span>`;
+    const dotCore = document.createElement('span');
+    dotCore.className = 'odin-status-dot-core';
+    dot.replaceChildren(dotCore);
     dot.addEventListener('mouseenter', () => {
       if (!contentStore.statusTooltipEl || !contentStore.activeResult || !contentStore.activeMedia) {
         return;
@@ -415,10 +414,7 @@ export function ensureUiElements(): void {
       const normalized = normalizeCardResult(contentStore.activeResult);
       const statusText = normalized.isDeepfake === true ? 'Deepfake' : normalized.isDeepfake === false ? 'Natural' : normalized.label;
       const confidenceText = formatConfidence(normalized.confidence);
-      contentStore.statusTooltipEl.innerHTML = [
-        `<div class="odin-tooltip-title">${escapeHtml(statusText)}</div>`,
-        `<div class="odin-tooltip-sub">${escapeHtml(confidenceText)}</div>`
-      ].join('');
+      setStatusTooltipContent(contentStore.statusTooltipEl, statusText, confidenceText);
       contentStore.statusTooltipEl.style.display = 'block';
       positionStatusTooltip(contentStore.activeMedia, contentStore.statusTooltipEl);
     });
@@ -542,40 +538,6 @@ export function normalizeCardResult(result: VerifyResult): VerifyResult {
   }
 
   return result;
-}
-
-
-export function mediaIntersectsViewport(media: MediaElement): boolean {
-  const rect = media.getBoundingClientRect();
-  return (
-    rect.width > 0 &&
-    rect.height > 0 &&
-    rect.bottom > 0 &&
-    rect.right > 0 &&
-    rect.top < window.innerHeight &&
-    rect.left < window.innerWidth
-  );
-}
-
-
-export function positionStatusDot(media: MediaElement, dot: HTMLButtonElement): void {
-  if (!media.isConnected) {
-    dot.style.display = 'none';
-    return;
-  }
-
-  const rect = media.getBoundingClientRect();
-  
-  // Calculate position, clamping to viewport to keep dot visible
-  let left = rect.right - 40;
-  let top = rect.top + 8;
-  
-  // Clamp to viewport bounds
-  left = Math.max(Math.min(left, window.innerWidth - 40), 4);
-  top = Math.max(Math.min(top, window.innerHeight - 40), 4);
-
-  dot.style.display = 'block';
-  setFixedTranslate(dot, left, top);
 }
 
 
@@ -857,6 +819,18 @@ export function formatConfidence(confidence: number | undefined): string {
   const normalized = confidence > 1 ? confidence : confidence * 100;
   const bounded = Math.max(0, Math.min(100, normalized));
   return `Confidence: ${bounded.toFixed(1)}%`;
+}
+
+function setStatusTooltipContent(tooltip: HTMLDivElement, title: string, subtitle: string): void {
+  const titleEl = document.createElement('div');
+  titleEl.className = 'odin-tooltip-title';
+  titleEl.textContent = title;
+
+  const subtitleEl = document.createElement('div');
+  subtitleEl.className = 'odin-tooltip-sub';
+  subtitleEl.textContent = subtitle;
+
+  tooltip.replaceChildren(titleEl, subtitleEl);
 }
 
 

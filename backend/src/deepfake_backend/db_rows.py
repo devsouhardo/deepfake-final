@@ -7,7 +7,7 @@ from typing import Any
 import asyncpg
 
 
-def row_to_check_first_dict(record: asyncpg.Record) -> dict[str, Any]:
+def check_first_row_to_dict(record: asyncpg.Record) -> dict[str, Any]:
     d = dict(record)
     cr = d.get("checked_ranges")
     if isinstance(cr, str):
@@ -26,7 +26,7 @@ def row_to_check_first_dict(record: asyncpg.Record) -> dict[str, Any]:
     return d
 
 
-def row_to_session_dict(record: asyncpg.Record) -> dict[str, Any]:
+def session_row_to_dict(record: asyncpg.Record) -> dict[str, Any]:
     d = dict(record)
     for key in ("started_at", "ended_at", "created_at"):
         val = d.get(key)
@@ -38,7 +38,7 @@ def row_to_session_dict(record: asyncpg.Record) -> dict[str, Any]:
     return d
 
 
-def row_to_account_dict(record: asyncpg.Record) -> dict[str, Any]:
+def account_row_to_dict(record: asyncpg.Record) -> dict[str, Any]:
     d = dict(record)
     for key in (
         "phone_verified_at",
@@ -57,8 +57,3 @@ def row_to_account_dict(record: asyncpg.Record) -> dict[str, Any]:
     if isinstance(usage, date):
         d["usage_date"] = usage.isoformat()
     return d
-
-
-check_first_row_to_dict = row_to_check_first_dict
-session_row_to_dict = row_to_session_dict
-account_row_to_dict = row_to_account_dict

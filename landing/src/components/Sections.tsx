@@ -503,8 +503,8 @@ export function Footer() {
       </div>
       <div className="shell footer__base meta">
         <span>© 2026 Odin</span>
-        <span>Privacy</span>
-        <span>Terms</span>
+        <a href="/privacy.html">Privacy</a>
+        <a href="/terms.html">Terms</a>
         <a
           className="footer__by"
           href="https://www.ledgercross.com/"

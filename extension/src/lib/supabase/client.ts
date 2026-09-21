@@ -1,6 +1,5 @@
 import { createClient as createSupabaseClient, type SupabaseClient } from '@supabase/supabase-js';
 import { SUPABASE_ANON_KEY, SUPABASE_URL } from '../../shared/config';
-import { createChromeStorageAdapter } from './storage';
 
 let client: SupabaseClient | null = null;
 
@@ -18,9 +17,10 @@ export function createClient(): SupabaseClient {
   const { url, anonKey } = requireSupabaseConfig();
   client = createSupabaseClient(url, anonKey, {
     auth: {
-      storage: createChromeStorageAdapter(),
-      autoRefreshToken: true,
-      persistSession: true,
+      // The service worker owns refresh-token rotation; the panel only applies
+      // snapshots from browser.storage.local while it is open.
+      autoRefreshToken: false,
+      persistSession: false,
       detectSessionInUrl: false
     }
   });

@@ -7,7 +7,6 @@ import type {
   VerifyResult,
   VideoMetadataPayload
 } from '../shared/types';
-import { USE_BACKEND_ORCHESTRATOR } from '../shared/config';
 import { debugLog } from '../shared/debug';
 import { SUPABASE_SESSION_STORAGE_KEY } from '../shared/storage-keys';
 import { checkFirstToVerifyResult } from '../shared/trust';
@@ -34,6 +33,7 @@ import {
   markFrameCaptureCompleted,
   restartShortsVideoFromBeginning,
   sendVideoMetadataMessage,
+  startAuthorizedAudioCapture,
   startFrameCaptureSession,
   startShortsScanForMedia,
   stopFrameCaptureSession
@@ -60,6 +60,7 @@ import {
 } from './overlay-ui';
 import { contentStore } from './content-state';
 import type { MediaElement, VerificationIdentityState } from './content-types';
+import { shutdownAfterContextLoss } from './bootstrap';
 
 type CheckFirstLookupResponse = {
   ok?: boolean;
@@ -70,7 +71,7 @@ type CheckFirstLookupResponse = {
   video_uuid?: string;
 };
 
-type CheckStartOutcome = 'gated' | 'skipped' | CheckFirstLookupResponse | null;
+type CheckStartOutcome = 'gated' | CheckFirstLookupResponse | null;
 
 const CHECK_FIRST_TIMING = 'odin-check-first';
 
@@ -149,7 +150,10 @@ export async function prefetchCheckFirst(
   platform: Platform
 ): Promise<void> {
   try {
-    if (!USE_BACKEND_ORCHESTRATOR || !contentStore.extensionEnabled) {
+    if (!contentStore.odinConsentAcceptedAt) {
+      return;
+    }
+    if (!contentStore.extensionEnabled) {
       return;
     }
     if (!(await hasSupabaseSession())) {
@@ -195,6 +199,9 @@ export async function resolveCheckFirstForClick(
   metadata: VideoMetadataPayload,
   platform: Platform
 ): Promise<CheckFirstLookupResponse | null> {
+  if (!contentStore.odinConsentAcceptedAt) {
+    return null;
+  }
   const videoUuid = buildVideoUuid(platform, metadata.video_id);
   const cached = getCachedCheckFirstLookup(videoUuid);
   if (cached) {
@@ -202,24 +209,20 @@ export async function resolveCheckFirstForClick(
     return cached;
   }
 
-  if (USE_BACKEND_ORCHESTRATOR) {
-    markCheckFirstTiming('lookup-start');
-    const lookup = await lookupCheckFirstFromBackend(metadata, platform);
-    markCheckFirstTiming('lookup-done');
-    measureCheckFirstTiming('lookup-start', 'lookup-done');
-    if (lookup?.ok !== false) {
-      storeCheckFirstLookup(videoUuid, {
-        ok: true,
-        found: Boolean(lookup?.found),
-        record: lookup?.record,
-        verifyResult: lookup?.verifyResult ?? (lookup?.record ? checkFirstToVerifyResult(lookup.record) : undefined),
-        video_uuid: videoUuid
-      });
-    }
-    return lookup;
+  markCheckFirstTiming('lookup-start');
+  const lookup = await lookupCheckFirstFromBackend(metadata, platform);
+  markCheckFirstTiming('lookup-done');
+  measureCheckFirstTiming('lookup-start', 'lookup-done');
+  if (lookup?.ok !== false) {
+    storeCheckFirstLookup(videoUuid, {
+      ok: true,
+      found: Boolean(lookup?.found),
+      record: lookup?.record,
+      verifyResult: lookup?.verifyResult ?? (lookup?.record ? checkFirstToVerifyResult(lookup.record) : undefined),
+      video_uuid: videoUuid
+    });
   }
-
-  return null;
+  return lookup;
 }
 
 export function requestCheckStartInBackground(
@@ -239,11 +242,6 @@ export async function authorizeCheckStartWithCache(
   platform: Platform,
   scanId?: string
 ): Promise<CheckStartOutcome> {
-  if (!USE_BACKEND_ORCHESTRATOR) {
-    const lookup = await resolveCheckFirstForClick(metadata, platform);
-    return lookup;
-  }
-
   const cachedLookup = await resolveCheckFirstForClick(metadata, platform);
   if (cachedLookup?.found && cachedLookup.verifyResult?.skipFrameCapture) {
     requestCheckStartInBackground(media, metadata, platform, scanId);
@@ -265,16 +263,6 @@ export function warmServiceWorker(): void {
     // service worker may be cold; ignore
   });
 }
-
-export function hasAnyCheckingVerification(): boolean {
-  for (const identityState of contentStore.verificationByIdentity.values()) {
-    if (identityState.status === 'checking') {
-      return true;
-    }
-  }
-  return false;
-}
-
 
 export function getCheckingIdentity(): string | null {
   if (contentStore.shortsScanSession.active && contentStore.shortsScanSession.sendAuthorized) {
@@ -453,15 +441,6 @@ export function pruneVerificationState(): void {
 }
 
 
-export function resetActiveVerificationState(): void {
-  contentStore.activeMedia = null;
-  contentStore.activeResult = null;
-  contentStore.isCheckingActive = false;
-  contentStore.activeMediaContentIdentity = null;
-  hideStatusDot();
-}
-
-
 export async function verifyMedia(
   media: MediaElement,
   mediaUrl: string,
@@ -546,7 +525,11 @@ export async function requestCheckStart(
   platform: Platform,
   scanId?: string
 ): Promise<CheckStartOutcome> {
+  if (!contentStore.odinConsentAcceptedAt) {
+    return null;
+  }
   if (!hasChromeRuntimeApi()) {
+    shutdownAfterContextLoss();
     return null;
   }
 
@@ -572,9 +555,6 @@ export async function requestCheckStart(
     }
 
     if (!response || response.ok === false) {
-      if ((response as { skipped?: boolean } | null)?.skipped) {
-        return 'skipped';
-      }
       return null;
     }
 
@@ -595,6 +575,10 @@ export async function requestCheckStart(
     };
   } catch (err) {
     console.warn('[ODIN] check/start skipped:', err);
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    if (isExtensionReloadError(errorMessage)) {
+      shutdownAfterContextLoss();
+    }
     return null;
   }
 }
@@ -605,6 +589,9 @@ export async function lookupCheckFirstFromBackend(
   metadata: VideoMetadataPayload,
   platform: Platform = 'youtube'
 ): Promise<CheckFirstLookupResponse | null> {
+  if (!contentStore.odinConsentAcceptedAt) {
+    return null;
+  }
   if (!hasChromeRuntimeApi()) {
     return null;
   }
@@ -630,6 +617,10 @@ export async function lookupCheckFirstFromBackend(
     return response;
   } catch (err) {
     console.warn('[ODIN] check_first lookup skipped:', err);
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    if (isExtensionReloadError(errorMessage)) {
+      shutdownAfterContextLoss();
+    }
     return null;
   }
 }
@@ -685,6 +676,14 @@ export function applyCheckFirstCachedState(
 
 
 export async function maybeVerifyMedia(media: MediaElement, force = false): Promise<void> {
+  if (!contentStore.odinConsentAcceptedAt) {
+    return;
+  }
+  if (!hasChromeRuntimeApi()) {
+    shutdownAfterContextLoss();
+    return;
+  }
+
   if (contentStore.extensionContextInvalid && contentStore.contextRecoveryAttempts >= contentStore.MAX_CONTEXT_RECOVERY_ATTEMPTS) {
     console.warn('[ODIN] Extension context invalid, recovery attempts exhausted');
     return;
@@ -736,65 +735,69 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
 
       void sendVideoMetadataMessage(metadata);
 
-      let scanId: string | undefined;
-      if (USE_BACKEND_ORCHESTRATOR) {
-        const cachedLookup = await resolveCheckFirstForClick(metadata, adapter.key);
-        if (cachedLookup?.found && cachedLookup.verifyResult) {
-          applyCheckFirstCachedState(media, metadata, contentIdentity, cachedLookup);
-          markCheckFirstTiming('cache-applied');
-          measureCheckFirstTiming('click', 'cache-applied');
-          if (cachedLookup.verifyResult.skipFrameCapture) {
-            markFrameCaptureCompleted(metadata);
-            pushAnalysisPillFact(odinPillRemembered());
-            requestCheckStartInBackground(media, metadata, adapter.key);
-            return;
-          }
-        }
-
-        markCheckFirstTiming('check-start');
-        scanId = createFrameCaptureScanId(metadata);
-        const startOutcome = await requestCheckStart(media, metadata, adapter.key, scanId);
-        markCheckFirstTiming('check-start-done');
-        measureCheckFirstTiming('check-start', 'check-start-done');
-        if (startOutcome === 'gated') {
-          upsertIdentityState(contentIdentity, {
-            status: 'error',
-            result: {
-              trustLevel: 'gray',
-              label: 'Setup required',
-              reason: 'Complete setup in the ODIN side panel.',
-              source: 'account-gate'
-            },
-            startedAt: Date.now(),
-            requestId: contentStore.nextVerificationRequestId,
-            lastMediaRef: media
-          });
-          syncActiveStateFromVisibleMedia(contentIdentity);
+      const cachedLookup = await resolveCheckFirstForClick(metadata, adapter.key);
+      if (cachedLookup?.found && cachedLookup.verifyResult) {
+        applyCheckFirstCachedState(media, metadata, contentIdentity, cachedLookup);
+        markCheckFirstTiming('cache-applied');
+        measureCheckFirstTiming('click', 'cache-applied');
+        if (cachedLookup.verifyResult.skipFrameCapture) {
+          markFrameCaptureCompleted(metadata);
+          pushAnalysisPillFact(odinPillRemembered());
+          requestCheckStartInBackground(media, metadata, adapter.key);
           return;
         }
+      }
 
-        if (startOutcome && startOutcome !== 'skipped') {
-          if (startOutcome.found && startOutcome.verifyResult) {
-            applyCheckFirstCachedState(media, metadata, contentIdentity, startOutcome);
-            if (startOutcome.verifyResult.skipFrameCapture) {
-              markFrameCaptureCompleted(metadata);
-              pushAnalysisPillFact(odinPillRemembered());
-              return;
-            }
-          }
-        }
-      } else {
-        const checkFirstLookup = await resolveCheckFirstForClick(metadata, adapter.key);
-        if (checkFirstLookup?.found && checkFirstLookup.verifyResult) {
-          applyCheckFirstCachedState(media, metadata, contentIdentity, checkFirstLookup);
-          if (checkFirstLookup.verifyResult.skipFrameCapture) {
+      markCheckFirstTiming('check-start');
+      const scanId = createFrameCaptureScanId(metadata);
+      const startOutcome = await requestCheckStart(media, metadata, adapter.key, scanId);
+      markCheckFirstTiming('check-start-done');
+      measureCheckFirstTiming('check-start', 'check-start-done');
+      if (startOutcome === 'gated') {
+        upsertIdentityState(contentIdentity, {
+          status: 'error',
+          result: {
+            trustLevel: 'gray',
+            label: 'Setup required',
+            reason: 'Complete setup in the ODIN side panel.',
+            source: 'account-gate'
+          },
+          startedAt: Date.now(),
+          requestId: contentStore.nextVerificationRequestId,
+          lastMediaRef: media
+        });
+        syncActiveStateFromVisibleMedia(contentIdentity);
+        return;
+      }
+
+      if (startOutcome === null && force) {
+        upsertIdentityState(contentIdentity, {
+          status: 'error',
+          result: {
+            trustLevel: 'gray',
+            label: 'Error',
+            reason: "Couldn't reach ODIN. Check your connection and try again.",
+            source: 'extension'
+          },
+          startedAt: Date.now(),
+          requestId: activeCheckRequestId ?? contentStore.nextVerificationRequestId++,
+          lastMediaRef: media
+        });
+        syncActiveStateFromVisibleMedia(contentIdentity);
+        return;
+      }
+
+      if (startOutcome) {
+        if (startOutcome.found && startOutcome.verifyResult) {
+          applyCheckFirstCachedState(media, metadata, contentIdentity, startOutcome);
+          if (startOutcome.verifyResult.skipFrameCapture) {
             markFrameCaptureCompleted(metadata);
             pushAnalysisPillFact(odinPillRemembered());
             return;
           }
         }
       }
-
+    
       if (!isFrameCaptureAlreadyCompleted(metadata)) {
         if (
           media instanceof HTMLVideoElement &&
@@ -804,7 +807,10 @@ export async function maybeVerifyMedia(media: MediaElement, force = false): Prom
         ) {
           restartShortsVideoFromBeginning(media);
         }
-        startFrameCaptureSession(media, metadata, { scanId });
+        const session = startFrameCaptureSession(media, metadata, { scanId });
+        if (session) {
+          startAuthorizedAudioCapture(session);
+        }
         if (force) {
           markCheckFirstTiming('scan-authorized');
           measureCheckFirstTiming('click', 'scan-authorized');
@@ -1041,8 +1047,12 @@ export function drawToDataUrl(source: CanvasImageSource, width: number, height: 
 
 
 export async function sendVerifyMessage(message: VerifyMediaMessage): Promise<VerifyResult> {
+  if (!contentStore.odinConsentAcceptedAt) {
+    throw new Error('Consent required before sending media for analysis.');
+  }
   // Check if extension context is still valid
   if (!hasChromeRuntimeApi()) {
+    shutdownAfterContextLoss();
     throw new Error('Extension context invalidated.');
   }
 
@@ -1074,6 +1084,7 @@ export async function sendVerifyMessage(message: VerifyMediaMessage): Promise<Ve
     // Check if this is a context invalidation error
     if (isExtensionReloadError(errorMsg)) {
       console.error('[ODIN] Extension context invalidated:', err);
+      shutdownAfterContextLoss();
       throw new Error('Extension context invalidated.');
     }
     
@@ -1100,7 +1111,11 @@ export function sleep(ms: number): Promise<void> {
 
 
 export async function sendRuntimeMessage(message: RuntimeMessage): Promise<unknown> {
+  if (!contentStore.odinConsentAcceptedAt) {
+    return { ok: false, error: 'Consent required before sending media.' };
+  }
   if (!hasChromeRuntimeApi()) {
+    shutdownAfterContextLoss();
     return { ok: false, error: 'Chrome runtime API is unavailable.' };
   }
 
@@ -1108,10 +1123,13 @@ export async function sendRuntimeMessage(message: RuntimeMessage): Promise<unkno
     return await browser.runtime.sendMessage(message);
   } catch (err) {
     console.warn('[ODIN] Failed to send runtime message:', err);
+    const errorMessage = err instanceof Error ? err.message : String(err);
+    if (isExtensionReloadError(errorMessage)) {
+      shutdownAfterContextLoss();
+    }
     return {
       ok: false,
-      error: err instanceof Error ? err.message : String(err)
+      error: errorMessage
     };
   }
 }
-

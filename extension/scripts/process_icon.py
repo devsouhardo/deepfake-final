@@ -85,11 +85,6 @@ def main() -> None:
             crop=TOOLBAR_HEAD_CROP,
         )
 
-    if OVERLAY_SOURCE.exists():
-        create_scaled_icon(OVERLAY_SOURCE, 128, ICONS_DIR / 'icon6.png', crop=TOOLBAR_HEAD_CROP)
-    else:
-        print('Skipped icon6.png (missing odin-icon.png)')
-
     print('Icon generation complete')
 
 

@@ -9,8 +9,7 @@ import {
   AGENT_BATCH_TIMEOUT_MS,
   BACKEND_BASE,
   SUPABASE_ANON_KEY,
-  SUPABASE_URL,
-  USE_BACKEND_ORCHESTRATOR
+  SUPABASE_URL
 } from '../shared/config';
 import { buildVideoUuid, platformDisplayName } from '../shared/platform';
 import { debugLog } from '../shared/debug';
@@ -149,10 +148,6 @@ async function getBackendUserId(): Promise<string> {
 }
 
 export async function postCheckStart(payload: CheckStartPayload): Promise<CheckStartServiceResponse> {
-  if (!USE_BACKEND_ORCHESTRATOR) {
-    return { ok: false, skipped: true };
-  }
-
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 15000);
   try {
@@ -182,17 +177,22 @@ export async function postCheckStart(payload: CheckStartPayload): Promise<CheckS
     }
 
     if (res.status === 403) {
+      const detail = raw.detail;
+      const detailObject =
+        detail && typeof detail === 'object' ? (detail as Record<string, unknown>) : undefined;
       const code =
-        typeof raw.code === 'string'
-          ? raw.code
-          : typeof raw.detail === 'string'
-            ? raw.detail
-            : 'forbidden';
+        typeof detailObject?.code === 'string'
+          ? detailObject.code
+          : typeof detail === 'string'
+            ? detail
+            : typeof raw.code === 'string'
+              ? raw.code
+              : 'forbidden';
       return {
         ok: false,
         gate: true,
         code,
-        message: typeof raw.message === 'string' ? raw.message : undefined
+        message: typeof detailObject?.message === 'string' ? detailObject.message : undefined
       };
     }
 
@@ -245,9 +245,6 @@ export async function fetchCheckFirst(
   videoUuid: string,
   url?: string
 ): Promise<CheckFirstRecord | null> {
-  if (!USE_BACKEND_ORCHESTRATOR) {
-    return null;
-  }
   const encoded = encodeURIComponent(videoUuid);
   let endpoint = `${BACKEND_BASE}/v1/check-first/${encoded}`;
   if (!videoUuid && url) {
@@ -366,6 +363,7 @@ async function streamBackendJob(
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let buf = '';
+  let lastSeenStatus: string | undefined;
   try {
     while (true) {
       if (outerSignal.aborted) throw new DOMException('Aborted', 'AbortError');
@@ -379,6 +377,17 @@ async function streamBackendJob(
         const eventType = lines.find((l) => l.startsWith('event:'))?.slice('event:'.length).trim();
         const data = lines.find((l) => l.startsWith('data:'))?.slice('data:'.length).trim();
         if (!eventType || !data) continue;
+        if (eventType === 'status') {
+          try {
+            const parsed = JSON.parse(data) as { status?: unknown };
+            if (typeof parsed.status === 'string') {
+              lastSeenStatus = parsed.status;
+            }
+          } catch {
+            // Leave the last known status unchanged for malformed status events.
+          }
+          continue;
+        }
         if (eventType === 'done') {
           const j = JSON.parse(data) as {
             status: string;
@@ -395,8 +404,24 @@ async function streamBackendJob(
           throw new Error(j.error || 'Backend analysis job failed');
         }
         if (eventType === 'error') {
-          const parsed = JSON.parse(data) as { error?: string };
-          throw new Error(parsed.error || 'Backend stream error');
+          let errorMessage = 'Backend stream error';
+          try {
+            const parsed = JSON.parse(data) as { error?: unknown };
+            if (typeof parsed.error === 'string' && parsed.error) {
+              errorMessage = parsed.error;
+            }
+          } catch {
+            // A malformed error payload is still recoverable while the job is non-terminal.
+          }
+          const streamStatusIsTerminal = lastSeenStatus === 'completed' || lastSeenStatus === 'failed';
+          if (errorMessage === 'stream timed out' || !streamStatusIsTerminal) {
+            debugLog('[ODIN] Backend job stream error; falling back to polling:', {
+              jobId,
+              error: errorMessage
+            });
+            return pollBackendJob(jobId, outerSignal);
+          }
+          throw new Error(errorMessage);
         }
       }
     }

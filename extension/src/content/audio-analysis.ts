@@ -32,6 +32,10 @@ export function hasPendingAudioAnalysis(session: FrameCaptureSession): boolean {
 export function setAudioProcessingState(session: FrameCaptureSession): void {
   const contentIdentity = session.contentIdentity;
   const current = contentStore.verificationByIdentity.get(contentIdentity);
+  const audioSession = contentStore.activeAudioCaptureSession;
+  if (audioSession?.scanId === session.scanId) {
+    audioSession.visualResult = current?.result ?? null;
+  }
   upsertIdentityState(contentIdentity, {
     status: 'checking',
     result: {
@@ -81,6 +85,8 @@ export function startAudioCapture(
       chunks: [],
       mimeType,
       startedAt: Date.now(),
+      maxDurationTimerId: null,
+      visualResult: null,
       stopped: false,
       analysisStarted: false
     };
@@ -91,6 +97,16 @@ export function startAudioCapture(
     });
     recorder.start(1000);
     contentStore.activeAudioCaptureSession = session;
+    session.maxDurationTimerId = window.setTimeout(() => {
+      if (session.stopped || recorder.state === 'inactive') {
+        return;
+      }
+      try {
+        recorder.stop();
+      } catch {
+        // ignore
+      }
+    }, contentStore.MAX_AUDIO_CAPTURE_DURATION_MS);
     debugLog('[ODIN] Starting audio capture:', { scanId, videoId, platform, mimeType });
   } catch (err) {
     debugLog('[ODIN] Audio capture unavailable (DRM or unsupported):', err instanceof Error ? err.message : String(err));
@@ -105,6 +121,10 @@ export function discardAudioCapture(): void {
     return;
   }
   session.stopped = true;
+  if (session.maxDurationTimerId !== null) {
+    window.clearTimeout(session.maxDurationTimerId);
+    session.maxDurationTimerId = null;
+  }
   try {
     if (session.mediaRecorder.state !== 'inactive') {
       session.mediaRecorder.stop();
@@ -116,7 +136,27 @@ export function discardAudioCapture(): void {
 }
 
 
+function audioBlobToDataUrl(blob: Blob): Promise<string> {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        resolve(reader.result);
+      } else {
+        reject(new Error('Audio blob could not be converted to a data URL.'));
+      }
+    };
+    reader.onerror = () => reject(reader.error ?? new Error('Audio blob read failed.'));
+    reader.readAsDataURL(blob);
+  });
+}
+
+
 export function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
+  if (!contentStore.odinConsentAcceptedAt) {
+    discardAudioCapture();
+    return;
+  }
   if (contentStore.deepfakeDetectedScanIds.has(frameSession.scanId)) {
     discardAudioCapture();
     return;
@@ -127,10 +167,37 @@ export function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
   }
   audioSession.analysisStarted = true;
   audioSession.stopped = true;
+  if (audioSession.maxDurationTimerId !== null) {
+    window.clearTimeout(audioSession.maxDurationTimerId);
+    audioSession.maxDurationTimerId = null;
+  }
   contentStore.activeAudioCaptureSession = null;
 
   const recorder = audioSession.mediaRecorder;
-  const durationSeconds = (Date.now() - audioSession.startedAt) / 1000;
+  const durationSeconds = Math.min(
+    (Date.now() - audioSession.startedAt) / 1000,
+    contentStore.MAX_AUDIO_CAPTURE_DURATION_MS / 1000
+  );
+  const visualResult = audioSession.visualResult;
+  const completeWithVisualResult = (): void => {
+    const contentIdentity = frameSession.contentIdentity;
+    const current = contentStore.verificationByIdentity.get(contentIdentity);
+    const result = visualResult ?? current?.result ?? {
+      trustLevel: 'green' as const,
+      label: 'Authentic',
+      reason: 'Visual scan completed without deepfake evidence.',
+      source: 'agent' as const,
+      isDeepfake: false
+    };
+    upsertIdentityState(contentIdentity, {
+      status: 'done',
+      result,
+      startedAt: current?.startedAt ?? Date.now(),
+      requestId: current?.requestId ?? contentStore.nextVerificationRequestId++,
+      lastMediaRef: frameSession.media
+    });
+    syncVerificationUi(contentIdentity);
+  };
 
   void (async () => {
     try {
@@ -150,32 +217,27 @@ export function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
 
       if (blob.size === 0) {
         pushAnalysisPillFact(odinPillAudioSkipped());
-        const contentIdentity = frameSession.contentIdentity;
-        const current = contentStore.verificationByIdentity.get(contentIdentity);
-        upsertIdentityState(contentIdentity, {
-          status: 'done',
-          result: {
-            trustLevel: 'green',
-            label: 'Authentic',
-            reason: 'Visual and audio checks completed without deepfake evidence.',
-            source: 'audio',
-            isDeepfake: false
-          },
-          startedAt: current?.startedAt ?? Date.now(),
-          requestId: current?.requestId ?? contentStore.nextVerificationRequestId++,
-          lastMediaRef: frameSession.media
-        });
-        syncVerificationUi(contentIdentity);
+        completeWithVisualResult();
         return;
       }
 
-      const buffer = await blob.arrayBuffer();
-      const bytes = new Uint8Array(buffer);
-      let binary = '';
-      for (let i = 0; i < bytes.byteLength; i++) {
-        binary += String.fromCharCode(bytes[i]);
+      const dataUrl = await audioBlobToDataUrl(blob);
+      if (dataUrl.length > contentStore.MAX_AUDIO_DATA_URL_CHARS) {
+        debugLog('[ODIN] Audio payload too large; keeping visual verdict:', {
+          video_id: audioSession.videoId,
+          scan_id: audioSession.scanId,
+          size_bytes: blob.size
+        });
+        pushAnalysisPillFact(odinPillAudioSkipped());
+        completeWithVisualResult();
+        return;
       }
-      const base64 = btoa(binary);
+      const base64 = dataUrl.split(',')[1] ?? '';
+      if (!base64) {
+        pushAnalysisPillFact(odinPillAudioSkipped());
+        completeWithVisualResult();
+        return;
+      }
 
       pushAnalysisPillFact(odinPillAudioSending());
       debugLog('[ODIN] Sending audio for analysis:', {
@@ -204,22 +266,7 @@ export function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
       } catch (err) {
         console.warn('[ODIN] Audio analysis request failed:', err instanceof Error ? err.message : String(err));
         pushAnalysisPillFact(odinPillAudioFailed());
-        const contentIdentity = frameSession.contentIdentity;
-        const current = contentStore.verificationByIdentity.get(contentIdentity);
-        upsertIdentityState(contentIdentity, {
-          status: 'error',
-          result: {
-            trustLevel: 'gray',
-            label: 'Error',
-            reason: 'Audio analysis failed after visual scan completed.',
-            source: 'audio',
-            isDeepfake: undefined
-          },
-          startedAt: current?.startedAt ?? Date.now(),
-          requestId: current?.requestId ?? contentStore.nextVerificationRequestId++,
-          lastMediaRef: frameSession.media
-        });
-        syncVerificationUi(contentIdentity);
+        completeWithVisualResult();
         return;
       }
 
@@ -234,22 +281,7 @@ export function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
 
       if (!response?.ok) {
         pushAnalysisPillFact(odinPillAudioFailed(response?.error));
-        const contentIdentity = frameSession.contentIdentity;
-        const current = contentStore.verificationByIdentity.get(contentIdentity);
-        upsertIdentityState(contentIdentity, {
-          status: 'error',
-          result: {
-            trustLevel: 'gray',
-            label: 'Error',
-            reason: response?.error ?? 'Audio analysis failed after visual scan completed.',
-            source: 'audio',
-            isDeepfake: undefined
-          },
-          startedAt: current?.startedAt ?? Date.now(),
-          requestId: current?.requestId ?? contentStore.nextVerificationRequestId++,
-          lastMediaRef: frameSession.media
-        });
-        syncVerificationUi(contentIdentity);
+        completeWithVisualResult();
         return;
       }
 
@@ -302,25 +334,8 @@ export function sendAudioForAnalysis(frameSession: FrameCaptureSession): void {
       syncVerificationUi(contentIdentity);
     } catch (err) {
       console.warn('[ODIN] Audio analysis failed:', err instanceof Error ? err.message : String(err));
-      const contentIdentity = frameSession.contentIdentity;
-      const current = contentStore.verificationByIdentity.get(contentIdentity);
-      if (current?.status === 'checking') {
-        upsertIdentityState(contentIdentity, {
-          status: 'error',
-          result: {
-            trustLevel: 'gray',
-            label: 'Error',
-            reason: 'Audio analysis failed after visual scan completed.',
-            source: 'audio',
-            isDeepfake: undefined
-          },
-          startedAt: current.startedAt,
-          requestId: current.requestId,
-          lastMediaRef: frameSession.media
-        });
-        syncVerificationUi(contentIdentity);
-      }
+      pushAnalysisPillFact(odinPillAudioFailed());
+      completeWithVisualResult();
     }
   })();
 }
-

@@ -213,8 +213,10 @@ Connect string: `redis://10.210.62.155:6379/0` — matches `REDIS_URL` on `odin-
 Direct VPC egress on the `default` network (`--network=default --subnet=default
 --vpc-egress=private-ranges-only`, wired on `odin-backend`).
 
-Connection count and other post-deploy numbers (SSE concurrency, CPU-seconds, agent latency) are
-tracked via `scripts/gcp-measure.sh` once there is real traffic — see #63.
+Connection count and other post-deploy numbers (SSE concurrency, CPU-seconds, agent latency) come
+from the Monitoring REST API directly — see #63. The one-shot puller that collected the Phase 3
+sample lived at `scripts/gcp-measure.sh` and was deleted in #119; `git log -- scripts/gcp-measure.sh`
+has it if the question comes back.
 
 ## Secret Manager
 

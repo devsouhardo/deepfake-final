@@ -8,7 +8,6 @@ from fastapi import HTTPException
 
 from deepfake_backend.auth import (
     claims_to_auth_user,
-    phone_from_claims,
     require_auth_user,
 )
 from deepfake_backend.config import Settings
@@ -60,13 +59,11 @@ async def test_require_auth_user_expired() -> None:
     assert exc.value.status_code == 401
 
 
-def test_phone_from_claims_metadata() -> None:
+def test_claims_to_auth_user_reads_phone_from_metadata() -> None:
     claims = {
         "sub": "user-1",
         "user_metadata": {"phone": "+19998887777", "phone_verified": True},
     }
     user = claims_to_auth_user(claims)
-    phone, verified = phone_from_claims(claims)
-    assert phone == "+19998887777"
-    assert verified is True
+    assert user.phone == "+19998887777"
     assert user.email is None

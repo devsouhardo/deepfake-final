@@ -1,13 +1,48 @@
 export type IconTrust = 'green' | 'yellow' | 'red' | 'gray' | 'unknown';
 
-const tabTrust = new Map<number, IconTrust>();
+const TAB_TRUST_STORAGE_KEY = 'odinTabTrust';
+
+type StoredTabTrust = Record<string, IconTrust>;
+
+async function readTabTrust(): Promise<StoredTabTrust> {
+  const data = await browser.storage.session.get(TAB_TRUST_STORAGE_KEY);
+  const stored = data[TAB_TRUST_STORAGE_KEY];
+  if (!stored || typeof stored !== 'object' || Array.isArray(stored)) {
+    return {};
+  }
+
+  return Object.fromEntries(
+    Object.entries(stored).filter(([, trust]) =>
+      trust === 'green' || trust === 'yellow' || trust === 'red' || trust === 'gray' || trust === 'unknown'
+    )
+  ) as StoredTabTrust;
+}
+
+async function writeTabTrust(tabId: number, trust: IconTrust): Promise<void> {
+  const stored = await readTabTrust();
+  stored[String(tabId)] = trust;
+  await browser.storage.session.set({ [TAB_TRUST_STORAGE_KEY]: stored });
+}
+
+async function deleteTabTrust(tabId: number): Promise<void> {
+  const stored = await readTabTrust();
+  delete stored[String(tabId)];
+  await browser.storage.session.set({ [TAB_TRUST_STORAGE_KEY]: stored });
+}
+
+if (typeof browser !== 'undefined' && browser.tabs?.onRemoved) {
+  browser.tabs.onRemoved.addListener((tabId) => {
+    void deleteTabTrust(tabId).catch(() => {});
+  });
+}
 
 export async function updateTabIcon(tabId: number | undefined, trust: IconTrust): Promise<void> {
   if (typeof tabId !== 'number') {
     return;
   }
 
-  const prev = tabTrust.get(tabId) ?? 'unknown';
+  const stored = await readTabTrust();
+  const prev = stored[String(tabId)] ?? 'unknown';
   const next = mergeTrust(prev, trust);
   await setTabIconTrust(tabId, next);
 }
@@ -17,7 +52,7 @@ export async function setTabIconTrust(tabId: number | undefined, trust: IconTrus
     return;
   }
 
-  tabTrust.set(tabId, trust);
+  await writeTabTrust(tabId, trust);
 
   try {
     await browser.action.setBadgeText({ tabId, text: '' });
@@ -39,7 +74,7 @@ export async function setTabIconTrust(tabId: number | undefined, trust: IconTrus
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     if (message.includes('No tab with id')) {
-      tabTrust.delete(tabId);
+      await deleteTabTrust(tabId);
       return;
     }
     throw err;

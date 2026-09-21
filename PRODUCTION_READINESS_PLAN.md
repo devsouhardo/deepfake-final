@@ -284,8 +284,11 @@ is exactly the `find_latest_session` fallback path the column was designed to ke
       touching the agent's transport, not done standalone.
 - [ ] **#63** Measure whether check-history SSE should become polling. #49 said measure first — a
       first pull (Phase 3, 2026-09-07) found peak concurrency at 0.7% of the fleet ceiling, but
-      that's one person's manual scans, not organic load. Still open: re-run
-      `scripts/gcp-measure.sh` once real user traffic accumulates before deciding.
+      that's one person's manual scans, not organic load. Still open: re-measure once real user
+      traffic accumulates before deciding. The puller that took the Phase 3 sample
+      (`scripts/gcp-measure.sh`) was deleted in #119 rather than left to drift against
+      `gcp-deploy.sh`'s hand-copied ceilings — recover it with
+      `git log -- scripts/gcp-measure.sh` when there is traffic worth measuring.
 - [x] **#64** Reduce `--timeout=3600` (see Phase 3 above) — done in `scripts/gcp-deploy.sh`, effective on next redeploy.
 
 ---

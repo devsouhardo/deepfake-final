@@ -64,14 +64,11 @@ class UserAccountsStore:
             raise RuntimeError(f"Failed to ensure user_accounts row for {user_id}")
         return account
 
-    async def advance_past_phone_if_disabled(
+    async def advance_past_phone_onboarding(
         self,
         user_id: str,
-        settings: Settings,
     ) -> dict[str, Any]:
         account = await self.ensure_account(user_id)
-        if settings.phone_verification_required:
-            return account
         if account.get("onboarding_status") != "phone_required":
             return account
         async with self._pool.acquire() as conn:
@@ -153,26 +150,6 @@ class UserAccountsStore:
                 email,
                 full_name,
             )
-
-    async def sync_phone_from_jwt(
-        self,
-        user_id: str,
-        *,
-        phone_number: str | None = None,
-        verified: bool = False,
-    ) -> dict[str, Any]:
-        account = await self.ensure_account(user_id)
-        if not verified or not phone_number:
-            return account
-        if account.get("phone_verified_at"):
-            return account
-        await self._sync_phone(
-            user_id,
-            phone_number=phone_number,
-            verified_at=datetime.now(tz=UTC),
-        )
-        refreshed = await self.get_account(user_id)
-        return refreshed or account
 
     async def record_check_started(self, user_id: str) -> dict[str, Any]:
         await self.increment_videos_checked_today(user_id)

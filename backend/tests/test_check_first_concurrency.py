@@ -63,7 +63,6 @@ def settings() -> Settings:
         backend_port=8003,
         gcs_bucket="b",
         agent_base_url="http://127.0.0.1:8002",
-        phone_verification_required=False,
         check_first_enabled=True,
         user_db_enabled=True,
     )

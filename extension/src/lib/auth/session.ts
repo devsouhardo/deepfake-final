@@ -1,6 +1,17 @@
 import type { AuthChangeEvent, Session } from '@supabase/supabase-js';
+import type { SupabaseSessionPayload } from '../../shared/types';
 import { createClient } from '../supabase/client';
 import { sessionToPayload } from './session-mapper';
+
+type WorkerSessionSnapshot = SupabaseSessionPayload & { refresh_token: string };
+
+function isWorkerSessionSnapshot(value: unknown): value is WorkerSessionSnapshot {
+  if (!value || typeof value !== 'object') {
+    return false;
+  }
+  const snapshot = value as Partial<WorkerSessionSnapshot>;
+  return typeof snapshot.access_token === 'string' && typeof snapshot.refresh_token === 'string';
+}
 
 export async function syncSessionToServiceWorker(session: Session | null): Promise<void> {
   if (!session) {
@@ -13,9 +24,23 @@ export async function syncSessionToServiceWorker(session: Session | null): Promi
   });
 }
 
-export async function getSession(): Promise<Session | null> {
+/** Apply the service worker's current session without enabling panel persistence or refresh. */
+export async function setSessionFromWorkerSnapshot(snapshot: unknown): Promise<Session | null> {
   const supabase = createClient();
-  const { data } = await supabase.auth.getSession();
+  if (!isWorkerSessionSnapshot(snapshot)) {
+    const { error } = await supabase.auth.signOut({ scope: 'local' });
+    if (error) {
+      throw error;
+    }
+    return null;
+  }
+
+  const { data, error } = await supabase.auth.setSession(
+    snapshot as { access_token: string; refresh_token: string }
+  );
+  if (error) {
+    throw error;
+  }
   return data.session;
 }
 

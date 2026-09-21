@@ -1,34 +1,29 @@
+import { readFileSync } from 'node:fs';
+
 import { defineConfig } from 'wxt';
+import { PLATFORM_MATCHES } from './src/shared/platform';
 
 const SRC_DIR = 'src';
+const DEV_EXTENSION_KEY = readFileSync(new URL('./dev-extension-key.pub', import.meta.url), 'utf8').trim();
 
 // shared/debug.ts is the helper itself; the two tiktok files gate their own
 // console.debug behind a localStorage opt-in flag (unrelated to #79's leak) and
-// predate this issue; check-first-sync.ts logs already-safe summaries (no
-// tokens/frame data) but sits outside #79's file allowlist, so it's left alone.
+// predate this issue.
 const RAW_CONSOLE_LOG_ALLOWLIST = [
   /\/shared\/debug\.ts$/,
   /\/content\/tiktok-api-intercept\.ts$/,
-  /\/content\/tiktok-page-hook\.ts$/,
-  /\/background\/check-first-sync\.ts$/
+  /\/content\/tiktok-page-hook\.ts$/
 ];
 
-const PLATFORM_MATCHES = [
-  'https://x.com/*',
-  'https://twitter.com/*',
-  'https://www.youtube.com/*',
-  'https://youtube.com/*',
-  'https://m.youtube.com/*',
-  'https://www.tiktok.com/*',
-  'https://tiktok.com/*',
-  'https://m.tiktok.com/*'
-];
+/** Landing site; also hosts the privacy policy the store listings link to. */
+const HOMEPAGE_URL = 'https://odinfinds.com';
 
+// The extension only ever talks to the backend (and Supabase). Port 8002 -- the
+// agent -- was needed by the agent-only mode removed in #117; the backend reaches
+// the agent server-side now.
 const DEV_HOST_PERMISSIONS = [
   'http://localhost:8000/*',
-  'http://localhost:8002/*',
   'http://localhost:8003/*',
-  'http://127.0.0.1:8002/*',
   'http://127.0.0.1:8003/*'
 ];
 
@@ -36,7 +31,7 @@ const DEV_HOST_PERMISSIONS = [
 function backendHostPermissions(mode: string): string[] {
   if (mode !== 'production') return DEV_HOST_PERMISSIONS;
 
-  return [process.env.VITE_BACKEND_BASE, process.env.VITE_AGENT_BASE, process.env.VITE_SUPABASE_URL]
+  return [process.env.VITE_BACKEND_BASE, process.env.VITE_SUPABASE_URL]
     .map((url) => (url ?? '').trim())
     .filter(Boolean)
     .map((url) => `${new URL(url).origin}/*`);
@@ -45,6 +40,24 @@ function backendHostPermissions(mode: string): string[] {
 export default defineConfig({
   srcDir: 'src',
   modules: ['@wxt-dev/module-react'],
+  hooks: {
+    // A production build without the backend URLs would ship pointing at
+    // 127.0.0.1 with no backend host permission, so fail loud. Done here, not
+    // in the manifest fn: `wxt prepare` (postinstall) also evaluates the
+    // manifest in production mode and must keep working without env.
+    'build:before': (wxt) => {
+      if (wxt.config.mode !== 'production') return;
+      const missing = ['VITE_BACKEND_BASE', 'VITE_SUPABASE_URL'].filter((k) => !process.env[k]?.trim());
+      if (missing.length) {
+        throw new Error(`[ODIN] production build needs ${missing.join(', ')} (see .env.example)`);
+      }
+    }
+  },
+  zip: {
+    // AMO only needs source files required to reproduce the extension; the
+    // repository-level deployment/helpers are not part of that build.
+    excludeSources: ['scripts/**']
+  },
   // Backstop for #79: fails the build if a raw console.log/console.debug shows up
   // outside debugLog() (shared/debug.ts), so a future leak can't ship unnoticed.
   // (esbuild's `pure`/oxc's `dropConsole` were tried first: WXT's Vite 8 + oxc
@@ -66,12 +79,15 @@ export default defineConfig({
       }
     ]
   }),
-  // MV3 everywhere (incl. Firefox 109+) so the code has a single `browser.action` path.
+  // MV3 everywhere (incl. Firefox 142+) so the code has a single `browser.action` path.
   manifestVersion: 3,
   manifest: ({ browser, mode }) => ({
     name: 'ODIN Trust Indicator',
+    // Store listing copy: keep claims to what the code does (no unbacked tech claims),
+    // ≤132 chars for the Chrome Web Store.
     description:
-      'Detect synthetic media and display trust badges backed by AI + blockchain evidence.',
+      'Checks videos on YouTube, TikTok, and X for deepfakes while they play and shows a plain verdict: Real, Deepfake, or Not Sure.',
+    homepage_url: HOMEPAGE_URL,
     action: {
       default_title: 'ODIN',
       default_icon: {
@@ -88,19 +104,29 @@ export default defineConfig({
       '128': 'icons/icon128.png'
     },
     // `sidePanel` permission is added automatically by WXT on Chrome (sidepanel entrypoint).
-    permissions: ['storage', 'activeTab', 'scripting', 'identity'],
+    // activeTab: read the URL of the tab the panel was opened on (App.tsx statusFromTabUrl).
+    // identity: launchWebAuthFlow for Google sign-in (lib/auth/google-oauth.ts).
+    // Store review flags unused permissions, so add one only with a call site.
+    permissions: ['storage', 'activeTab', 'identity'],
     host_permissions: [...backendHostPermissions(mode), ...PLATFORM_MATCHES],
     web_accessible_resources: [
       {
-        resources: ['icons/icon6.png', 'icons/odin-icon.png', 'icons/odin-ghost.webm'],
+        // Only what content scripts load into the page; sidepanel assets don't need exposing.
+        resources: ['icons/odin-icon.png'],
         matches: PLATFORM_MATCHES
       }
     ],
+    // sidePanel + setPanelBehavior (114); content_scripts `world: MAIN` (111).
+    ...(browser !== 'firefox' && { minimum_chrome_version: '114' }),
+    ...(browser !== 'firefox' && mode !== 'production' && { key: DEV_EXTENSION_KEY }),
     ...(browser === 'firefox' && {
       browser_specific_settings: {
         gecko: {
           id: 'odin@ledgercross.com',
-          strict_min_version: '121.0',
+          // data_collection_permissions is supported from Firefox 142 on
+          // desktop and Android; the MAIN-world content script itself
+          // requires Firefox 128+.
+          strict_min_version: '142.0',
           // Required for new AMO listings since 2025-11-03. Each entry is a
           // thing the code actually sends off-device — under-declaring is a
           // policy violation, over-declaring costs installs at the consent

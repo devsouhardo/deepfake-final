@@ -6,6 +6,7 @@ from fastapi.responses import HTMLResponse
 from ..auth import AuthUser, get_current_user
 from ..billing.stripe_service import BillingPeriod, StripeService
 from ..contracts import CheckoutSessionResponse
+from ..config import Settings, get_settings
 from ..deps import get_stripe_service
 
 router = APIRouter()
@@ -82,7 +83,13 @@ async def billing_checkout_session(
     period: BillingPeriod = "monthly",
     user: AuthUser = Depends(get_current_user),
     stripe_svc: StripeService | None = Depends(get_stripe_service),
+    settings: Settings = Depends(get_settings),
 ) -> CheckoutSessionResponse:
+    if period == "testing" and not settings.billing_testing_period_enabled:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="testing billing period is disabled",
+        )
     if stripe_svc is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

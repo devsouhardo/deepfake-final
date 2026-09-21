@@ -1,9 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   getTikTokItemByAwemeId,
+  initTikTokApiIntercept,
   parseAuthorHandleFromHref,
   parseTikTokApiItems,
-  seedTikTokFeedCache
+  seedTikTokFeedCache,
+  TIKTOK_BRIDGE_NONCE_EVENT
 } from '../tiktok-api-intercept';
 
 describe('parseTikTokApiItems', () => {
@@ -123,5 +125,44 @@ describe('getTikTokItemByAwemeId', () => {
     const item = getTikTokItemByAwemeId('7123456789012345678');
     expect(item?.url).toBe('https://www.tiktok.com/@cached_user/video/7123456789012345678');
     expect(item?.uniqueId).toBe('cached_user');
+  });
+});
+
+describe('TikTok MAIN-world bridge authentication', () => {
+  it('ignores a postMessage without the per-page nonce', () => {
+    const pageWindow = new EventTarget();
+    let nonce = '';
+    pageWindow.addEventListener(TIKTOK_BRIDGE_NONCE_EVENT, (event) => {
+      nonce = (event as CustomEvent<string>).detail;
+    });
+    vi.stubGlobal('window', pageWindow);
+
+    initTikTokApiIntercept();
+
+    const message = new Event('message') as MessageEvent;
+    Object.defineProperties(message, {
+      source: { value: pageWindow },
+      data: {
+        value: {
+          source: 'odin-tiktok-intercept',
+          type: 'ODIN_TIKTOK_ITEMS',
+          payload: {
+            itemList: [
+              {
+                aweme_id: '7999999999999999999',
+                desc: 'Unauthenticated payload',
+                author: { uniqueId: 'attacker' }
+              }
+            ]
+          }
+        }
+      }
+    });
+    pageWindow.dispatchEvent(message);
+
+    expect(nonce).toBeTruthy();
+    expect(getTikTokItemByAwemeId('7999999999999999999')).toBeNull();
+
+    vi.unstubAllGlobals();
   });
 });

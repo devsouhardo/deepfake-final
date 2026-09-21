@@ -1,14 +1,7 @@
+import { PLATFORM_MATCHES } from '../shared/platform';
+
 export default defineContentScript({
-  matches: [
-    'https://x.com/*',
-    'https://twitter.com/*',
-    'https://www.youtube.com/*',
-    'https://youtube.com/*',
-    'https://m.youtube.com/*',
-    'https://www.tiktok.com/*',
-    'https://tiktok.com/*',
-    'https://m.tiktok.com/*'
-  ],
+  matches: PLATFORM_MATCHES,
   runAt: 'document_idle',
   async main() {
     // Dynamic import so the content modules (which touch the DOM at module

@@ -18,6 +18,7 @@ let lastSecondaryText = '';
 let lastSecondaryPoolKey = '';
 let cachedSecondaryBucket = '';
 let cachedSecondaryLine = '';
+let persistentMessage: string | null = null;
 
 const shyConfidenceLines = (pct: string): readonly string[] => [
   `I think ${pct}%?`,
@@ -178,11 +179,11 @@ const DEEPFAKE_STOP = [
 ] as const;
 
 const BATCH_FAILED = [
-  "um that part broke… one sec",
-  "eep my brain froze, trying again",
-  "sorry that bit scared my brain off",
-  "ok that part glitched… hang on",
-  "wait wait I lost that piece…"
+  "that part couldn't be checked",
+  "um… that batch didn't finish",
+  "ODIN missed that piece",
+  "that bit failed to come through",
+  "I couldn't read that part"
 ] as const;
 
 const BATCH_FALLBACK = [
@@ -470,10 +471,16 @@ export function ensureAnalysisPillInRoot(overlayRoot: HTMLElement): void {
   if (!existing) {
     existing = document.createElement('div');
     existing.id = PILL_ID;
-    existing.innerHTML = `
-      <span class="odin-analysis-pill__primary" role="status" aria-live="polite"></span>
-      <div class="odin-analysis-pill__secondary" aria-hidden="true"></div>
-    `;
+    const primary = document.createElement('span');
+    primary.className = 'odin-analysis-pill__primary';
+    primary.setAttribute('role', 'status');
+    primary.setAttribute('aria-live', 'polite');
+
+    const secondary = document.createElement('div');
+    secondary.className = 'odin-analysis-pill__secondary';
+    secondary.setAttribute('aria-hidden', 'true');
+
+    existing.replaceChildren(primary, secondary);
     overlayRoot.appendChild(existing);
   }
 
@@ -564,16 +571,16 @@ function deriveDefaultStatus(): string {
 function secondaryMetricsBucket(): string {
   const session = contentStore.activeFrameCaptureSession;
   if (session) {
-    if (session.capturedFrames.length > 40) {
+    if (session.capturedCount > 40) {
       return 'deep';
     }
-    if (session.capturedFrames.length > 10) {
+    if (session.capturedCount > 10) {
       return 'mid';
     }
     if (session.batchIndex > 0) {
       return `chunk-${session.batchIndex}`;
     }
-    if (session.capturedFrames.length > 0) {
+    if (session.capturedCount > 0) {
       return 'warmup';
     }
     return '';
@@ -677,6 +684,11 @@ export function resetAnalysisPillSession(): void {
   cachedPillWidth = 0;
   lastSecondaryText = '';
   resetVariationState();
+  if (persistentMessage) {
+    setPrimaryText(persistentMessage);
+    setSecondaryText('');
+    return;
+  }
   if (primaryEl) {
     primaryEl.textContent = '';
     primaryEl.classList.remove('odin-analysis-pill__primary--dim');
@@ -701,6 +713,23 @@ export function syncAnalysisStatusPill(options: {
 }): void {
   const { enabled, checking, media } = options;
 
+  if (enabled && persistentMessage) {
+    const overlay = document.getElementById('odin-overlay-root') as HTMLElement | null;
+    if (overlay) {
+      ensureAnalysisPillInRoot(overlay);
+      setPrimaryText(persistentMessage);
+      setSecondaryText('');
+      if (pillRoot) {
+        pillRoot.classList.remove('odin-analysis-pill--pulse');
+        pillRoot.style.display = 'flex';
+        if (media) {
+          positionPill(media);
+        }
+      }
+    }
+    return;
+  }
+
   if (!enabled || !checking || !media || !media.isConnected) {
     if (pillRoot) {
       pillRoot.classList.remove('odin-analysis-pill--pulse');
@@ -723,6 +752,10 @@ export function syncAnalysisStatusPill(options: {
 }
 
 export function pushAnalysisPillFact(text: string): void {
+  if (persistentMessage) {
+    return;
+  }
+
   const overlay = document.getElementById('odin-overlay-root') as HTMLElement | null;
   if (overlay) {
     ensureAnalysisPillInRoot(overlay);
@@ -737,11 +770,31 @@ export function pushAnalysisPillFact(text: string): void {
   syncPillSecondaryFromSystem();
 }
 
+
+export function showAnalysisPillMessage(message: string, media: MediaElement | null = null): void {
+  persistentMessage = message;
+  const overlay = document.getElementById('odin-overlay-root') as HTMLElement | null;
+  if (!overlay) {
+    return;
+  }
+  ensureAnalysisPillInRoot(overlay);
+  setPrimaryText(message);
+  setSecondaryText('');
+  if (pillRoot) {
+    pillRoot.classList.remove('odin-analysis-pill--pulse');
+    pillRoot.style.display = 'flex';
+    if (media) {
+      positionPill(media);
+    }
+  }
+}
+
 export function disposeAnalysisPill(): void {
   primaryFadeToken++;
   cachedPillWidth = 0;
   lastSecondaryText = '';
   resetVariationState();
+  persistentMessage = null;
   pillRoot?.remove();
   pillRoot = null;
   primaryEl = null;
@@ -788,11 +841,12 @@ export function odinPillWatchingPlatform(platformName: string): string {
   return pickLine(`platform-${platformName}`, WATCHING_PLATFORM(platformName));
 }
 
-export function odinPillSendingBatch(batch: number, _frames: number): string {
+export function odinPillSendingBatch(batch: number, _frames: number, totalBatches = batch): string {
+  const progress = `batch ${batch} of ${Math.max(batch, totalBatches)}`;
   if (batch === 1) {
-    return pickLine('send-first', SENDING_BATCH_FIRST);
+    return `${pickLine('send-first', SENDING_BATCH_FIRST)} · ${progress}`;
   }
-  return pickLine(`send-${batch}`, SENDING_BATCH_LATER(batch));
+  return `${pickLine(`send-${batch}`, SENDING_BATCH_LATER(batch))} · ${progress}`;
 }
 
 export function odinPillDeepfakeStop(): string {
@@ -832,35 +886,37 @@ export function odinPillAudioDeepfake(): string {
 }
 
 export function odinPillGate(code: string, backendMessage?: string): string {
-  if (
-    backendMessage &&
-    code !== 'unauthorized' &&
-    code !== 'card_required'
-  ) {
-    return backendMessage;
+  switch (code) {
+    case 'unauthorized':
+      return pickLine('gate-signin', GATE_SIGN_IN);
+    case 'card_required':
+      return pickLine('gate-card', GATE_CARD);
+    case 'phone_required':
+    case 'account_blocked':
+    case 'onboarding_incomplete':
+    case 'payment_required':
+    case 'trial_expired':
+    case 'daily_limit':
+    default:
+      return backendMessage ?? pickLine('gate-setup', GATE_SETUP);
   }
-  if (code === 'unauthorized') {
-    return pickLine('gate-signin', GATE_SIGN_IN);
-  }
-  if (code === 'card_required') {
-    return pickLine('gate-card', GATE_CARD);
-  }
-  return backendMessage ?? pickLine('gate-setup', GATE_SETUP);
 }
 
 export function formatAgentBatchPillFact(agent: {
   batch_index: number;
   batch_verdict: string;
   confidence?: number;
-}): string {
+}, totalBatches = agent.batch_index): string {
   const conf = formatConfidenceSnippet(agent.confidence);
-  const suffix = conf ? ` · ${conf}` : '';
+  const progress = `batch ${agent.batch_index} of ${Math.max(agent.batch_index, totalBatches)}`;
+  const suffix = [conf, progress].filter(Boolean).join(' · ');
+  const factSuffix = suffix ? ` · ${suffix}` : '';
 
   if (agent.batch_verdict === 'authentic') {
-    return pickLine(`batch-ok-${agent.batch_index}`, BATCH_AUTHENTIC(agent.batch_index, suffix));
+    return pickLine(`batch-ok-${agent.batch_index}`, BATCH_AUTHENTIC(agent.batch_index, factSuffix));
   }
   if (agent.batch_verdict === 'deepfake') {
-    return pickLine(`batch-bad-${agent.batch_index}`, BATCH_DEEPFAKE(agent.batch_index, suffix));
+    return pickLine(`batch-bad-${agent.batch_index}`, BATCH_DEEPFAKE(agent.batch_index, factSuffix));
   }
-  return pickLine(`batch-weird-${agent.batch_index}`, BATCH_WEIRD(agent.batch_index, suffix));
+  return pickLine(`batch-weird-${agent.batch_index}`, BATCH_WEIRD(agent.batch_index, factSuffix));
 }

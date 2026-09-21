@@ -8,6 +8,7 @@ import { useTheme } from '../../hooks/use-theme';
 import {
   formatHistoryTime,
   groupChecksByTime,
+  isSyntheticTikTokUrl,
   platformLabelFromUuid,
   scannedAtForCheck,
   trustLevelForCheck,
@@ -19,6 +20,36 @@ import { OdinLogo } from './OdinLogo';
 import { ThemeToggle } from './ThemeToggle';
 
 type Tab = 'history' | 'account' | 'scanning';
+
+const PRIVACY_POLICY_URL = 'https://odinfinds.com/privacy.html';
+
+function ConsentScreen({ onAgree }: { onAgree: () => void }) {
+  return (
+    <main className="sidebar" aria-labelledby="consent-title">
+      <header className="sidebar-header">
+        <OdinLogo className="logo-mark" />
+        <span className="logo-text">ODIN</span>
+      </header>
+      <section className="tab-panel consent-screen">
+        <div className="card">
+          <h1 id="consent-title" className="section-heading">Before you use ODIN</h1>
+          <p className="info-text">
+            While you are signed in, ODIN sends the address and title of videos you open on YouTube, TikTok, and X.
+          </p>
+          <p className="info-text">
+            When you click Check, ODIN uploads video frames and audio for analysis.
+          </p>
+          <p className="info-text">
+            <a href={PRIVACY_POLICY_URL} target="_blank" rel="noreferrer">Read the privacy policy</a>
+          </p>
+          <button className="primary-btn" type="button" onClick={onAgree}>
+            Agree and continue
+          </button>
+        </div>
+      </section>
+    </main>
+  );
+}
 
 function HistoryIcon({ size = 16 }: { size?: number }) {
   return (
@@ -55,15 +86,17 @@ function ProtectionStatus({
   saved,
   pageStatus,
   onToggle,
-  onDetails
+  onDetails,
+  onRequestAccess
 }: {
   enabled: boolean;
   saved: boolean;
   pageStatus: ActiveTabStatusResponse | null;
   onToggle: (v: boolean) => void;
   onDetails: () => void;
+  onRequestAccess: (pattern?: string) => void;
 }) {
-  const status = enabled
+  const status: ActiveTabStatusResponse | null = enabled
     ? pageStatus
     : {
         state: 'paused',
@@ -85,6 +118,15 @@ function ProtectionStatus({
           <div className={`current-page-status status-${status.state}`}>
             <span className="current-page-label">{status.label}</span>
             {status.reason ? <span className="current-page-reason">{status.reason}</span> : null}
+            {status.state === 'no-access' ? (
+              <button
+                className="secondary-btn"
+                type="button"
+                onClick={() => onRequestAccess(status.accessPattern)}
+              >
+                Grant access
+              </button>
+            ) : null}
           </div>
         ) : (
           <div className="current-page-status status-ready">
@@ -110,13 +152,42 @@ function ProtectionStatus({
   );
 }
 
-async function getActiveTabStatus(): Promise<ActiveTabStatusResponse> {
+export function originPatternFor(url: string | undefined): string | null {
+  if (!url) {
+    return null;
+  }
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+      return null;
+    }
+    return `${parsed.origin}/*`;
+  } catch {
+    return null;
+  }
+}
+
+export async function getActiveTabStatus(): Promise<ActiveTabStatusResponse> {
   const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id) {
     return {
       state: 'unsupported',
       label: 'No active tab found',
       reason: 'Open a supported video page to check it.'
+    };
+  }
+
+  if (statusFromTabUrl(tab.url).state === 'unsupported') {
+    return statusFromTabUrl(tab.url);
+  }
+
+  const accessPattern = originPatternFor(tab.url);
+  if (accessPattern && !(await browser.permissions.contains({ origins: [accessPattern] }))) {
+    return {
+      state: 'no-access',
+      label: 'ODIN needs access to this site',
+      reason: 'Grant access to check supported videos on this page.',
+      accessPattern
     };
   }
 
@@ -199,8 +270,9 @@ export function App() {
   const [enabled, setEnabled] = useState(true);
   const [saved, setSaved] = useState(false);
   const [pageStatus, setPageStatus] = useState<ActiveTabStatusResponse | null>(null);
+  const [consentAcceptedAt, setConsentAcceptedAt] = useState<string | null | undefined>(undefined);
   const { session } = useAuthSession();
-  const history = useCheckHistory(session);
+  const history = useCheckHistory(consentAcceptedAt ? session : null);
   const { theme, toggleTheme } = useTheme();
 
   const refreshActiveTabStatus = useCallback(() => {
@@ -216,6 +288,14 @@ export function App() {
   useEffect(() => {
     void browser.storage.sync.get('odinEnabled').then((data) => {
       setEnabled(data.odinEnabled !== false);
+    });
+  }, []);
+
+  useEffect(() => {
+    void browser.storage.sync.get('odinConsentAcceptedAt').then((data) => {
+      setConsentAcceptedAt(
+        typeof data.odinConsentAcceptedAt === 'string' ? data.odinConsentAcceptedAt : null
+      );
     });
   }, []);
 
@@ -244,11 +324,12 @@ export function App() {
     return () => browser.storage.onChanged.removeListener(handler);
   }, []);
 
+  const refreshHistory = history.refresh;
   useEffect(() => {
     if (tab === 'history' && session?.access_token) {
-      history.refresh();
+      refreshHistory();
     }
-  }, [tab, session?.access_token, history.refresh]);
+  }, [tab, session?.access_token, refreshHistory]);
 
   async function toggle(checked: boolean) {
     setEnabled(checked);
@@ -266,11 +347,43 @@ export function App() {
     setTimeout(() => setSaved(false), 1200);
   }
 
+  async function requestActiveTabAccess(pattern?: string): Promise<void> {
+    if (!pattern) {
+      return;
+    }
+    const granted = await browser.permissions.request({ origins: [pattern] });
+    if (!granted) {
+      return;
+    }
+    const [tab] = await browser.tabs.query({ active: true, currentWindow: true });
+    if (tab?.id !== undefined) {
+      await browser.tabs.reload(tab.id);
+    }
+    refreshActiveTabStatus();
+  }
+
   const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: 'history', label: 'History', icon: <HistoryIcon /> },
     { id: 'account', label: 'Account', icon: <AccountIcon /> },
     { id: 'scanning', label: 'Scanning', icon: <ScanIcon /> }
   ];
+
+  if (consentAcceptedAt === undefined) {
+    return <div className="sidebar" aria-busy="true" aria-label="Loading ODIN" />;
+  }
+
+  if (!consentAcceptedAt) {
+    return (
+      <ConsentScreen
+        onAgree={() => {
+          const acceptedAt = new Date().toISOString();
+          void browser.storage.sync.set({ odinConsentAcceptedAt: acceptedAt }).then(() => {
+            setConsentAcceptedAt(acceptedAt);
+          });
+        }}
+      />
+    );
+  }
 
   return (
     <div className="sidebar">
@@ -288,6 +401,7 @@ export function App() {
         pageStatus={pageStatus}
         onToggle={toggle}
         onDetails={() => setTab('scanning')}
+        onRequestAccess={(pattern) => void requestActiveTabAccess(pattern)}
       />
 
       <nav className="tab-bar" role="tablist">
@@ -535,12 +649,17 @@ function HistoryItem({
   const platformName = platformLabelFromUuid(entry.video_uuid, entry.platform_name);
   const trustLevel = trustLevelForCheck(entry);
   const verdict = verdictLabelForCheck(entry);
-  const displayTitle = historySourceLabel(entry.url, entry.video_uuid);
-  const sourceDetail = historySourceDetail(entry.url, entry.video_uuid);
+  const syntheticTikTokUrl = isSyntheticTikTokUrl(entry.url);
+  const displayTitle = syntheticTikTokUrl
+    ? 'TikTok feed video'
+    : historySourceLabel(entry.url, entry.video_uuid);
+  const sourceDetail = syntheticTikTokUrl
+    ? 'Feed video URL unavailable'
+    : historySourceDetail(entry.url, entry.video_uuid);
   const evidenceNote = historyEvidenceNote(entry);
   const coverageLabel = historyCoverageLabel(entry.coverage_status);
   const analysisLabel = historyAnalysisLabel(entry.analysis_status, entry.session_status);
-  const href = entry.url ?? '#';
+  const href = syntheticTikTokUrl ? null : entry.url;
   const showThumb = Boolean(entry.thumbnail_url) && !thumbFailed;
 
   return (
@@ -591,7 +710,7 @@ function HistoryItem({
           </dl>
         </details>
         <div className="h-footer">
-          {href !== '#' && (
+          {href && (
             <a className="h-link" href={href} target="_blank" rel="noreferrer">
               Open
             </a>

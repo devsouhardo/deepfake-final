@@ -14,7 +14,7 @@ from ..auth import AuthUser, get_optional_auth_user
 from ..config import Settings, get_settings
 from ..contracts import JobStatusResponse
 from ..job_helpers import job_status_from_redis_hash
-from ..job_runner import mark_dead_lettered, process_job
+from ..job_runner import _AGENT_TIMEOUT_SECONDS, mark_dead_lettered, process_job
 from ..pubsub_client import verify_pubsub_push_request
 from ..redis_store import JobStore
 from ..deps import get_job_store
@@ -22,6 +22,8 @@ from ..deps import get_job_store
 from fastapi import APIRouter
 
 router = APIRouter()
+
+_JOB_STREAM_DEADLINE_SECONDS = _AGENT_TIMEOUT_SECONDS + 15
 
 
 def _job_id_from_push_envelope(body: dict) -> str:
@@ -134,7 +136,7 @@ async def stream_job(
     async def generate() -> AsyncIterator[str]:
         try:
             loop = asyncio.get_event_loop()
-            deadline = loop.time() + 90.0
+            deadline = loop.time() + _JOB_STREAM_DEADLINE_SECONDS
             poll_delay = 0.4
             while loop.time() < deadline:
                 data = await job_store.get_job(job_id)

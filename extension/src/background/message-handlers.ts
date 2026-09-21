@@ -8,7 +8,7 @@ import type {
   VerifyMediaMessage,
   VerifyResult
 } from '../shared/types';
-import { AGENT_BATCH_TIMEOUT_MS, USE_BACKEND_ORCHESTRATOR } from '../shared/config';
+import { AGENT_BATCH_TIMEOUT_MS } from '../shared/config';
 import { PENDING_ACCOUNT_FOCUS_KEY } from '../shared/storage-keys';
 import { checkFirstToVerifyResult } from '../shared/trust';
 import { debugLog } from '../shared/debug';
@@ -20,7 +20,6 @@ import {
   clearSupabaseSession,
   storeSupabaseSession
 } from './backend-client';
-import { postAudioToAgent } from './agent-client';
 import { handleVideoFramesBatch } from './check-first-sync';
 import { setTabIconTrust, updateTabIcon } from './tab-icons';
 
@@ -65,23 +64,13 @@ async function handleAudioAnalysis(
     for (let i = 0; i < binaryStr.length; i++) bytes[i] = binaryStr.charCodeAt(i);
     const audioBlob = new Blob([bytes], { type: payload.mime_type.split(';')[0].trim() });
 
-    if (USE_BACKEND_ORCHESTRATOR) {
-      const form = new FormData();
-      form.append('audio', audioBlob, 'audio.webm');
-      form.append('scan_id', payload.scan_id);
-      form.append('mime_type', payload.mime_type);
-      if (payload.duration_seconds != null) form.append('duration_seconds', String(payload.duration_seconds));
-      if (payload.uid) form.append('uid', payload.uid);
-      return await postAudioThroughBackend(payload.video_id, form, controller.signal);
-    }
-
     const form = new FormData();
     form.append('audio', audioBlob, 'audio.webm');
-    form.append('request_id', `${payload.scan_id}:audio`);
-    form.append('video_uuid', payload.video_uuid);
+    form.append('scan_id', payload.scan_id);
     form.append('mime_type', payload.mime_type);
     if (payload.duration_seconds != null) form.append('duration_seconds', String(payload.duration_seconds));
-    return await postAudioToAgent(form, controller.signal);
+    if (payload.uid) form.append('uid', payload.uid);
+    return await postAudioThroughBackend(payload.video_id, form, controller.signal);
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw new Error('Audio analysis request timed out.');
@@ -153,7 +142,15 @@ export function registerMessageHandlers(): void {
             await browser.sidePanel.open({ tabId });
           } else {
             // Firefox: sidebar_action instead of sidePanel.
-            await (browser as { sidebarAction?: { open(): Promise<void> } }).sidebarAction?.open();
+            try {
+              await (browser as { sidebarAction?: { open(): Promise<void> } }).sidebarAction?.open();
+            } catch {
+              // Firefox only permits sidebarAction.open() from a user input
+              // handler. This message can arrive after an async check, so
+              // leave an actionable badge/title instead of failing sign-in.
+              await browser.action.setBadgeText({ text: '!' });
+              await browser.action.setTitle({ title: 'Open the ODIN sidebar to finish sign-in' });
+            }
           }
           await browser.storage.local.set({ [PENDING_ACCOUNT_FOCUS_KEY]: true });
           await browser.action.setBadgeText({ text: '!' });
@@ -224,7 +221,7 @@ export function registerMessageHandlers(): void {
       void (async () => {
         try {
           const result = await handleVideoFramesBatch(message.payload, sender.tab?.id);
-          if (USE_BACKEND_ORCHESTRATOR && result.historyItem) {
+          if (result.historyItem) {
             broadcastCheckHistoryPatch(result.historyItem);
           }
           sendResponse(result);

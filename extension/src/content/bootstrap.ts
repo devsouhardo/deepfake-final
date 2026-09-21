@@ -28,9 +28,35 @@ import {
   scheduleShortsScrollRestart,
   reconcileShortsScanSession,
   ensureShortsBufferingForVisibleVideo,
-  reconcileRegularVideoScan
+  reconcileRegularVideoScan,
+  handleFrameCaptureVisibilityChange
 } from './frame-capture';
+import { discardAudioCapture } from './audio-analysis';
+import { showAnalysisPillMessage } from './analysis-status-pill';
 import { warmServiceWorker } from './verification-flow';
+
+const CONTEXT_LOSS_MESSAGE = 'ODIN was updated. Reload this page to keep checking.';
+let reconcileIntervalId: number | null = null;
+let contextLossShutdown = false;
+
+export function shutdownAfterContextLoss(): void {
+  if (contextLossShutdown) {
+    return;
+  }
+  contextLossShutdown = true;
+  contentStore.extensionContextInvalid = true;
+
+  if (reconcileIntervalId !== null) {
+    window.clearInterval(reconcileIntervalId);
+    reconcileIntervalId = null;
+  }
+
+  stopFrameCaptureSession('extension-context-invalidated');
+  discardAudioCapture();
+  clearAllBadges();
+  ensureUiElements();
+  showAnalysisPillMessage(CONTEXT_LOSS_MESSAGE);
+}
 
 function activeTabStatus(): ActiveTabStatusResponse {
   const adapter = getActiveAdapter();
@@ -108,7 +134,12 @@ function activeTabStatus(): ActiveTabStatusResponse {
 export async function bootstrap(): Promise<void> {
   debugLog('[ODIN] Extension initializing on:', window.location.href);
 
-  if (!hasChromeStorageApi() || !hasChromeRuntimeApi()) {
+  const hasStorageApi = hasChromeStorageApi();
+  const hasRuntimeApi = hasChromeRuntimeApi();
+  if (!hasStorageApi || !hasRuntimeApi) {
+    if (!hasRuntimeApi) {
+      shutdownAfterContextLoss();
+    }
     console.warn('[ODIN] Chrome extension APIs are unavailable in this context.');
     return;
   }
@@ -127,6 +158,9 @@ export async function bootstrap(): Promise<void> {
   }
   warmServiceWorker();
   await hydrateEnabledState();
+  const consentState = await browser.storage.sync.get('odinConsentAcceptedAt');
+  contentStore.odinConsentAcceptedAt =
+    typeof consentState.odinConsentAcceptedAt === 'string' ? consentState.odinConsentAcceptedAt : null;
   debugLog('[ODIN] Extension enabled state:', contentStore.extensionEnabled);
   updateUiVisibility();
 
@@ -185,6 +219,7 @@ export async function bootstrap(): Promise<void> {
     scheduleReposition();
   });
   window.addEventListener('mousemove', handlePointerMove, { passive: true });
+  document.addEventListener('visibilitychange', handleFrameCaptureVisibilityChange);
   window.addEventListener('mouseleave', () => {
     contentStore.hoveredMedia = null;
     contentStore.lastPointerTarget = null;
@@ -200,7 +235,11 @@ export async function bootstrap(): Promise<void> {
     }
   });
 
-  setInterval(() => {
+  reconcileIntervalId = window.setInterval(() => {
+    if (!hasChromeRuntimeApi()) {
+      shutdownAfterContextLoss();
+      return;
+    }
     if (contentStore.extensionEnabled) {
       reconcileShortsScanSession();
       void ensureShortsBufferingForVisibleVideo().catch(() => {});
@@ -217,6 +256,13 @@ export async function bootstrap(): Promise<void> {
 
     if (changes.odinEnabled) {
       contentStore.extensionEnabled = Boolean(changes.odinEnabled.newValue);
+    }
+
+    if (changes.odinConsentAcceptedAt) {
+      contentStore.odinConsentAcceptedAt =
+        typeof changes.odinConsentAcceptedAt.newValue === 'string'
+          ? changes.odinConsentAcceptedAt.newValue
+          : null;
     }
 
     if (contentStore.extensionEnabled) {

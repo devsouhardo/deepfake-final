@@ -25,26 +25,16 @@ def test_gate_allows_ready_paid_user() -> None:
     assert_account_gates(_ready_account(), Settings())
 
 
-def test_gate_phone_required() -> None:
+def test_gate_never_enforces_phone_verification() -> None:
+    # The phone gate was removed in #121; an unverified phone is no longer a gate,
+    # and a `phone_required` onboarding row falls through to the generic incomplete
+    # error rather than a `phone_required` one.
     with pytest.raises(GateError) as exc:
         assert_account_gates(
             _ready_account(phone_verified_at=None, onboarding_status="phone_required"),
-            Settings(phone_verification_required=True),
-        )
-    assert exc.value.code == "phone_required"
-
-
-def test_gate_phone_not_enforced_when_disabled() -> None:
-    with pytest.raises(GateError) as exc:
-        assert_account_gates(
-            _ready_account(
-                phone_verified_at=None,
-                onboarding_status="phone_required",
-            ),
-            Settings(phone_verification_required=False),
+            Settings(),
         )
     assert exc.value.code == "onboarding_incomplete"
-    assert exc.value.code != "phone_required"
 
 
 def test_gate_card_required() -> None:

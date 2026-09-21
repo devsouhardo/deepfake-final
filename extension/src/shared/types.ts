@@ -52,6 +52,7 @@ export interface VideoFramesBatchPayload {
   batch_start_frame: number;
   batch_end_frame: number;
   is_final_batch: boolean;
+  truncated?: boolean;
   frame_count: number;
   page_url: string;
   sent_at: string;
@@ -174,7 +175,6 @@ export type CheckStartServiceResponse =
     }
   | {
       ok: false;
-      skipped?: boolean;
       error?: string;
     };
 
@@ -198,6 +198,7 @@ export interface PingMessage {
 
 export type ActiveTabScanState =
   | 'unsupported'
+  | 'no-access'
   | 'no_video'
   | 'ready'
   | 'checking'
@@ -217,6 +218,7 @@ export interface ActiveTabStatusResponse {
   label?: string;
   reason?: string;
   trustLevel?: TrustLevel;
+  accessPattern?: string;
 }
 
 export type RuntimeMessage =

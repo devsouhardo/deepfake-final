@@ -1,4 +1,5 @@
-import { AGENT_BASE, BACKEND_BASE, USE_BACKEND_ORCHESTRATOR } from '../shared/config';
+import { BACKEND_BASE } from '../shared/config';
+import { debugLog } from '../shared/debug';
 import { friendlyApiError } from './onboarding-errors';
 
 export type UserAccount = {
@@ -35,13 +36,6 @@ export type UserCheckHistoryItem = {
   thumbnail_url?: string | null;
 };
 
-function requireBackendBase(): string {
-  if (!USE_BACKEND_ORCHESTRATOR) {
-    throw new Error(backendUnreachableMessage());
-  }
-  return BACKEND_BASE;
-}
-
 function authHeaders(accessToken: string): HeadersInit {
   return {
     Authorization: `Bearer ${accessToken}`,
@@ -50,22 +44,14 @@ function authHeaders(accessToken: string): HeadersInit {
 }
 
 export function backendUnreachableMessage(): string {
-  if (!USE_BACKEND_ORCHESTRATOR) {
-    return (
-      `Account APIs require the orchestrator backend (set VITE_BACKEND_BASE). ` +
-      `Agent-only dev uses ${AGENT_BASE} for frame analysis only.`
-    );
-  }
-  return (
-    `Cannot reach backend at ${BACKEND_BASE}. ` +
-    'Ensure the backend is running and VITE_BACKEND_BASE is correct.'
-  );
+  debugLog('[ODIN] Backend unreachable at:', BACKEND_BASE);
+  return "Can't reach ODIN right now. Check your connection and try again.";
 }
 
 export async function getAccount(accessToken: string): Promise<UserAccount> {
   let res: Response;
   try {
-    res = await fetch(`${requireBackendBase()}/v1/me/account`, {
+    res = await fetch(`${BACKEND_BASE}/v1/me/account`, {
       headers: authHeaders(accessToken),
       cache: 'no-store'
     });
@@ -101,7 +87,7 @@ export async function connectCheckHistoryEvents(
   const controller = new AbortController();
   let res: Response;
   try {
-    res = await fetch(`${requireBackendBase()}/v1/me/checks/events`, {
+    res = await fetch(`${BACKEND_BASE}/v1/me/checks/events`, {
       headers: {
         ...authHeaders(accessToken),
         Accept: 'text/event-stream'
@@ -185,7 +171,7 @@ export async function getUserCheckHistoryAll(
     if (refresh) {
       params.set('refresh', 'true');
     }
-    res = await fetch(`${requireBackendBase()}/v1/me/checks?${params}`, {
+    res = await fetch(`${BACKEND_BASE}/v1/me/checks?${params}`, {
       headers: authHeaders(accessToken),
       cache: 'no-store'
     });
@@ -202,7 +188,7 @@ export async function getUserCheckHistoryAll(
   return res.json() as Promise<UserCheckHistoryResponse>;
 }
 
-export type BillingPeriod = 'monthly' | 'yearly' | 'testing';
+export type BillingPeriod = 'monthly' | 'yearly';
 
 export async function createCheckoutSession(
   accessToken: string,
@@ -211,7 +197,7 @@ export async function createCheckoutSession(
   let res: Response;
   try {
     res = await fetch(
-      `${requireBackendBase()}/v1/billing/checkout-session?period=${period}`,
+      `${BACKEND_BASE}/v1/billing/checkout-session?period=${period}`,
       {
         method: 'POST',
         headers: authHeaders(accessToken)
@@ -234,7 +220,7 @@ export async function createCheckoutSession(
 export async function createPortalSession(accessToken: string): Promise<string> {
   let res: Response;
   try {
-    res = await fetch(`${requireBackendBase()}/v1/billing/portal-session`, {
+    res = await fetch(`${BACKEND_BASE}/v1/billing/portal-session`, {
       method: 'POST',
       headers: authHeaders(accessToken)
     });

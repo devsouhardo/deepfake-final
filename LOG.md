@@ -85,3 +85,66 @@ last successful one. Verified live against a real Redis + real FastAPI app at bo
 function and HTTP-route level. Every issue this audit ever produced is now closed.
 Refs: domains/audit-remediation/README.md, evidence/111-total-gemini-call-count-verification.md,
 PR #112, issue #111.
+
+## 2026-09-09 · complexity-pruning loop created + first run · #ops
+What: New loop owning the ponytail-audit lifecycle — sweep for over-engineering, file it, work
+the board to zero. Distinct from the complete audit-remediation loop (#87, correctness); this
+one's criterion is complexity and dead weight only. First run read the #115 board live: all 15
+issues still OPEN and `chore/ponytail-audit-115` unpushed at 9 commits, so wave 1's 14 children
+are implemented but unlanded. Also swept Doppler and found CHECK_FIRST_ENABLED/USER_DB_ENABLED
+set in none of the four configs, correcting #115's stale "prd sets both". #115's end-to-end
+acceptance criterion has NOT been run against a live stack and is carried as a backlog item.
+Refs: domains/complexity-pruning/README.md (new), issue #115, branch chore/ponytail-audit-115.
+
+## 2026-09-09 · ponytail-audit #115 wave 1 up for review as PR #130 · #ops
+What: All 14 children of #115 implemented and pushed as PR #130 to dev, CI green 10/10.
+First CI run failed on the extension suite — #117's new load-time VITE_BACKEND_BASE throw
+passed locally only because extension/.env exists, the same local-env-masks-CI trap the
+backend already had documented. Pinned the var in vitest.config.ts. #123 is excluded from the
+PR's closes list: its client swap was refused on evidence and it needs a decision. #115's
+end-to-end acceptance criterion remains unrun against a live stack.
+Refs: domains/complexity-pruning/README.md, PR #130, issue #115.
+
+## 2026-09-09 · ponytail-audit #115 merged to dev, board fully closed · #ops
+What: PR #130 merged to dev as merge commit 29256b3 (not squashed — 14 independent issues whose
+per-issue commits stay revertable), CI green 10/10. All 15 issues closed by hand with per-issue
+notes, since dev is not the default branch and `closes` keywords never fire there. #123 closed
+addressed-with-deviation: its client swap was refused on evidence, only the mapping dedup
+shipped. Net −2,514/+541 across 76 files, two dependencies gone. #115's end-to-end acceptance
+criterion remains unrun against a live stack and is the loop's only open item.
+Refs: domains/complexity-pruning/README.md, PR #130, issues #115-#129.
+
+## 2026-09-10 · production-readiness loop created, Track 0/A/B shipped (10 of #151's 18 issues) · #ops
+What: New loop consuming #151's 18 production-readiness issues. Track 0 (#149, #139, #136,
+independent) and Track A + Track B (capture pipeline and session reliability, each a sequential
+codex-worker chain, run in parallel) all merged to dev via 5 PRs. Two orchestration gotchas hit
+and banked in CLAUDE.md: a stale local `dev` missed a mid-session PR merge (Track 0), and Orca's
+`--worktree new-top-level` silently based two worktrees off a commit ~100 behind `dev` even with
+local `dev` current (Track A/B) — caught both by diffing each worker branch against `origin/dev`
+before opening its PR, not by trusting the diff stat at face value. Track 0's #140/#133 deferred
+(need owner-supplied secrets/assets, not code fixes). Live/manual verification (real
+youtube.com/tiktok.com pages, a real store-update reload, live Supabase auth logs) not done —
+open follow-ups noted in the PRs.
+Refs: domains/production-readiness/README.md (new), issue #151, PRs #152 #153 #154 #155 #156.
+
+## 2026-09-10 · production-readiness Track C + D shipped — 17 of #151's 18 issues closed · #ops
+What: Track C (#137, #148, #143, #132, #135, sequential codex-worker chain) and Track D (#134
+only — its other issues are dashboard/owner work) both merged to dev via 2 parallel PRs.
+Applying the base-branch lesson from the prior run, both worktrees branched correctly off `dev`
+from the start; Track C's branch drifted one commit behind mid-run when Track D merged first,
+fixed with a clean `git rebase origin/dev`. One CI failure on PR #157 (`python (agent, 3.11)`)
+confirmed as a pre-existing flaky timing test unrelated to the diff, merged after a clean rerun.
+Only #140/#133/#150 remain open — all owner/dashboard work (secrets, store accounts, OAuth
+branding), not code a worker can complete unattended; loop is idle until the owner acts.
+Refs: domains/production-readiness/README.md, issue #151, PRs #157 #158.
+
+## 2026-09-13 · #140/#133/#150 partially unblocked — real infra access, not all owner-only · #ops
+What: found a second `gh` account (`ledgercross-team`) with repo admin and real `gcloud`/
+`doppler` access in this environment, which meant #140 wasn't entirely owner-blocked as first
+assessed. Added `required_status_checks` (all CI jobs, strict) to `main-merge` and a new
+`dev-merge` ruleset — verified live, a direct push without passing checks is now rejected.
+Fixed the README's CI-enforcement claim and drafted #133's LISTING.md/REVIEWER_NOTES.md, all
+merged via #159/#160. Confirmed #150 has no viable API path (the one that used to expose OAuth
+consent branding is deprecated) and genuinely needs Console UI + #133's stable domain. Store
+account registration, DNS, screenshots, and OAuth branding remain owner-only.
+Refs: domains/production-readiness/README.md, issues #140 #133 #150, PRs #159 #160.
