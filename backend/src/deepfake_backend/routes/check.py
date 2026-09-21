@@ -83,6 +83,13 @@ async def check_start(
             scan_id=body.scan_id,
         )
         session_id = int(session["id"]) if session.get("id") is not None else None
+        background_tasks.add_task(
+            cf_store.record_view_bucket_if_eligible,
+            video_uuid=body.video_uuid,
+            url=body.url,
+            platform_name=body.platform_name,
+            view_count=body.view_count,
+        )
         response = build_check_start_response(row, session_id=session_id)
         if session_id is not None:
             background_tasks.add_task(
@@ -118,6 +125,13 @@ async def check_start(
     except RuntimeError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+    background_tasks.add_task(
+        cf_store.record_view_bucket_if_eligible,
+        video_uuid=body.video_uuid,
+        url=body.url,
+        platform_name=body.platform_name,
+        view_count=body.view_count,
+    )
     db_ms = (time.perf_counter() - started) * 1000
     response = build_check_start_response(row, session_id=session_id or None)
     if session_id:

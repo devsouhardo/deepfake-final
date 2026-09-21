@@ -16,7 +16,8 @@ describe('parseTikTokApiItems', () => {
           aweme_id: '7123456789012345678',
           desc: 'Dancing in the kitchen tonight',
           author: { uniqueId: 'chef_dance' },
-          video: { duration: 15200 }
+          video: { duration: 15200 },
+          stats: { playCount: 1234567 }
         }
       ]
     });
@@ -27,7 +28,8 @@ describe('parseTikTokApiItems', () => {
         uniqueId: 'chef_dance',
         desc: 'Dancing in the kitchen tonight',
         durationSec: 15.2,
-        url: 'https://www.tiktok.com/@chef_dance/video/7123456789012345678'
+        url: 'https://www.tiktok.com/@chef_dance/video/7123456789012345678',
+        viewCount: 1234567
       }
     ]);
   });
@@ -39,7 +41,8 @@ describe('parseTikTokApiItems', () => {
           id: '7987654321098765432',
           description: 'Late night coding session',
           author: { unique_id: 'dev_life' },
-          duration: 42
+          duration: 42,
+          statistics: { play_count: 42000 }
         }
       ]
     });
@@ -50,7 +53,8 @@ describe('parseTikTokApiItems', () => {
         uniqueId: 'dev_life',
         desc: 'Late night coding session',
         durationSec: 42,
-        url: 'https://www.tiktok.com/@dev_life/video/7987654321098765432'
+        url: 'https://www.tiktok.com/@dev_life/video/7987654321098765432',
+        viewCount: 42000
       }
     ]);
   });
@@ -83,9 +87,24 @@ describe('parseTikTokApiItems', () => {
         uniqueId: 'valid_user',
         desc: 'Valid clip',
         durationSec: 8,
-        url: 'https://www.tiktok.com/@valid_user/video/7000000000000000001'
+        url: 'https://www.tiktok.com/@valid_user/video/7000000000000000001',
+        viewCount: null
       }
     ]);
+  });
+
+  it('returns null for a missing or unparseable stats block', () => {
+    const items = parseTikTokApiItems({
+      itemList: [
+        {
+          awemeId: '7000000000000000003',
+          author: { uniqueId: 'no_stats' },
+          stats: { playCount: 'not-a-number' }
+        }
+      ]
+    });
+
+    expect(items[0].viewCount).toBeNull();
   });
 
   it('returns an empty array for non-object payloads', () => {

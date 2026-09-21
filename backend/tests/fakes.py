@@ -206,9 +206,29 @@ class FakeCheckFirstStore:
         self.thumbnails: dict[str, str] = {}
         self.touch_calls = 0
         self.row = row or {}
+        self.recorded_view_buckets: list[dict] = []
 
     async def touch_processing(self, **kwargs: object) -> None:
         self.touch_calls += 1
+
+    async def record_view_bucket_if_eligible(
+        self,
+        *,
+        video_uuid: str,
+        url: str | None,
+        platform_name: str | None,
+        view_count: int | None,
+    ) -> None:
+        if view_count is None or view_count < 100_000:
+            return
+        self.recorded_view_buckets.append(
+            {
+                "video_uuid": video_uuid,
+                "url": url,
+                "platform_name": platform_name,
+                "view_count": view_count,
+            }
+        )
 
     async def get_thumbnail_object_key(self, video_uuid: str) -> str | None:
         return self.thumbnails.get(video_uuid)

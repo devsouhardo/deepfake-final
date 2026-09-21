@@ -4,6 +4,7 @@ export type TikTokFeedItem = {
   desc: string;
   durationSec: number;
   url: string;
+  viewCount: number | null;
 };
 
 export const TIKTOK_CACHE_UPDATED_EVENT = 'odin-tiktok-cache-updated';
@@ -110,6 +111,18 @@ function readAwemeId(item: Record<string, unknown>): string {
   return /^\d{10,25}$/.test(awemeId) ? awemeId : '';
 }
 
+// The UI never shows this, but the item's own stats block carries it
+// regardless (#171) -- 'stats'/'playCount' on the current web app, with a
+// 'statistics'/'play_count' fallback for older API shapes.
+function readViewCount(item: Record<string, unknown>): number | null {
+  const stats =
+    (item.stats as Record<string, unknown> | undefined) ??
+    (item.statistics as Record<string, unknown> | undefined);
+  const raw = stats?.playCount ?? stats?.play_count;
+  const count = Number(raw);
+  return Number.isFinite(count) && count >= 0 ? count : null;
+}
+
 function readItemArray(json: Record<string, unknown>): unknown[] {
   if (Array.isArray(json.itemList)) return json.itemList;
   if (Array.isArray(json.item_list)) return json.item_list;
@@ -146,7 +159,8 @@ export function parseTikTokApiItems(json: unknown): TikTokFeedItem[] {
       uniqueId,
       desc,
       durationSec,
-      url: `https://www.tiktok.com/@${uniqueId}/video/${awemeId}`
+      url: `https://www.tiktok.com/@${uniqueId}/video/${awemeId}`,
+      viewCount: readViewCount(item)
     });
   }
 
