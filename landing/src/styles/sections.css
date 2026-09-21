@@ -573,6 +573,9 @@
   background: oklch(1 0 0 / 0.2);
   color: var(--white);
 }
+.tier__save {
+  align-self: center;
+}
 .pricing__grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

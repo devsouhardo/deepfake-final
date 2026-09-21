@@ -18,7 +18,7 @@
 # A month is far longer than either of these changes.
 /fonts/*
   Cache-Control: public, max-age=2592000
-/favicon.svg
+/favicon.png
   Cache-Control: public, max-age=2592000
 # The social card. Scrapers cache it far longer than this anyway, and its URL
 # has to stay stable or every already-shared link loses its preview.

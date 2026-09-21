@@ -279,12 +279,13 @@ export function Provenance() {
 /* ---------------------------------------------------------------- *
    Pricing.
 
-   Free and Team figures are not settled yet, and a made-up threshold
-   on a page whose whole argument is honesty would be the worst
-   possible place to guess — so those two still carry `price: null`
-   and render their placeholder. Pro is real: one plan, billed monthly
-   or yearly, so its price is computed from PRO_PRICE below rather
-   than hardcoded per-tier — nothing else on the page has to move.
+   Team's figure is not settled yet, and a made-up threshold on a page
+   whose whole argument is honesty would be the worst possible place to
+   guess — so it still carries `price: null` and renders its
+   placeholder. Free and Pro are real: Free is a flat 10 scans to try
+   the service, and Pro is one plan, billed monthly or yearly, so its
+   price is computed from PRO_PRICE below rather than hardcoded
+   per-tier — nothing else on the page has to move.
 
    Free and Pro are the model the brief records: a limited number of
    free checks, then paid for long videos and the full experience. Team
@@ -309,7 +310,7 @@ function buildTiers(period: BillingPeriod) {
       price: null as string | null,
       per: '',
       placeholder: 'Free to start',
-      blurb: 'Enough to find out whether you trust it.',
+      blurb: '10 free video scans to start and check the service out.',
       features: [
         'Live checks while the video plays',
         'Real, Deepfake, or Not Sure',
@@ -323,6 +324,7 @@ function buildTiers(period: BillingPeriod) {
       name: 'Pro',
       price: PRO_PRICE[period].price as string | null,
       per: PRO_PRICE[period].per,
+      savings: period === 'yearly' ? PRO_YEARLY_SAVINGS : null,
       placeholder: '',
       blurb: 'For the clips that actually matter.',
       featured: true,
@@ -404,6 +406,9 @@ export function Pricing() {
                   <>
                     <b className="tnum">{t.price}</b>
                     {t.per && <span className="tier__per meta">{t.per}</span>}
+                    {'savings' in t && t.savings && (
+                      <span className="pricing__save tier__save">save {t.savings}</span>
+                    )}
                   </>
                 ) : (
                   <span className="tier__placeholder">{t.placeholder}</span>
@@ -430,8 +435,8 @@ export function Pricing() {
           ))}
         </ul>
         <Reveal className="pricing__note meta">
-          Free and Team figures land at launch. Whatever the free limit turns out to be, it will be
-          printed here in plain words rather than buried in a footnote.
+          Team figures land at launch. Whatever the pricing turns out to be, it will be printed
+          here in plain words rather than buried in a footnote.
         </Reveal>
       </div>
     </section>
