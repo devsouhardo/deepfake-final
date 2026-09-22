@@ -340,6 +340,35 @@ class CheckFirstStore:
                 now,
             )
 
+    async def record_view_bucket_if_eligible(
+        self,
+        *,
+        video_uuid: str,
+        url: str | None,
+        platform_name: str | None,
+        view_count: int | None,
+    ) -> None:
+        """Append a video_view_buckets snapshot (#171), when the client sent a view
+        count that clears the table's 100k floor -- checked here too so we don't
+        round-trip a doomed insert into the table's own CHECK constraint.
+
+        No hard FK to check_first (see migration 013's comment), so this runs on
+        its own connection rather than joining check/start's transaction.
+        """
+        if view_count is None or view_count < 100_000:
+            return
+        async with self._pool.acquire() as conn:
+            await conn.execute(
+                """
+                INSERT INTO public.video_view_buckets (video_uuid, url, platform_name, view_count)
+                VALUES ($1, $2, $3, $4)
+                """,
+                video_uuid,
+                url,
+                platform_name,
+                view_count,
+            )
+
     async def get_thumbnail_object_key(self, video_uuid: str) -> str | None:
         async with self._pool.acquire() as conn:
             row = await conn.fetchrow(

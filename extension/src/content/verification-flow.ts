@@ -544,7 +544,8 @@ export async function requestCheckStart(
         platform_name: getAdapter(platform).displayName,
         video_length_seconds: getVideoTotalSeconds(metadata.duration_seconds),
         current_timestamp_seconds: Number(media.currentTime.toFixed(3)),
-        scan_id: scanId
+        scan_id: scanId,
+        view_count: metadata.view_count ?? undefined
       }
     })) as CheckStartServiceResponse & CheckFirstLookupResponse;
 

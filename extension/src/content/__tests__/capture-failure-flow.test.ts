@@ -65,7 +65,8 @@ vi.mock('../platforms', () => ({
       publish_date: null,
       channel_name: null,
       content_title: null,
-      captured_at: new Date().toISOString()
+      captured_at: new Date().toISOString(),
+      view_count: null
     }))
   })),
   getAdapter: vi.fn(() => ({ displayName: 'YouTube' }))
@@ -216,7 +217,8 @@ describe('capture and verification failure flow (#147)', () => {
       publish_date: null,
       channel_name: null,
       content_title: null,
-      captured_at: new Date().toISOString()
+      captured_at: new Date().toISOString(),
+      view_count: null
     }, { sendAuthorized: false });
     expect(session).not.toBeNull();
     if (!session) return;

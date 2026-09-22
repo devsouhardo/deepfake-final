@@ -42,7 +42,8 @@ function makeMetadata(videoId: string): VideoMetadataPayload {
     publish_date: null,
     channel_name: null,
     content_title: null,
-    captured_at: new Date().toISOString()
+    captured_at: new Date().toISOString(),
+    view_count: null
   };
 }
 

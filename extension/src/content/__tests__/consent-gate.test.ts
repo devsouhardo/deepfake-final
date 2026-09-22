@@ -88,7 +88,8 @@ describe('consent gate', () => {
         publish_date: null,
         channel_name: null,
         content_title: 'Test video',
-        captured_at: new Date().toISOString()
+        captured_at: new Date().toISOString(),
+        view_count: null
       },
       'youtube'
     );

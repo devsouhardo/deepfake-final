@@ -132,6 +132,12 @@ class CheckStartRequest(BaseModel):
         description="Binds the created history session to this scan (#83). Optional "
         "until the client sends one; falls back to today's latest-session guess.",
     )
+    view_count: int | None = Field(
+        default=None,
+        ge=0,
+        description="Client-scraped view count (#171), recorded into "
+        "video_view_buckets when it clears the table's 100k floor.",
+    )
 
 
 class AccountResponse(BaseModel):

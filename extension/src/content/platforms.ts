@@ -34,6 +34,18 @@ function extractTextContent(selector: string): string | null {
   return value ? value : null;
 }
 
+// Parses platform view-count text ("1.2M views", "12,345", "500K") into a
+// number. Returns null on anything unparseable rather than guessing.
+export function parseViewCountText(raw: string | null | undefined): number | null {
+  if (!raw) return null;
+  const match = raw.replace(/,/g, '').match(/([\d.]+)\s*([KMB]?)/i);
+  if (!match) return null;
+  const value = Number(match[1]);
+  if (!Number.isFinite(value)) return null;
+  const multiplier = { k: 1_000, m: 1_000_000, b: 1_000_000_000 }[match[2].toLowerCase()] ?? 1;
+  return Math.round(value * multiplier);
+}
+
 function durationFromMedia(media: HTMLVideoElement): number {
   return Number.isFinite(media.duration)
     ? Number(media.duration.toFixed(1))
@@ -152,6 +164,22 @@ function extractYouTubePublishDate(): string | null {
   return match?.[1] ?? null;
 }
 
+function extractYouTubeViewCount(): number | null {
+  // Exact count when present (watch pages); "views" text is abbreviated ("1.2M views").
+  const metaCount = extractMetaContent('meta[itemprop="interactionCount"]');
+  if (metaCount) {
+    const exact = Number(metaCount);
+    if (Number.isFinite(exact)) return exact;
+  }
+  const text =
+    extractTextContent('ytd-watch-info-text tp-yt-paper-tooltip') ??
+    extractTextContent('#info-text yt-formatted-string') ??
+    extractTextContent('#info span.view-count') ??
+    document.querySelector('[aria-label$="views"], [aria-label$="Views"]')?.textContent?.trim() ??
+    null;
+  return parseViewCountText(text);
+}
+
 const youtubeAdapter: PlatformAdapter = {
   key: 'youtube',
   displayName: 'YouTube',
@@ -201,7 +229,8 @@ const youtubeAdapter: PlatformAdapter = {
         extractTextContent('h1.ytd-watch-metadata yt-formatted-string') ??
         extractTextContent('h1.title yt-formatted-string') ??
         extractMetaContent('meta[name="title"]'),
-      captured_at: new Date().toISOString()
+      captured_at: new Date().toISOString(),
+      view_count: extractYouTubeViewCount()
     };
   },
   getCheckButtonContainer: (media) => {
@@ -272,6 +301,13 @@ function parseTwitterVideoId(rawUrl: string): string | null {
   }
 }
 
+function extractTwitterViewCount(article: HTMLElement | null): number | null {
+  // The view-count stat is the analytics link; its aria-label carries the exact
+  // number ("12,345 Views") even though the visible text is abbreviated ("12.3K").
+  const link = article?.querySelector('a[href$="/analytics"]') as HTMLElement | null;
+  return parseViewCountText(link?.getAttribute('aria-label') ?? link?.textContent ?? null);
+}
+
 const twitterAdapter: PlatformAdapter = {
   key: 'twitter',
   displayName: 'Twitter',
@@ -309,7 +345,8 @@ const twitterAdapter: PlatformAdapter = {
         article?.querySelector('time')?.getAttribute('datetime') ?? null,
       channel_name: channelName,
       content_title: contentTitle,
-      captured_at: new Date().toISOString()
+      captured_at: new Date().toISOString(),
+      view_count: extractTwitterViewCount(article)
     };
   },
   getCheckButtonContainer: (media) =>
@@ -496,6 +533,41 @@ function isTikTokFeedPath(): boolean {
   return false;
 }
 
+// The video-detail page never renders a view count, but server-embeds the
+// full aweme (including stats.playCount) for hydration. Cached per video ID
+// since the blob doesn't change without a full page load, unlike the feed's
+// intercepted responses (#171).
+let tikTokRehydrationCache: { videoId: string; viewCount: number | null } | null = null;
+
+export function parseTikTokRehydrationViewCount(videoId: string): number | null {
+  if (tikTokRehydrationCache?.videoId === videoId) {
+    return tikTokRehydrationCache.viewCount;
+  }
+  try {
+    const raw = document.querySelector('#__UNIVERSAL_DATA_FOR_REHYDRATION__')?.textContent;
+    if (!raw) return null;
+    const data = JSON.parse(raw) as Record<string, unknown>;
+    const scope = data.__DEFAULT_SCOPE__ as Record<string, unknown> | undefined;
+    const detail = scope?.['webapp.video-detail'] as Record<string, unknown> | undefined;
+    const itemInfo = detail?.itemInfo as Record<string, unknown> | undefined;
+    const itemStruct = itemInfo?.itemStruct as Record<string, unknown> | undefined;
+    if (!itemStruct || String(itemStruct.id ?? '') !== videoId) return null;
+    const stats = itemStruct.stats as Record<string, unknown> | undefined;
+    const count = Number(stats?.playCount);
+    const viewCount = Number.isFinite(count) && count >= 0 ? count : null;
+    tikTokRehydrationCache = { videoId, viewCount };
+    return viewCount;
+  } catch {
+    return null;
+  }
+}
+
+function extractTikTokViewCount(videoId: string): number | null {
+  const fromFeedCache = getTikTokItemByAwemeId(videoId)?.viewCount;
+  if (fromFeedCache != null) return fromFeedCache;
+  return parseTikTokRehydrationViewCount(videoId);
+}
+
 const tiktokAdapter: PlatformAdapter = {
   key: 'tiktok',
   displayName: 'TikTok',
@@ -548,7 +620,8 @@ const tiktokAdapter: PlatformAdapter = {
       publish_date: null,
       channel_name: authorEl?.textContent?.trim()?.replace(/^@/, '') ?? usernameFromUrl ?? null,
       content_title: descEl?.textContent?.trim()?.slice(0, 200) ?? null,
-      captured_at: new Date().toISOString()
+      captured_at: new Date().toISOString(),
+      view_count: extractTikTokViewCount(videoId)
     };
   },
   getCheckButtonContainer: (media) => {

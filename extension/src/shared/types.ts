@@ -26,6 +26,8 @@ export interface VideoMetadataPayload {
   channel_name: string | null;
   content_title: string | null;
   captured_at: string;
+  /** Scraped from the platform's own view-count UI; null when not shown/found (#171). */
+  view_count: number | null;
 }
 
 export interface VideoMetadataMessage {
@@ -135,6 +137,8 @@ export interface CheckStartPayload {
    * been started yet; the backend falls back to its latest-session guess.
    */
   scan_id?: string;
+  /** Scraped view count for video_view_buckets population (#171); omitted when unavailable. */
+  view_count?: number;
 }
 
 export interface CheckStartMessage {

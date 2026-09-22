@@ -91,6 +91,62 @@ def test_check_start_deepfake_shortcut(client: TestClient) -> None:
     assert response.json()["outcome"] == "deepfake"
 
 
+def test_check_start_records_view_bucket_when_over_threshold(client: TestClient) -> None:
+    store = client.app.state.check_first_store
+    response = client.post(
+        "/v1/check/start",
+        headers=client.auth_headers,  # type: ignore[attr-defined]
+        json={
+            "video_uuid": "youtube:abc",
+            "url": "https://youtube.com/watch?v=abc",
+            "platform_name": "youtube",
+            "video_length_seconds": 120,
+            "current_timestamp_seconds": 12,
+            "view_count": 250_000,
+        },
+    )
+    assert response.status_code == 200
+    assert store.recorded_view_buckets == [  # type: ignore[attr-defined]
+        {
+            "video_uuid": "youtube:abc",
+            "url": "https://youtube.com/watch?v=abc",
+            "platform_name": "youtube",
+            "view_count": 250_000,
+        }
+    ]
+
+
+def test_check_start_skips_view_bucket_under_threshold(client: TestClient) -> None:
+    store = client.app.state.check_first_store
+    response = client.post(
+        "/v1/check/start",
+        headers=client.auth_headers,  # type: ignore[attr-defined]
+        json={
+            "video_uuid": "youtube:abc",
+            "video_length_seconds": 120,
+            "current_timestamp_seconds": 12,
+            "view_count": 99_999,
+        },
+    )
+    assert response.status_code == 200
+    assert store.recorded_view_buckets == []  # type: ignore[attr-defined]
+
+
+def test_check_start_skips_view_bucket_when_omitted(client: TestClient) -> None:
+    store = client.app.state.check_first_store
+    response = client.post(
+        "/v1/check/start",
+        headers=client.auth_headers,  # type: ignore[attr-defined]
+        json={
+            "video_uuid": "youtube:abc",
+            "video_length_seconds": 120,
+            "current_timestamp_seconds": 12,
+        },
+    )
+    assert response.status_code == 200
+    assert store.recorded_view_buckets == []  # type: ignore[attr-defined]
+
+
 def test_check_start_requires_auth(client: TestClient) -> None:
     response = client.post(
         "/v1/check/start",
