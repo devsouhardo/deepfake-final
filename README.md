@@ -1,4 +1,4 @@
-# ODIN — Deepfake Detection Stack
+# Deepfake Detection Stack
 
 Browser extension that detects synthetic media on YouTube, TikTok, and X in real time, backed by
 a Gemini-powered analysis pipeline running on GCP Cloud Run.
